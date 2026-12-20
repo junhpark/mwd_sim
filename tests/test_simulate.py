@@ -363,7 +363,11 @@ def test_bench_scenario_output_shape_and_ranges(bench_raw: dict[str, Any]) -> No
     assert truth["record_id"].equals(mwd["record_id"])
     assert set(mwd["rig_id"]) == {"R1", "R2"}
     assert set(mwd["event"]) <= {"", "collar", "rod_change", "dropout", "spike"}
-    steady = mwd["event"] == ""
+    in_void = truth["is_void"]
+    assert in_void.sum() == 20
+    assert set(mwd.loc[in_void, "hole_id"]) == {"H021"}
+    assert (truth.loc[in_void, "pr_true_m_per_min"] == 5.0).all()
+    steady = (mwd["event"] == "") & ~in_void
     assert mwd.loc[steady, "pr_m_per_min"].between(0.03, 1.0).all()
     assert mwd.loc[steady, "torque_nm"].between(2000, 15000 * 1.5).all()
     assert truth["pr_true_m_per_min"].between(0.0, 5.0).all()

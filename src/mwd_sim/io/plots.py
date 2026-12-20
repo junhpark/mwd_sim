@@ -326,7 +326,7 @@ def plot_plan(result: SimulationResult, path: Path) -> Path:
         labels = (aligned or "Distance across the face (m)", "z, elevation (m)")
         title = "mean penetration rate per hole, view along the holes"
     values = mean_pr.reindex([hole.hole_id for hole in holes]).to_numpy()
-    rig_ids = [rig.id for rig in result.scenario.rigs]
+    rig_ids = result.scenario.config_ids
     span_h, span_v = max(np.ptp(h), 1.0), max(np.ptp(v), 1.0)
     fig_width = 9.0
     fig_height = float(np.clip(fig_width * span_v / span_h, 3.0, 8.0)) + 0.8
@@ -335,7 +335,7 @@ def plot_plan(result: SimulationResult, path: Path) -> Path:
         fig, ax = plt.subplots(figsize=(fig_width, fig_height))
         scatter = None
         for i, rig_id in enumerate(rig_ids):
-            mask = np.array([hole.rig_id == rig_id for hole in holes])
+            mask = np.array([hole.config_id == rig_id for hole in holes])
             if not mask.any():
                 continue
             scatter = ax.scatter(

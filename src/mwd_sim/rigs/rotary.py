@@ -14,12 +14,12 @@ _BISECTION_STEPS = 60
 
 class RotaryRig:
     kind = "rotary"
-    control_names = ("feed_force_n", "rot_speed_rps")
+    control_names = ("feed_force_n", "rot_speed_rad_s")
     channel_names = ROTARY_CHANNELS
     channels = (
         Channel(PR_KEY, "pr_m_per_min", units.S_PER_MIN),
         Channel("feed_force_n", "feed_force_kn", 1.0 / units.N_PER_KN),
-        Channel("rot_speed_rps", "rpm", units.S_PER_MIN),
+        Channel("rot_speed_rad_s", "rpm", units.S_PER_MIN / units.RAD_PER_REV),
         Channel("torque_nm", "torque_nm", 1.0),
         Channel("air_pressure_pa", "air_pressure_bar", 1.0 / units.PA_PER_BAR),
     )
@@ -39,7 +39,7 @@ class RotaryRig:
         self.air_k_pa_s_per_m = cfg.air_k_bar_per_m_per_min * units.PA_PER_BAR * units.S_PER_MIN
         self.setpoints = {
             "feed_force_n": float(units.kn_to_n(cfg.setpoints.feed_force_kn)),
-            "rot_speed_rps": float(units.rpm_to_rps(cfg.setpoints.rpm)),
+            "rot_speed_rad_s": float(units.rpm_to_rad_s(cfg.setpoints.rpm)),
         }
         self.sensor_gain = dict(cfg.sensor_gain)
         self.max_feed_speed_m_per_s = float(
@@ -49,7 +49,7 @@ class RotaryRig:
         self.rod_length_m = cfg.rod_length_m
 
     def penetration_rate(
-        self, ucs_pa: np.ndarray, feed_force_n: np.ndarray, rot_speed_rps: np.ndarray
+        self, ucs_pa: np.ndarray, feed_force_n: np.ndarray, rot_speed_rad_s: np.ndarray
     ) -> np.ndarray:
         """Penetration rate in m/s (eq. R1, Bauer and Calder 1967).
 
@@ -57,14 +57,14 @@ class RotaryRig:
         """
         strength_term = np.maximum(61.0 - 28.0 * np.log10(units.pa_to_kpsi(ucs_pa)), 1.0)
         weight_per_inch = units.n_to_klbf(feed_force_n) / units.m_to_inch(self.bit_diameter_m)
-        pr_ft_per_h = strength_term * weight_per_inch * units.rps_to_rpm(rot_speed_rps) / 300.0
+        pr_ft_per_h = strength_term * weight_per_inch * units.rad_s_to_rpm(rot_speed_rad_s) / 300.0
         return self.pr_scale * units.ft_per_h_to_m_per_s(pr_ft_per_h)
 
     def torque(
-        self, pr_m_per_s: np.ndarray, feed_force_n: np.ndarray, rot_speed_rps: np.ndarray
+        self, pr_m_per_s: np.ndarray, feed_force_n: np.ndarray, rot_speed_rad_s: np.ndarray
     ) -> np.ndarray:
         """Bit torque in N·m (eq. R2, after Warren 1984)."""
-        depth_of_cut_m = pr_m_per_s / rot_speed_rps
+        depth_of_cut_m = pr_m_per_s / units.rad_s_to_rps(rot_speed_rad_s)
         d = self.bit_diameter_m
         return feed_force_n * d * (self.torque_c1 + self.torque_c2 * np.sqrt(depth_of_cut_m / d))
 
@@ -76,12 +76,12 @@ class RotaryRig:
         """Ideal response in SI units (eqs. R1, R2, R4), before wear, limits and noise."""
         ucs_pa = np.asarray(rock.ucs_pa, dtype=float)
         force = np.broadcast_to(np.asarray(controls["feed_force_n"], dtype=float), ucs_pa.shape)
-        speed = np.broadcast_to(np.asarray(controls["rot_speed_rps"], dtype=float), ucs_pa.shape)
+        speed = np.broadcast_to(np.asarray(controls["rot_speed_rad_s"], dtype=float), ucs_pa.shape)
         pr = self.penetration_rate(ucs_pa, force, speed)
         return {
             PR_KEY: pr,
             "feed_force_n": force.copy(),
-            "rot_speed_rps": speed.copy(),
+            "rot_speed_rad_s": speed.copy(),
             "torque_nm": self.torque(pr, force, speed),
             "air_pressure_pa": self.air_pressure(pr),
         }
@@ -98,7 +98,7 @@ class RotaryRig:
             return controls
         ucs_pa = np.asarray(rock.ucs_pa, dtype=float)
         force = np.broadcast_to(np.asarray(controls["feed_force_n"], dtype=float), ucs_pa.shape)
-        speed = np.broadcast_to(np.asarray(controls["rot_speed_rps"], dtype=float), ucs_pa.shape)
+        speed = np.broadcast_to(np.asarray(controls["rot_speed_rad_s"], dtype=float), ucs_pa.shape)
 
         def torque_at(f: np.ndarray, where: np.ndarray) -> np.ndarray:
             pr = self.penetration_rate(ucs_pa[where], f, speed[where])
@@ -123,5 +123,5 @@ class RotaryRig:
         pr = np.asarray(response[PR_KEY], dtype=float)
         area = self.bit_area_m2
         with np.errstate(divide="ignore", invalid="ignore"):
-            rotary = 2.0 * np.pi * response["rot_speed_rps"] * response["torque_nm"] / (area * pr)
+            rotary = response["rot_speed_rad_s"] * response["torque_nm"] / (area * pr)
         return np.where(pr > 0, response["feed_force_n"] / area + rotary, np.nan)

@@ -48,7 +48,7 @@ def percussive_rig(**overrides: Any) -> PercussiveRig:
 def rotary_controls(feed_force_kn: Any = 250.0, rpm: Any = 90.0) -> dict[str, np.ndarray]:
     return {
         "feed_force_n": np.asarray(feed_force_kn, dtype=float) * 1e3,
-        "rot_speed_rps": np.asarray(rpm, dtype=float) / 60.0,
+        "rot_speed_rad_s": np.asarray(rpm, dtype=float) * 2.0 * np.pi / 60.0,
     }
 
 

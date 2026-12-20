@@ -26,3 +26,23 @@ def test_imperial_conversions_for_r1() -> None:
     assert units.n_to_klbf(250e3) == pytest.approx(250 / 4.448222)
     assert units.m_to_inch(0.251) == pytest.approx(251 / 25.4)
     assert units.ft_per_h_to_m_per_s(60.0) == pytest.approx(0.3048 / 60)
+
+
+def test_rotation_in_rad_per_s() -> None:
+    assert units.rpm_to_rad_s(60.0) == pytest.approx(2 * np.pi)
+    assert units.rad_s_to_rpm(units.rpm_to_rad_s(90.0)) == pytest.approx(90.0)
+    assert units.rad_s_to_rps(units.rpm_to_rad_s(90.0)) == pytest.approx(1.5)
+
+
+def test_gauge_and_absolute_pressure() -> None:
+    assert units.gauge_to_abs(0.0) == pytest.approx(101325.0)
+    assert units.abs_to_gauge(units.gauge_to_abs(6.9e5)) == pytest.approx(6.9e5)
+    assert units.gauge_to_abs(1e5, atm_pa=8e4) == pytest.approx(1.8e5)
+
+
+def test_tool_table_and_flow_units() -> None:
+    # docs/PHYSICS.md §1.2 and the tool table of docs/EQUIPMENT.md §5
+    assert units.klbf_to_n(16) == pytest.approx(71.17e3, rel=1e-3)
+    assert units.klbf_to_n(35) == pytest.approx(155.69e3, rel=1e-3)
+    assert units.n_to_klbf(units.klbf_to_n(25.0)) == pytest.approx(25.0)
+    assert units.l_per_min_to_m3_per_s(60000.0) == pytest.approx(1.0)

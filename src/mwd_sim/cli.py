@@ -31,7 +31,7 @@ def _load(path: Path) -> Scenario:
 
     try:
         cfg = load_scenario(path)
-        holes = generate_holes(cfg.pattern, [rig.id for rig in cfg.rigs])
+        holes = generate_holes(cfg.pattern, cfg.config_ids)
         check_holes_in_grid(holes, cfg.geology.grid)
     except ValidationError as error:
         lines = [f"{path}: {error.error_count()} invalid field(s)"]
@@ -81,7 +81,7 @@ def run(
 
     cfg = _load(scenario)
     if seed is not None:
-        cfg = cfg.model_copy(update={"seed": seed})
+        cfg = cfg.with_seed(seed)
     started = time.perf_counter()
     try:
         result = run_scenario(cfg)
@@ -100,9 +100,9 @@ def run(
 def validate(scenario: ScenarioArg) -> None:
     """Check a scenario file against the schema without running it."""
     cfg = _load(scenario)
-    kinds = ", ".join(f"{rig.id} ({rig.kind})" for rig in cfg.rigs)
+    kinds = ", ".join(f"{e.config_id} ({e.method})" for e in cfg.equipment)
     shape = "x".join(str(n) for n in cfg.geology.grid.shape)
-    typer.echo(f"OK {cfg.name}: grid {shape} cells, pattern {cfg.pattern.type}, rigs {kinds}")
+    typer.echo(f"OK {cfg.name}: grid {shape} cells, pattern {cfg.pattern.type}, equipment {kinds}")
 
 
 @app.command()

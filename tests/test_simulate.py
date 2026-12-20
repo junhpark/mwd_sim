@@ -76,10 +76,10 @@ def test_log_equals_rig_response_when_all_effects_are_off(kind: str) -> None:
         raw["geology"]["units"]["rock"]["ucs_cv"] = 0.2
     cfg = Scenario.model_validate(raw)
     result = run_scenario(cfg)
-    rig = make_rig(cfg.rigs[0])
+    rig = make_rig(cfg.equipment[0])
     hole = result.holes[0]
-    dz = cfg.simulation.dz_sim_m
-    k = cfg.samples_per_record(kind)
+    dz = cfg.engine.dz_m
+    k = cfg.samples_per_record(cfg.equipment[0])
     depth = (np.arange(round(hole.length_m / dz)) + 0.5) * dz
     rock = result.grid.sample(hole.points(depth), depth)
     response = rig.response(rock, rig.setpoints)
@@ -333,12 +333,36 @@ def test_dropout_and_spike_events_are_marked() -> None:
 def test_same_seed_same_result_and_different_seed_differs(bench_raw: dict[str, Any]) -> None:
     cfg = Scenario.model_validate(bench_raw)
     a, b = run_scenario(cfg), run_scenario(cfg)
-    c = run_scenario(cfg.model_copy(update={"seed": cfg.seed + 1}))
+    c = run_scenario(cfg.with_seed(cfg.seed + 1))
     pd.testing.assert_frame_equal(a.mwd, b.mwd)
     pd.testing.assert_frame_equal(a.truth, b.truth)
     assert np.array_equal(a.grid.ucs_pa, b.grid.ucs_pa)
     assert not np.array_equal(a.grid.ucs_pa, c.grid.ucs_pa)
     assert not np.allclose(a.mwd["pr_m_per_min"], c.mwd["pr_m_per_min"])
+
+
+def test_separate_seeds_change_only_their_own_part(bench_raw: dict[str, Any]) -> None:
+    bench_raw["pattern"].update(rows=2, cols=4)
+    raw = Scenario.model_validate(bench_raw).to_dict()
+    base = run_scenario(Scenario.model_validate(raw))
+    raw["seeds"] = {"geology": 42, "operation": 1, "sensor": 42}
+    other_operation = run_scenario(Scenario.model_validate(raw))
+    raw["seeds"] = {"geology": 42, "operation": 42, "sensor": 1}
+    other_sensor = run_scenario(Scenario.model_validate(raw))
+    raw["seeds"] = {"geology": 1, "operation": 42, "sensor": 42}
+    other_geology = run_scenario(Scenario.model_validate(raw))
+
+    # Same geology seed, different operation seed: same rock field, different log.
+    assert np.array_equal(base.grid.ucs_pa, other_operation.grid.ucs_pa)
+    assert np.array_equal(base.grid.unit_id, other_operation.grid.unit_id)
+    pd.testing.assert_series_equal(base.truth["ucs_mpa"], other_operation.truth["ucs_mpa"])
+    assert not base.truth["pr_true_m_per_min"].equals(other_operation.truth["pr_true_m_per_min"])
+    assert not base.mwd["pr_m_per_min"].equals(other_operation.mwd["pr_m_per_min"])
+    # The sensor seed changes the measurements but not what the bit did.
+    pd.testing.assert_frame_equal(base.truth, other_sensor.truth)
+    assert not base.mwd["pr_m_per_min"].equals(other_sensor.mwd["pr_m_per_min"])
+    # The geology seed changes the rock.
+    assert not np.array_equal(base.grid.ucs_pa, other_geology.grid.ucs_pa)
 
 
 def test_geology_and_earlier_holes_do_not_depend_on_hole_count(bench_raw: dict[str, Any]) -> None:
@@ -414,7 +438,7 @@ def test_hole_outside_grid_fails_before_simulation() -> None:
 
 def test_rig_response_used_by_simulation_is_not_mutated() -> None:
     cfg = Scenario.model_validate(uniform_raw())
-    rig = make_rig(cfg.rigs[0])
+    rig = make_rig(cfg.equipment[0])
     rock = RockSamples(
         depth_m=np.array([0.5]),
         unit_id=np.array([0]),

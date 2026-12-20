@@ -11,6 +11,7 @@ import pandas as pd
 import yaml
 
 from mwd_sim import __version__, units
+from mwd_sim.conventions import dip_from_theta
 from mwd_sim.drilling.simulate import SimulationResult
 
 FLOAT_FORMAT = "%.6g"  # six significant digits
@@ -35,18 +36,18 @@ HOLE_COLUMNS = (
 
 def holes_table(result: SimulationResult) -> pd.DataFrame:
     """Hole list: collar coordinates, direction, length, rig and drilling order."""
-    operator = {rig.id: rig.operator_id for rig in result.scenario.rigs}
+    operator = {entry.config_id: entry.operator_id for entry in result.scenario.equipment}
     rows = [
         (
             hole.hole_id,
-            hole.rig_id,
-            operator[hole.rig_id],
+            hole.config_id,
+            operator[hole.config_id],
             hole.order,
             hole.row,
             hole.col,
             *hole.collar_m,
-            hole.dip_deg,
-            hole.azimuth_deg,
+            dip_from_theta(hole.theta_deg),
+            hole.az_deg,
             *hole.direction,
             hole.length_m,
         )

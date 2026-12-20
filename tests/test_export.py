@@ -95,7 +95,7 @@ def test_same_seed_gives_byte_identical_csv(bench_raw: dict[str, Any], tmp_path:
     write_outputs(run_scenario(cfg), tmp_path / "b", plots=False)
     for name in ("mwd.csv", "truth.csv", "holes.csv", "scenario.yaml"):
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
-    write_outputs(run_scenario(cfg.model_copy(update={"seed": 43})), tmp_path / "c", plots=False)
+    write_outputs(run_scenario(cfg.with_seed(43)), tmp_path / "c", plots=False)
     assert (tmp_path / "a" / "mwd.csv").read_bytes() != (tmp_path / "c" / "mwd.csv").read_bytes()
 
 

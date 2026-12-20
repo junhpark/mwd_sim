@@ -9,7 +9,7 @@ from mwd_sim.config import EffectsConfig
 from mwd_sim.rigs.base import Rig
 
 # Fixed draw order, so that an operator's factors do not depend on the rig kind.
-_ALL_CONTROLS = ("feed_force_n", "rot_speed_rps", "percussion_pressure_pa", "feed_pressure_pa")
+_ALL_CONTROLS = ("feed_force_n", "rot_speed_rad_s", "percussion_pressure_pa", "feed_pressure_pa")
 
 
 def ou_deviation(

@@ -47,7 +47,7 @@ def test_run_twice_gives_identical_logs_and_seed_override_changes_them(tmp_path:
     assert (tmp_path / "a" / "mwd.csv").read_bytes() != (tmp_path / "c" / "mwd.csv").read_bytes()
     assert not (tmp_path / "a" / "plots").exists()
     written = yaml.safe_load((tmp_path / "c" / "scenario.yaml").read_text())
-    assert written["seed"] == 8
+    assert written["seeds"] == {"geology": 8, "operation": 8, "sensor": 8}
 
 
 @pytest.mark.parametrize("name", SCENARIO_FILES)

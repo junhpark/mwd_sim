@@ -6,11 +6,29 @@ import copy
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import pytest
 import yaml
 
+from mwd_sim.config import Scenario
+
 SCENARIO_DIR = Path(__file__).resolve().parents[1] / "scenarios"
 SCENARIO_FILES = ("bench_rotary.yaml", "drift_percussive.yaml")
+V0_SCENARIO_DIR = SCENARIO_DIR  # schema 1 examples
+
+
+def phase1_interval_pr(cfg: Scenario) -> pd.DataFrame:
+    """Noise-free penetration rate per interval, aggregated as Phase 1 did.
+
+    Columns: ``hole_id``, ``depth_m`` (interval centre), ``pr_m_per_min``.
+    """
+    from mwd_sim.drilling.simulate import run_scenario
+
+    result = run_scenario(cfg)
+    frame = result.mwd[["hole_id", "depth_m"]].copy()
+    frame["depth_m"] = frame["depth_m"].round(9)
+    frame["pr_m_per_min"] = result.truth["pr_true_m_per_min"].to_numpy()
+    return frame
 
 
 def load_raw(name: str) -> dict[str, Any]:

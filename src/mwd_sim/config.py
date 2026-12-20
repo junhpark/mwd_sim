@@ -1,8 +1,12 @@
 """Scenario schema (pydantic v2) and YAML loader.
 
-The top-level keys follow docs/v0/ARCHITECTURE.md §5. Coefficient defaults follow
-docs/v0/PHYSICS.md. Field names carry unit suffixes; values are converted to SI
-inside the engine, not here.
+Schema 2 follows docs/ARCHITECTURE.md §9. Schema 1 files (docs/v0/ARCHITECTURE.md
+§5) are validated with the schema 1 models and converted when read: ``dip_deg``
+becomes ``θ = 90° − dip_deg`` and ``rigs`` become equipment entries without a
+profile, run with ``interaction.model: simple_v0``.
+
+Field names carry unit suffixes; values are converted to SI inside the engine and
+the equipment layer, not here.
 """
 
 from __future__ import annotations
@@ -11,7 +15,9 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+
+from mwd_sim.conventions import theta_from_dip, wrap_azimuth
 
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
@@ -29,7 +35,23 @@ PERCUSSIVE_CHANNELS = (
     "rotation_pressure_bar",
     "damping_pressure_bar",
 )
-DEFAULT_INTERVAL_M = {"rotary": 0.1, "percussive": 0.02}
+DEFAULT_INTERVAL_M = {"rotary": 0.1, "percussive": 0.02}  # schema 1 defaults
+SCHEMA_VERSION = 2
+NonNegativeInt = Annotated[int, Field(ge=0)]
+Method = Literal["TH", "DTH", "ROTARY"]
+
+# Schema 1 channel name -> contract channel (docs/DATA_CONTRACT.md §8).
+V1_CHANNEL_MAP = {
+    "pr_m_per_min": "rop_m_s",
+    "feed_force_kn": "p_feed_A",
+    "rpm": "rpm",
+    "torque_nm": "p_rot_in",
+    "air_pressure_bar": "air_p",
+    "percussion_pressure_bar": "p_perc",
+    "feed_pressure_bar": "p_feed_A",
+    "rotation_pressure_bar": "p_rot_in",
+    "damping_pressure_bar": "p_damp",
+}
 
 _RATIO_TOL = 1e-6
 
@@ -82,12 +104,26 @@ class GridConfig(_Model):
         return self.origin_m[2] + self.size_m[2]
 
 
+class UnitCoefficients(_Model):
+    """Model coefficients given directly for a rock unit (docs/PHYSICS.md §9.3).
+
+    A value given here replaces the default mapping from rock strength.
+    """
+
+    f0_kn: NonNegativeFloat | None = None
+    f_ref_kn: PositiveFloat | None = None
+    k_cut_mpa: PositiveFloat | None = None
+    s_break_mpa: PositiveFloat | None = None
+    e_threshold_j: NonNegativeFloat | None = None
+
+
 class UnitConfig(_Model):
     rock_class: Literal["soft", "medium", "hard"] = Field(alias="class")
     ucs_mean_mpa: PositiveFloat
     ucs_cv: NonNegativeFloat = 0.2
     abrasivity: UnitFraction = 0.4
     fracture_index: UnitFraction = 0.0
+    coefficients: UnitCoefficients = UnitCoefficients()
 
 
 class LayerConfig(_Model):
@@ -181,7 +217,7 @@ class GeologyConfig(_Model):
         return tuple(self.units)
 
 
-# ------------------------------------------------------------------------------ rigs
+# ------------------------------------------------------------------- rigs (schema 1)
 
 
 class RotarySetpoints(_Model):
@@ -262,29 +298,28 @@ class PercussiveRigConfig(_Model):
         return self
 
 
-RigConfig = Annotated[RotaryRigConfig | PercussiveRigConfig, Field(discriminator="kind")]
+RigConfigV1 = Annotated[RotaryRigConfig | PercussiveRigConfig, Field(discriminator="kind")]
 
 
 # --------------------------------------------------------------------------- pattern
 
 Assignment = Literal["round_robin", "by_row", "by_block"]
+Azimuth = Annotated[float, Field(ge=-360, le=720)]
 
 
-class BenchGridPattern(_Model):
+class _BenchGridBase(_Model):
     type: Literal["bench_grid"]
     first_collar_m: Vec3
-    rows: Annotated[int, Field(ge=1)]  # along y
-    cols: Annotated[int, Field(ge=1)]  # along x
-    burden_m: PositiveFloat  # row spacing (y)
-    spacing_m: PositiveFloat  # hole spacing within a row (x)
+    rows: Annotated[int, Field(ge=1)]  # along north
+    cols: Annotated[int, Field(ge=1)]  # along east
+    burden_m: PositiveFloat  # row spacing (north)
+    spacing_m: PositiveFloat  # hole spacing within a row (east)
     staggered: bool = False
     hole_length_m: PositiveFloat
-    dip_deg: Annotated[float, Field(gt=0, le=90)] = 90.0  # below horizontal, 90 = vertical
-    azimuth_deg: float = 0.0
     assignment: Assignment = "round_robin"
 
 
-class FaceParallelPattern(_Model):
+class _FaceParallelBase(_Model):
     type: Literal["face_parallel"]
     face_origin_m: Vec3
     width_m: NonNegativeFloat
@@ -292,12 +327,57 @@ class FaceParallelPattern(_Model):
     n_horizontal: Annotated[int, Field(ge=1)]
     n_vertical: Annotated[int, Field(ge=1)]
     hole_length_m: PositiveFloat
-    dip_deg: Annotated[float, Field(gt=-90, lt=90)] = 0.0  # below horizontal
-    azimuth_deg: float = 0.0
     assignment: Assignment = "round_robin"
 
 
-PatternConfig = Annotated[BenchGridPattern | FaceParallelPattern, Field(discriminator="type")]
+class BenchGridPatternV1(_BenchGridBase):
+    dip_deg: Annotated[float, Field(gt=0, le=90)] = 90.0  # below horizontal, 90 = vertical
+    azimuth_deg: float = 0.0
+
+
+class FaceParallelPatternV1(_FaceParallelBase):
+    dip_deg: Annotated[float, Field(gt=-90, lt=90)] = 0.0  # below horizontal
+    azimuth_deg: float = 0.0
+
+
+class BenchGridPattern(_BenchGridBase):
+    theta_deg: Annotated[float, Field(ge=0, lt=90)] = 0.0  # from vertical down
+    az_deg: Azimuth = 0.0
+
+
+class FaceParallelPattern(_FaceParallelBase):
+    theta_deg: Annotated[float, Field(gt=0, lt=180)] = 90.0  # from vertical down
+    az_deg: Azimuth = 0.0
+
+
+class HoleSpec(_Model):
+    hole_id: str | None = None
+    collar_m: Vec3
+    theta_deg: Annotated[float, Field(ge=0, le=180)] = 0.0
+    az_deg: Azimuth = 0.0
+    length_m: PositiveFloat
+    config_id: str | None = None  # None = first equipment entry
+
+
+class HoleListPattern(_Model):
+    """Explicit holes, each with its own attitude and equipment configuration."""
+
+    type: Literal["hole_list"]
+    holes: Annotated[list[HoleSpec], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def _check(self) -> HoleListPattern:
+        ids = [hole.hole_id for hole in self.holes if hole.hole_id is not None]
+        duplicates = sorted({i for i in ids if ids.count(i) > 1})
+        if duplicates:
+            raise ValueError(f"holes: duplicate hole_id {duplicates}")
+        return self
+
+
+PatternConfigV1 = Annotated[BenchGridPatternV1 | FaceParallelPatternV1, Field(discriminator="type")]
+PatternConfig = Annotated[
+    BenchGridPattern | FaceParallelPattern | HoleListPattern, Field(discriminator="type")
+]
 
 
 # --------------------------------------------------------------------------- effects
@@ -330,7 +410,13 @@ class VoidEffectConfig(_Model):
 
 
 class BitWearConfig(_Model):
-    """Eq. E1 (docs/v0/PHYSICS.md §5.2)."""
+    """Bit wear and replacement.
+
+    ``w_max`` and ``wear_length_m`` belong to eq. E1 (``simple_v0``,
+    docs/v0/PHYSICS.md §5.2). ``kit_v1`` integrates eqs. C4 to C6 with the tool
+    constants of the equipment configuration. Both replace the bit between holes once
+    the drilled length exceeds its life.
+    """
 
     enabled: bool = True
     w_max: Annotated[float, Field(ge=0, lt=1)] = 0.35
@@ -344,9 +430,19 @@ class LimitsEffectConfig(_Model):
 
 
 class RodChangeConfig(_Model):
+    """Rod connections: a pause of ``time_s`` at each connection depth.
+
+    ``n_samples`` simulation steps after each connection are logged without advance
+    (schema 1 behaviour, docs/v0/PHYSICS.md §5.5). Schema 2 defaults to none.
+    """
+
     enabled: bool = True
-    n_samples: Annotated[int, Field(ge=1)] = 3
+    n_samples: NonNegativeInt = 0
     time_s: NonNegativeFloat = 60.0
+
+
+class RodChangeConfigV1(RodChangeConfig):
+    n_samples: Annotated[int, Field(ge=1)] = 3
 
 
 class SensorNoiseConfig(_Model):
@@ -364,6 +460,36 @@ class SensorNoiseConfig(_Model):
         return self
 
 
+class ToolEfficiencyInjection(_Model):
+    """Multiplier of the tool efficiency over a depth range (virtual experiment T03)."""
+
+    type: Literal["tool_efficiency"]
+    from_md_m: NonNegativeFloat
+    to_md_m: PositiveFloat
+    factor: Annotated[float, Field(gt=0, le=1)]
+    config_id: str | None = None  # None = every configuration
+
+    @model_validator(mode="after")
+    def _check(self) -> ToolEfficiencyInjection:
+        if self.to_md_m <= self.from_md_m:
+            raise ValueError("to_md_m must be larger than from_md_m")
+        return self
+
+
+InjectionConfig = Annotated[ToolEfficiencyInjection, Field(discriminator="type")]
+
+_TOGGLES = (
+    "control_variation",
+    "collar",
+    "fracture",
+    "void",
+    "bit_wear",
+    "limits",
+    "rod_change",
+    "sensor_noise",
+)
+
+
 class EffectsConfig(_Model):
     control_variation: ControlVariationConfig = ControlVariationConfig()
     collar: CollarConfig = CollarConfig()
@@ -373,26 +499,316 @@ class EffectsConfig(_Model):
     limits: LimitsEffectConfig = LimitsEffectConfig()
     rod_change: RodChangeConfig = RodChangeConfig()
     sensor_noise: SensorNoiseConfig = SensorNoiseConfig()
+    injections: list[InjectionConfig] = []
 
     @classmethod
     def all_disabled(cls) -> EffectsConfig:
         """Effects config with every effect switched off."""
-        return cls(**{name: {"enabled": False} for name in cls.model_fields})
+        return cls(**{name: {"enabled": False} for name in _TOGGLES})
+
+
+class EffectsConfigV1(_Model):
+    control_variation: ControlVariationConfig = ControlVariationConfig()
+    collar: CollarConfig = CollarConfig()
+    fracture: FractureEffectConfig = FractureEffectConfig()
+    void: VoidEffectConfig = VoidEffectConfig()
+    bit_wear: BitWearConfig = BitWearConfig()
+    limits: LimitsEffectConfig = LimitsEffectConfig()
+    rod_change: RodChangeConfigV1 = RodChangeConfigV1()
+    sensor_noise: SensorNoiseConfig = SensorNoiseConfig()
+
+
+# ------------------------------------------------------------------ equipment (schema 2)
+
+
+class ToolEntry(_Model):
+    id: str | None = None  # row of data/tools.csv; None = no recommended region
+    bit_d_mm: PositiveFloat
+    bit_type: str | None = None
+
+
+class ControlEntry(_Model):
+    """Setpoints. Give the feed either as a force or as the supply pressure."""
+
+    mode: Literal["const_feed_force"] = "const_feed_force"
+    feed_force_kn: PositiveFloat | None = None
+    feed_pressure_bar: PositiveFloat | None = None
+    rpm: PositiveFloat | None = None
+    percussion_pressure_bar: PositiveFloat | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> ControlEntry:
+        if (self.feed_force_kn is None) == (self.feed_pressure_bar is None):
+            raise ValueError("give exactly one of feed_force_kn and feed_pressure_bar")
+        return self
+
+
+class SiteLimits(_Model):
+    """Limits allowed on site. They can only narrow the equipment limits."""
+
+    feed_force_max_kn: PositiveFloat | None = None
+    rpm_max: PositiveFloat | None = None
+    torque_max_nm: PositiveFloat | None = None
+    feed_speed_max_m_per_min: PositiveFloat | None = None
+
+
+class StringEntry(_Model):
+    """Rod or pipe lengths. ``rod_length_m`` None = single pass, no connections."""
+
+    first_rod_length_m: PositiveFloat | None = None  # None = same as rod_length_m
+    rod_length_m: PositiveFloat | None = None
+
+
+class FeedValues(_Model):
+    area_a_m2: PositiveFloat | None = None
+    area_b_m2: NonNegativeFloat | None = None
+    ratio: PositiveFloat | None = None
+    efficiency: Annotated[float, Field(gt=0, le=1)] | None = None
+    loss_kn: NonNegativeFloat | None = None
+    return_pressure_bar: NonNegativeFloat | None = None
+    includes_weight: bool | None = None  # the force reading already contains the string weight
+    speed_max_m_per_min: PositiveFloat | None = None
+
+
+class RotationValues(_Model):
+    disp_m3_per_rev: PositiveFloat | None = None
+    ratio: PositiveFloat | None = None
+    eff_mech: Annotated[float, Field(gt=0, le=1)] | None = None
+    eff_gear: Annotated[float, Field(gt=0, le=1)] | None = None
+    return_pressure_bar: NonNegativeFloat | None = None
+
+
+class StringValues(_Model):
+    rod_mass_kg_per_m: NonNegativeFloat | None = None
+    bit_mass_kg: NonNegativeFloat | None = None
+    hammer_mass_kg: NonNegativeFloat | None = None
+    pipe_od_mm: PositiveFloat | None = None
+    attenuation_per_m: NonNegativeFloat | None = None
+    joint_efficiency: Annotated[float, Field(gt=0, le=1)] | None = None
+    drag_kn: NonNegativeFloat | None = None
+
+
+class ImpactValues(_Model):
+    energy_rated_j: PositiveFloat | None = None
+    freq_rated_hz: PositiveFloat | None = None
+    pressure_rated_bar: PositiveFloat | None = None
+    contact_eta_max: Annotated[float, Field(gt=0, le=1)] | None = None
+    contact_force_ref_kn: NonNegativeFloat | None = None
+
+
+class WearValues(_Model):
+    k_w: NonNegativeFloat | None = None
+    e_ref_mj: PositiveFloat | None = None
+    k_eta: NonNegativeFloat | None = None
+
+
+class MechanismValues(_Model):
+    """Values that specification sheets do not publish (docs/EQUIPMENT.md §4).
+
+    Under ``assumed`` they replace the per-method defaults and stay marked as
+    assumptions; under ``actual`` they make the real mechanism differ from the nominal
+    one that the site knows.
+    """
+
+    feed: FeedValues = FeedValues()
+    rotation: RotationValues = RotationValues()
+    string: StringValues = StringValues()
+    impact: ImpactValues = ImpactValues()
+    wear: WearValues = WearValues()
+
+
+class SensorsEntry(_Model):
+    gain: dict[str, PositiveFloat] = {}  # actual gain by channel name
+    calib_wob: bool = True
+    calib_torque: bool = True
+
+
+class LoggerEntry(_Model):
+    log_mode: Literal["depth", "time+depth"] = "depth"
+    depth_interval_m: PositiveFloat | None = None  # None = logging.depth_interval_m
+    exports_state: bool = True
+
+
+class SimpleV0Rotary(_Model):
+    """Coefficients of eqs. R1, R2, R4 (docs/v0/PHYSICS.md §3)."""
+
+    pr_scale: PositiveFloat = 1.0
+    torque_c1: NonNegativeFloat = 0.04
+    torque_c2: NonNegativeFloat = 1.0
+    air_pressure0_bar: NonNegativeFloat = 3.0
+    air_k_bar_per_m_per_min: NonNegativeFloat = 0.5
+
+
+class SimpleV0Percussive(_Model):
+    """Coefficients of eqs. P1 to P5 (docs/v0/PHYSICS.md §4)."""
+
+    blow_energy_ref_j: PositiveFloat = 300.0
+    blow_freq_ref_hz: PositiveFloat = 60.0
+    pressure_ref_bar: PositiveFloat = 200.0
+    efficiency0: Annotated[float, Field(gt=0, le=1)] = 0.70
+    joint_loss: Annotated[float, Field(ge=0, lt=1)] = 0.04
+    feed_ratio_opt: PositiveFloat = 0.40
+    feed_match_width: PositiveFloat = 0.35
+    k_se: PositiveFloat = 1.6
+    rotation_p0_bar: NonNegativeFloat = 30.0
+    rotation_c_feed: NonNegativeFloat = 0.25
+    rotation_c_pr_bar: NonNegativeFloat = 8.0
+    rotation_c_fracture_bar: NonNegativeFloat = 25.0
+    damping_p0_bar: NonNegativeFloat = 20.0
+    damping_d_feed: NonNegativeFloat = 0.5
+    damping_d_pr_bar: NonNegativeFloat = 6.0
+    pr_ref_m_per_min: PositiveFloat = 2.0
+
+
+class EquipmentEntry(_Model):
+    """One equipment configuration (``config_id``) of a scenario."""
+
+    config_id: str
+    rig_id: str | None = None  # None = config_id
+    boom_id: str | None = None
+    operator_id: str = "OP1"
+    profile: str | None = None  # row of data/equipment.csv; None = no published limits
+    method: Method
+    motor: str | None = None  # option bundle of data/motor_options.csv
+    tool: ToolEntry
+    control: ControlEntry
+    limits: SiteLimits = SiteLimits()
+    string: StringEntry = StringEntry()
+    assumed: MechanismValues = MechanismValues()
+    actual: MechanismValues = MechanismValues()
+    sensors: SensorsEntry = SensorsEntry()
+    logger: LoggerEntry = LoggerEntry()
+    simple_v0: SimpleV0Rotary | SimpleV0Percussive | None = None
+
+    @field_validator("simple_v0", mode="before")
+    @classmethod
+    def _simple_v0_by_method(cls, value: Any, info: ValidationInfo) -> Any:
+        """Validate the coefficient block against the model of the entry's method."""
+        if value is None or isinstance(value, SimpleV0Rotary | SimpleV0Percussive):
+            return value
+        model = SimpleV0Rotary if info.data.get("method") == "ROTARY" else SimpleV0Percussive
+        return model.model_validate(value)
+
+    @model_validator(mode="after")
+    def _check(self) -> EquipmentEntry:
+        control = self.control
+        if self.method == "ROTARY":
+            if control.percussion_pressure_bar is not None:
+                raise ValueError("control.percussion_pressure_bar does not apply to ROTARY")
+            if control.rpm is None:
+                raise ValueError("control.rpm is required for ROTARY")
+            if isinstance(self.simple_v0, SimpleV0Percussive):
+                raise ValueError("simple_v0 holds percussive coefficients for a ROTARY entry")
+        else:
+            if control.percussion_pressure_bar is None:
+                raise ValueError(f"control.percussion_pressure_bar is required for {self.method}")
+            if isinstance(self.simple_v0, SimpleV0Rotary):
+                raise ValueError(f"simple_v0 holds rotary coefficients for a {self.method} entry")
+        return self
+
+    @property
+    def kind(self) -> Literal["rotary", "percussive"]:
+        return "rotary" if self.method == "ROTARY" else "percussive"
 
 
 # ------------------------------------------------------------------- run-level settings
+
+
+class Seeds(_Model):
+    """Random seeds. ``operation`` and ``sensor`` default to ``geology``, which gives
+    the random streams of a single-seed (schema 1) run."""
+
+    geology: NonNegativeInt = 0
+    operation: NonNegativeInt | None = None
+    sensor: NonNegativeInt | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill(cls, data: Any) -> Any:
+        if isinstance(data, int) and not isinstance(data, bool):
+            data = {"geology": data}
+        if isinstance(data, dict):
+            data = dict(data)
+            geology = data.get("geology", 0)
+            for name in ("operation", "sensor"):
+                if data.get(name) is None:
+                    data[name] = geology
+        return data
+
+    @classmethod
+    def single(cls, seed: int) -> Seeds:
+        return cls(geology=seed, operation=seed, sensor=seed)
+
+
+class EngineConfig(_Model):
+    kind: Literal["quasi_static", "time_domain"] = "quasi_static"
+    dz_m: PositiveFloat = 0.01  # depth step of the quasi-static engine
+    move_time_s: NonNegativeFloat = 60.0  # between the end of a hole and the next start
+
+    @model_validator(mode="after")
+    def _check(self) -> EngineConfig:
+        if self.kind == "time_domain":
+            raise ValueError("kind 'time_domain' is not implemented yet (docs/ROADMAP.md, Phase 3)")
+        return self
+
+
+class RotaryKitConfig(_Model):
+    """Coefficients of eq. M1 (docs/PHYSICS.md §9.1)."""
+
+    d0_m: PositiveFloat = 0.020
+    a: PositiveFloat = 1.0
+    b: NonNegativeFloat = 0.5
+    mu_roll: NonNegativeFloat = 0.04
+
+
+class PercussiveKitConfig(_Model):
+    """Coefficients of eqs. M2 and M3 (docs/PHYSICS.md §9.2)."""
+
+    g_index: bool = True  # rotary indexing factor; off = 1
+    s_opt_frac: PositiveFloat = 0.10  # optimum gauge travel per blow, as a fraction of D
+    sigma_s_frac: PositiveFloat = 0.07
+    mu_perc: NonNegativeFloat = 0.5
+
+
+class RockMapConfig(_Model):
+    """Constants of the default rock-to-coefficient mapping (docs/PHYSICS.md §9.3)."""
+
+    kappa_f: NonNegativeFloat = 0.005
+    kappa_r: PositiveFloat = 0.05
+    kappa_c: PositiveFloat = 1.08
+    kappa_s: PositiveFloat = 2.0
+    kappa_e: NonNegativeFloat = 0.001
+
+
+class InteractionConfig(_Model):
+    model: Literal["kit_v1", "simple_v0"] = "kit_v1"
+    rotary: RotaryKitConfig = RotaryKitConfig()
+    percussive: PercussiveKitConfig = PercussiveKitConfig()
+    rock_map: RockMapConfig = RockMapConfig()
+
+
+class LoggingConfig(_Model):
+    depth_interval_m: PositiveFloat = 0.05
+
+
+class LoggingConfigV1(_Model):
+    interval_m: PositiveFloat | None = None  # None = default per rig kind
+    move_time_s: NonNegativeFloat = 60.0
 
 
 class SimulationConfig(_Model):
     dz_sim_m: PositiveFloat = 0.02
 
 
-class LoggingConfig(_Model):
-    interval_m: PositiveFloat | None = None  # None = default per rig kind
-    move_time_s: NonNegativeFloat = 60.0
+class LabelSpec(_Model):
+    """Synthetic independent test values drawn from the rock field (label.csv)."""
 
-    def interval_for(self, kind: str) -> float:
-        return self.interval_m if self.interval_m is not None else DEFAULT_INTERVAL_M[kind]
+    method: Literal["ucs_lab", "point_load"] = "ucs_lab"
+    hole_every: Annotated[int, Field(ge=1)] = 1  # every n-th hole in pattern order
+    spacing_m: PositiveFloat = 2.0  # one specimen per this length of hole
+    specimen_length_m: PositiveFloat = 0.15
+    error_cv: NonNegativeFloat = 0.10
+    no_recovery_fracture_index: UnitFraction = 1.0  # no specimen above this fracture index
 
 
 class OutputConfig(_Model):
@@ -400,36 +816,191 @@ class OutputConfig(_Model):
     max_hole_logs: Annotated[int, Field(ge=0)] = 6
 
 
-class Scenario(_Model):
+# ------------------------------------------------------------------------ scenario
+
+
+class ScenarioV1(_Model):
+    """Schema 1 (docs/v0/ARCHITECTURE.md §5). Read only; converted to schema 2."""
+
+    schema_version: Literal[1] = 1
     name: str
-    seed: Annotated[int, Field(ge=0)] = 0
+    seed: NonNegativeInt = 0
     geology: GeologyConfig
-    rigs: Annotated[list[RigConfig], Field(min_length=1)]
-    pattern: PatternConfig
-    effects: EffectsConfig = EffectsConfig()
+    rigs: Annotated[list[RigConfigV1], Field(min_length=1)]
+    pattern: PatternConfigV1
+    effects: EffectsConfigV1 = EffectsConfigV1()
     simulation: SimulationConfig = SimulationConfig()
-    logging: LoggingConfig = LoggingConfig()
+    logging: LoggingConfigV1 = LoggingConfigV1()
     output: OutputConfig = OutputConfig()
 
     @model_validator(mode="after")
-    def _check(self) -> Scenario:
+    def _check(self) -> ScenarioV1:
         ids = [rig.id for rig in self.rigs]
         duplicates = sorted({i for i in ids if ids.count(i) > 1})
         if duplicates:
             raise ValueError(f"rigs: duplicate ids {duplicates}")
-        dz = self.simulation.dz_sim_m
-        for kind in sorted({rig.kind for rig in self.rigs}):
-            interval = self.logging.interval_for(kind)
+        return self
+
+
+def _v1_rig_to_entry(rig: RotaryRigConfig | PercussiveRigConfig, interval_m: float | None) -> dict:
+    """Equipment entry (schema 2) for a schema 1 rig: no profile, ``simple_v0`` coefficients."""
+    gain = {V1_CHANNEL_MAP[name]: value for name, value in rig.sensor_gain.items()}
+    entry: dict[str, Any] = {
+        "config_id": rig.id,
+        "rig_id": rig.id,
+        "operator_id": rig.operator_id,
+        "tool": {"bit_d_mm": rig.bit_diameter_mm},
+        "limits": {"feed_speed_max_m_per_min": rig.limits.max_feed_speed_m_per_min},
+        "logger": {"depth_interval_m": interval_m or DEFAULT_INTERVAL_M[rig.kind]},
+    }
+    if isinstance(rig, RotaryRigConfig):
+        entry |= {
+            "method": "ROTARY",
+            "control": {"feed_force_kn": rig.setpoints.feed_force_kn, "rpm": rig.setpoints.rpm},
+            "string": {"rod_length_m": rig.rod_length_m},
+            # The schema 1 feed force is the force on the bit.
+            "assumed": {"feed": {"includes_weight": True}},
+            "sensors": {"gain": gain},
+            "simple_v0": rig.model_dump(include=set(SimpleV0Rotary.model_fields)),
+        }
+        entry["limits"]["torque_max_nm"] = rig.limits.torque_max_nm
+    else:
+        top = rig.hammer == "top"
+        entry |= {
+            "method": "TH" if top else "DTH",
+            "control": {
+                "percussion_pressure_bar": rig.setpoints.percussion_pressure_bar,
+                "feed_pressure_bar": rig.setpoints.feed_pressure_bar,
+            },
+            # Schema 1 applies rod changes and joint losses to top-hammer strings only.
+            "string": {"rod_length_m": rig.rod_length_m if top else None},
+            "sensors": {"gain": gain, "calib_wob": False, "calib_torque": False},
+            "simple_v0": rig.model_dump(include=set(SimpleV0Percussive.model_fields)),
+        }
+    return entry
+
+
+def convert_v1(data: dict[str, Any]) -> dict[str, Any]:
+    """Schema 2 mapping for a schema 1 mapping (docs/PHASE2.md T1).
+
+    The input is validated with the schema 1 models first, so errors name schema 1
+    fields. A single seed feeds all three seeds, which keeps the random streams of
+    Phase 1.
+    """
+    v1 = ScenarioV1.model_validate(data)
+    pattern = v1.pattern.model_dump(mode="json", exclude={"dip_deg", "azimuth_deg"})
+    pattern["theta_deg"] = theta_from_dip(v1.pattern.dip_deg)
+    pattern["az_deg"] = wrap_azimuth(v1.pattern.azimuth_deg)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "name": v1.name,
+        "seeds": {"geology": v1.seed, "operation": v1.seed, "sensor": v1.seed},
+        "geology": v1.geology.model_dump(mode="json", by_alias=True),
+        "equipment": [_v1_rig_to_entry(rig, v1.logging.interval_m) for rig in v1.rigs],
+        "pattern": pattern,
+        "engine": {
+            "kind": "quasi_static",
+            "dz_m": v1.simulation.dz_sim_m,
+            "move_time_s": v1.logging.move_time_s,
+        },
+        "interaction": {"model": "simple_v0"},
+        "effects": v1.effects.model_dump(mode="json"),
+        "output": v1.output.model_dump(mode="json"),
+    }
+
+
+class Scenario(_Model):
+    """Schema 2 (docs/ARCHITECTURE.md §9)."""
+
+    schema_version: Literal[2] = SCHEMA_VERSION
+    name: str
+    seeds: Seeds = Seeds()
+    geology: GeologyConfig
+    equipment: Annotated[list[EquipmentEntry], Field(min_length=1)]
+    pattern: PatternConfig
+    engine: EngineConfig = EngineConfig()
+    interaction: InteractionConfig = InteractionConfig()
+    effects: EffectsConfig = EffectsConfig()
+    logging: LoggingConfig = LoggingConfig()
+    labels: list[LabelSpec] = []
+    output: OutputConfig = OutputConfig()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _upgrade(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        version = data.get("schema_version", 1 if "rigs" in data else SCHEMA_VERSION)
+        if version == 1:
+            return convert_v1(data)
+        if "seed" in data:  # shorthand for one seed for everything
+            data = dict(data)
+            seed = data.pop("seed")
+            if "seeds" in data:
+                raise ValueError("give either seed or seeds, not both")
+            data["seeds"] = seed
+        return data
+
+    @model_validator(mode="after")
+    def _check(self) -> Scenario:
+        ids = [entry.config_id for entry in self.equipment]
+        duplicates = sorted({i for i in ids if ids.count(i) > 1})
+        if duplicates:
+            raise ValueError(f"equipment: duplicate config_id {duplicates}")
+        dz = self.engine.dz_m
+        for i, entry in enumerate(self.equipment):
+            interval = self.interval_for(entry)
             ratio = interval / dz
             if ratio < 1 - _RATIO_TOL or abs(ratio - round(ratio)) > _RATIO_TOL * ratio:
                 raise ValueError(
-                    f"logging.interval_m ({interval} m for {kind} rigs) must be a whole "
-                    f"multiple of simulation.dz_sim_m ({dz} m)"
+                    f"equipment[{i}] ({entry.config_id}): the depth interval ({interval} m) "
+                    f"must be a whole multiple of engine.dz_m ({dz} m)"
+                )
+            if self.interaction.model == "simple_v0":
+                if entry.kind == "percussive" and entry.control.feed_pressure_bar is None:
+                    raise ValueError(
+                        f"equipment[{i}] ({entry.config_id}): simple_v0 percussive models "
+                        "need control.feed_pressure_bar"
+                    )
+            elif entry.control.rpm is None:
+                raise ValueError(
+                    f"equipment[{i}] ({entry.config_id}): control.rpm is required for kit_v1"
+                )
+        if isinstance(self.pattern, HoleListPattern):
+            for j, hole in enumerate(self.pattern.holes):
+                if hole.config_id is not None and hole.config_id not in ids:
+                    raise ValueError(
+                        f"pattern.holes[{j}].config_id '{hole.config_id}' is not an equipment "
+                        f"config_id {ids}"
+                    )
+        for j, injection in enumerate(self.effects.injections):
+            if injection.config_id is not None and injection.config_id not in ids:
+                raise ValueError(
+                    f"effects.injections[{j}].config_id '{injection.config_id}' is not an "
+                    f"equipment config_id {ids}"
                 )
         return self
 
-    def samples_per_record(self, kind: str) -> int:
-        return round(self.logging.interval_for(kind) / self.simulation.dz_sim_m)
+    @property
+    def seed(self) -> int:
+        """The geology seed; equals every seed when only one was given."""
+        return self.seeds.geology
+
+    @property
+    def config_ids(self) -> list[str]:
+        return [entry.config_id for entry in self.equipment]
+
+    def interval_for(self, entry: EquipmentEntry) -> float:
+        """Depth interval of the log of one equipment configuration."""
+        own = entry.logger.depth_interval_m
+        return own if own is not None else self.logging.depth_interval_m
+
+    def samples_per_record(self, entry: EquipmentEntry) -> int:
+        return round(self.interval_for(entry) / self.engine.dz_m)
+
+    def with_seed(self, seed: int) -> Scenario:
+        """Copy with every seed replaced by ``seed``."""
+        return self.model_copy(update={"seeds": Seeds.single(seed)})
 
     def to_dict(self) -> dict[str, Any]:
         """Plain dict with defaults filled in, suitable for YAML/JSON output."""
@@ -437,7 +1008,7 @@ class Scenario(_Model):
 
 
 def load_scenario(path: str | Path) -> Scenario:
-    """Read and validate a scenario YAML file."""
+    """Read and validate a scenario YAML file (schema 2, or schema 1 converted)."""
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path}: scenario file must contain a YAML mapping at the top level")

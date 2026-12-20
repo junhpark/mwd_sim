@@ -49,19 +49,19 @@ def test_controls_equal_setpoints_when_effects_are_off() -> None:
         rig, depth, 0.02, EffectsConfig.all_disabled(), np.random.default_rng(0)
     )
     assert np.all(controls["feed_force_n"] == 250e3)
-    assert np.all(controls["rot_speed_rps"] == 1.5)
+    assert controls["rot_speed_rad_s"] == pytest.approx(np.full(100, 3 * np.pi))
 
 
 def test_controls_vary_around_operator_mean_and_ramp_up_at_collar() -> None:
     rig = RotaryRig(RotaryRigConfig.model_validate(ROTARY_RIG))
     depth = (np.arange(50_000) + 0.5) * 0.02
     effects = EffectsConfig()
-    factors = {"feed_force_n": 1.1, "rot_speed_rps": 0.9}
+    factors = {"feed_force_n": 1.1, "rot_speed_rad_s": 0.9}
     controls = generate_controls(rig, depth, 0.02, effects, np.random.default_rng(0), factors)
     force = controls["feed_force_n"]
     assert force[100:].mean() == pytest.approx(1.1 * 250e3, rel=0.01)
     assert force[100:].std() == pytest.approx(0.05 * 250e3 / np.sqrt(2), rel=0.1)
-    assert controls["rot_speed_rps"][100:].mean() == pytest.approx(0.9 * 1.5, rel=0.01)
+    assert controls["rot_speed_rad_s"][100:].mean() == pytest.approx(0.9 * 3 * np.pi, rel=0.01)
     # First sample is at about half of the setpoint.
     assert force[0] == pytest.approx(0.5 * 1.1 * 250e3, rel=0.2)
 

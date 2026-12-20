@@ -1,4 +1,5 @@
-"""Command-line entry point: ``mwd-sim run | validate | presets | equipment | version``."""
+"""Command-line entry point: ``mwd-sim run | check | import-csv | validate | presets |
+equipment | version``."""
 
 from __future__ import annotations
 
@@ -95,6 +96,69 @@ def run(
     )
     names = sorted(p.relative_to(out).as_posix() for p in paths.values())
     typer.echo(f"wrote {out}/: " + ", ".join(names))
+
+
+@app.command()
+def check(
+    logdir: Annotated[
+        Path,
+        typer.Argument(help="Run directory or its log/ directory", exists=True, file_okay=False),
+    ],
+    write: Annotated[
+        bool,
+        typer.Option("--write", help="Update the quality columns of log/interval.csv"),
+    ] = False,
+    all_holes: Annotated[
+        bool, typer.Option("--all-holes", help="List every hole with findings, not the first 20")
+    ] = False,
+) -> None:
+    """Check a log against the data contract and report the quality bits that the
+    measured data decide. Exits with 1 if there are errors."""
+    from mwd_sim.contract.check import check_run, write_quality
+
+    try:
+        data, report = check_run(logdir)
+    except (FileNotFoundError, ValueError) as error:
+        raise _fail(f"{logdir}: {error}") from error
+    typer.echo(f"check {data.root}")
+    typer.echo(report.format(max_holes=None if all_holes else 20))
+    if write:
+        path = write_quality(data, report)
+        if path is not None:
+            typer.echo(f"wrote {path} ({report.quality_changed} rows changed)")
+    if not report.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command("import-csv")
+def import_csv(
+    source: Annotated[
+        Path, typer.Argument(help="Site CSV with a depth log", exists=True, dir_okay=False)
+    ],
+    mapping: Annotated[
+        Path,
+        typer.Option("--mapping", help="Mapping YAML: source columns to channels and units"),
+    ],
+    out: Annotated[Path, typer.Option("--out", help="Output directory")],
+) -> None:
+    """Bring a site CSV into the form of the data contract (log/ only)."""
+    from mwd_sim.contract import importer
+
+    try:
+        if not mapping.is_file():
+            raise ValueError(f"mapping file {mapping} not found")
+        paths = importer.import_csv(source, importer.load_mapping(mapping), out)
+    except ValidationError as error:
+        lines = [f"{mapping}: {error.error_count()} invalid field(s)"]
+        for item in error.errors():
+            location = ".".join(str(part) for part in item["loc"]) or "(mapping)"
+            lines.append(f"  {location}: {item['msg']}")
+        raise _fail("\n".join(lines)) from error
+    except (ValueError, OSError) as error:
+        raise _fail(f"{source}: {error}") from error
+    names = sorted(p.relative_to(out).as_posix() for p in paths.values())
+    typer.echo(f"wrote {out}/: " + ", ".join(names))
+    typer.echo(f"next: mwd-sim check {out}")
 
 
 @app.command()

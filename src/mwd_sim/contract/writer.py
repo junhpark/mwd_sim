@@ -180,6 +180,24 @@ def write_run(result: RunResult, out_dir: str | Path, plots: bool | None = None)
         for path in write_plots(result, out / "plots"):
             paths[f"plots/{path.name}"] = path
 
+    paths["manifest"] = write_manifest(
+        out,
+        paths,
+        rows,
+        {
+            "scenario": cfg.name,
+            "seeds": cfg.seeds.model_dump(mode="json"),
+            "grid_shape": list(result.grid.shape),
+        },
+    )
+    return paths
+
+
+def write_manifest(
+    out: Path, paths: dict[str, Path], rows: dict[str, int], extra: dict[str, Any]
+) -> Path:
+    """Write ``manifest.json``: package and contract version, ``extra`` and every file
+    with its SHA-256 and, for tables, the number of rows."""
     files = {}
     for name, path in sorted(paths.items(), key=lambda item: item[1].as_posix()):
         info: dict[str, Any] = {"sha256": _sha256(path)}
@@ -190,12 +208,10 @@ def write_run(result: RunResult, out_dir: str | Path, plots: bool | None = None)
         "package": "mwd-sim",
         "version": __version__,
         "contract_version": CONTRACT_VERSION,
-        "scenario": cfg.name,
-        "seeds": cfg.seeds.model_dump(mode="json"),
+        **extra,
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "grid_shape": list(result.grid.shape),
         "files": files,
     }
-    paths["manifest"] = out / "manifest.json"
-    paths["manifest"].write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return paths
+    path = out / "manifest.json"
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return path

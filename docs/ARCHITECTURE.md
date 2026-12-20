@@ -234,7 +234,7 @@ class RigConfig:
 
 def run_scenario(cfg: Scenario) -> RunResult: ...        # dispatches on cfg.engine.kind
 def write_run(result: RunResult, out_dir: Path) -> None: ...   # log/ and truth/
-def check_log(log_dir: Path) -> CheckReport: ...               # works on simulated or imported logs
+def check_run(root: Path) -> tuple[RunData, CheckReport]: ...  # works on simulated or imported logs
 ```
 
 - 엔진은 `BitLoad`를 만들어 `InteractionModel.respond`를 부른다. 준정적 엔진은 공 하나를 배열로, 시간 영역 엔진은 한 걸음씩 부른다.

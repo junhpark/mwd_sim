@@ -341,3 +341,56 @@
 | `air_pressure_bar` | `air_p` |
 | `event` 열 | `log/event.csv`와 `quality`. 센서 탈락과 이상값 표시는 `truth/event_truth.csv`의 `sensor_fault` |
 | `dip_deg` | `theta_deg = 90 − dip_deg` |
+
+## 9. 검사기
+
+`mwd-sim check LOGDIR [--write] [--all-holes]`는 측정 자료(`log/`)만 읽는다. 시뮬레이터 출력과 가져온 로그에 같은 검사를 쓴다.
+결과는 검사 항목별 건수, 공별 건수, 측정 자료로 판정한 품질 비트의 구간 수로 낸다. 오류가 하나라도 있으면 종료 코드가 1이다. 경고는 종료 코드를 바꾸지 않는다.
+
+| 항목 | 심각도 | 내용 |
+|---|---|---|
+| `table` | 오류 | 필수 표(`rig_config`, `hole`, `interval`)가 없음 |
+| `schema` | 오류 | 필수 열 누락, 모르는 열, 형 불일치, 빈칸을 허용하지 않는 열의 빈칸 |
+| `duplicate` | 오류 | 키가 같은 행 |
+| `reference` | 오류 | 다른 표에 없는 `hole_id`, `config_id`, `run_id` |
+| `unit` | 오류 | 저장 단위와 맞지 않는 열. 공별 대표값(양수의 중앙값)으로 본다. 압력이 0.1 bar(10⁴ Pa)보다 작으면 bar나 MPa 값을 Pa 열에 넣은 것으로, `rop_m_s`가 0.5 m/s보다 크면 m/min 값을 넣은 것으로 본다 |
+| `range` | 오류 | 정의상 범위를 벗어난 값: 경사 0~180°, 방위 0~360° 미만, 비율 0~1, 신규 길이 0~구간 길이 |
+| `range` | 경고 | 설정판 문서(`rig_config/<config_id>.yaml`)의 센서 범위를 벗어난 채널 값 |
+| `clock_reset` | 오류 | 같은 설정판에서 앞 공이 끝나기 전에 시작한 공, 끝이 시작보다 이른 공·사건·비트 이력, 공 안에서 시각이 거꾸로 가는 사건 |
+| `sequence_gap` | 오류 | 공 안에서 빠진 깊이 구간(앞 행의 `to_md_m`보다 뒤에서 시작), 빠진 `event_id` |
+| `depth_jump` | 오류 | 앞 구간과 겹치거나 뒤로 가는 구간, 길이가 0 이하인 구간. 통과 번호가 바뀌면 보지 않는다 |
+| `long_gap` | 경고 | 한 채널이 3구간 이상 이어서 빔 |
+
+- 행의 순서를 로그의 순번으로 본다. 키가 같은 행은 `duplicate`로만 세고 깊이 검사에서는 건너뛴다.
+- 품질 비트: 1은 `clock_reset`이 난 공의 구간, 2는 `depth_jump` 구간, 8은 앞선 통과가 이미 지난 깊이 안의 구간, 4·16·256·1024는 §6의 규칙이다.
+- 설정판 문서가 없어 센서 범위를 모르면 16을, `new_length_m`이 비어 있으면 4를 판정하지 않고 저장된 값을 둔다.
+- `--write`는 판정한 비트만 `quality`와 `qfrac_<name>`에 다시 쓰고 `manifest.json`의 해시를 고친다. 32, 64, 128과 `consumer` 비트는 건드리지 않는다.
+- 단위 판정의 문턱값은 흔한 실수를 잡기 위한 값이다. 암반이나 장비의 상태를 판정하지 않는다.
+
+## 10. 외부 로그 가져오기
+
+`mwd-sim import-csv FILE --mapping MAP.yaml --out DIR`는 현장 CSV의 깊이 로그를 `DIR/log/`(`interval`, `hole`, `rig_config`)와 `manifest.json`으로 바꾼다. 정답 자료는 만들지 않는다.
+예시는 `examples/import/`에 있다.
+
+```yaml
+name: example_import
+read: {delimiter: ";", decimal: ".", encoding: utf-8, skip_rows: 0}
+atmosphere_pa: 101325            # 게이지압과 절대압을 바꿀 때 쓰는 현지 대기압
+fixed: {config_id: RIG-A}        # 모든 행에 같은 값을 넣는 열
+columns:                         # 계약의 열: 원본 열
+  hole_id: "Hole"                # 짧은 표기. 환산 없음
+  rop_m_s: {source: "Pen. rate [m/min]", scale: 0.016666666666666666}
+  air_p: {source: "Air pressure [bar g]", scale: 1.0e5, pressure: gauge}
+depth: {source: "Depth [m]", position: end, interval_m: 0.1}
+rig_config: {method: ROTARY, bit_d_nominal_m: 0.251}
+hole: {site: example}
+```
+
+- 저장값 = 원본값 × `scale` + `offset`. `pressure`는 원본이 게이지압(`gauge`)인지 절대압(`absolute`)인지 적는다. 채널 사전의 저장 방식과 다르면 대기압을 더하거나 뺀다.
+- 깊이는 `columns`의 `from_md_m`, `to_md_m`으로 주거나, `depth`로 열 하나와 일정한 구간 길이를 준다. `position`은 그 깊이가 구간의 `start`, `centre`, `end` 가운데 어디인지다.
+- `hole_id`와 `config_id`는 `fixed`나 `columns`에 꼭 있어야 한다. `pass_id`가 없으면 1로 둔다.
+- 대응표에 없는 열은 비운다. 숫자 열에서 숫자가 아닌 칸은 빈칸이 된다. `quality`와 `qfrac_<name>`은 대응표로 줄 수 없고 가져오기가 계산한다.
+- `hole` 표는 원본에 나온 순서대로 공을 한 줄씩 만든다. `rig_config` 표는 `rig_config`의 값으로 설정판마다 한 줄을 만든다. `log_mode`는 `depth`, 교정 여부는 따로 주지 않으면 거짓이다.
+- 품질 비트는 검사기의 규칙으로 채운다. 여기에 `run_id`가 없으면 64, 교정이 없으면 128을 더한다. 좌표가 없으면 1024가 선다.
+- `contract.importer.write_source_csv`는 같은 대응표를 거꾸로 써서 깊이 로그를 현장 단위 CSV로 내보낸다.
+- 실제 현장 자료는 이 저장소 밖에 둔다. 저장소의 예시는 시뮬레이터 출력으로 만든 가상 자료다.

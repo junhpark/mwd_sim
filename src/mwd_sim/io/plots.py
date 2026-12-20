@@ -472,17 +472,22 @@ def select_hole_ids(run: Run, max_holes: int) -> list[str]:
 def write_plots(run: Run, plot_dir: str | Path, max_hole_logs: int | None = None) -> list[Path]:
     """Write the section, the plan view and a few hole logs; return the files written.
 
-    The section needs the rock grid and is left out for a run without truth data.
-    ``max_hole_logs`` defaults to ``output.max_hole_logs`` of the scenario, or 6.
+    The section needs the rock grid and is left out for a run without truth data; the
+    section and the plan view need the planned hole lines and are left out for a log
+    without them (an imported log). ``max_hole_logs`` defaults to
+    ``output.max_hole_logs`` of the scenario, or 6.
     """
     plot_dir = Path(plot_dir)
     if max_hole_logs is None:
         scenario = getattr(run, "scenario", None)
         max_hole_logs = scenario.output.max_hole_logs if scenario is not None else 6
     written = []
-    if run.grid is not None:
+    geometry = ["collar_e_m", "collar_n_m", "collar_u_m", "plan_theta_deg", "plan_length_m"]
+    located = bool(run.log["hole"][geometry].notna().all(axis=None))
+    if run.grid is not None and located:
         written.append(plot_section(run, plot_dir / "section.png"))
-    written.append(plot_plan(run, plot_dir / "plan.png"))
+    if located:
+        written.append(plot_plan(run, plot_dir / "plan.png"))
     for hole_id in select_hole_ids(run, max_hole_logs):
         written.append(plot_hole_log(run, hole_id, plot_dir / f"hole_{hole_id}.png"))
     return written

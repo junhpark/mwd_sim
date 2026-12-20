@@ -1,0 +1,26 @@
+# Mapping for the virtual site log vendor_log.csv (docs/DATA_CONTRACT.md §9).
+# stored value = source value * scale + offset, in the unit of the channel dictionary.
+name: example_import
+read:
+  delimiter: ";"
+fixed:
+  config_id: RIG-A                 # the same value in every row
+columns:
+  hole_id: "Hole"                  # short form: source column, no conversion
+  rop_m_s: {source: "Pen. rate [m/min]", scale: 0.016666666666666666}
+  p_feed_A: {source: "Feed pressure [bar]", scale: 1.0e5}
+  p_rot_in: {source: "Rotation pressure [bar]", scale: 1.0e5}
+  rpm: "Rotation speed [rpm]"
+  # The source is a gauge pressure; the channel air_p is stored as an absolute pressure.
+  air_p: {source: "Air pressure [bar g]", scale: 1.0e5, pressure: gauge}
+depth:
+  source: "Depth [m]"              # one depth per row: the end of a 0.1 m interval
+  position: end
+  interval_m: 0.1
+rig_config:
+  method: ROTARY
+  bit_d_nominal_m: 0.251
+  flushing: air
+hole:
+  site: example
+  crs: "local ENU, m"

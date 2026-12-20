@@ -432,8 +432,10 @@ def empty(name: str) -> pd.DataFrame:
     return conform(name, pd.DataFrame())
 
 
-def validate(name: str, frame: pd.DataFrame) -> list[str]:
-    """Problems of a table against its schema; an empty list means it conforms."""
+def validate(name: str, frame: pd.DataFrame, check_key: bool = True) -> list[str]:
+    """Problems of a table against its schema; an empty list means it conforms.
+
+    ``check_key=False`` leaves repeated keys to the caller."""
     schema = SCHEMAS[name]
     problems: list[str] = []
     for column in schema.columns:
@@ -460,7 +462,7 @@ def validate(name: str, frame: pd.DataFrame) -> list[str]:
             ok = bool(values.map(lambda v: isinstance(v, str)).all())
         if not ok:
             problems.append(f"{name}.{col_name}: expected {column.dtype}, found {series.dtype}")
-    if all(k in frame.columns for k in schema.key):
+    if check_key and all(k in frame.columns for k in schema.key):
         duplicated = int(frame.duplicated(list(schema.key)).sum())
         if duplicated:
             problems.append(f"{name}: {duplicated} rows repeat the key {schema.key}")

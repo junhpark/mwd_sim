@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+import mwd_sim
+from mwd_sim.cli import app
+
+from .conftest import SCENARIO_DIR, SCENARIO_FILES
+
+runner = CliRunner()
+
+
+def test_version() -> None:
+    result = runner.invoke(app, ["version"])
+    assert result.exit_code == 0
+    assert mwd_sim.__version__ in result.output
+
+
+@pytest.mark.parametrize("name", SCENARIO_FILES)
+def test_run_example_scenarios(name: str, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["run", str(SCENARIO_DIR / name), "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    assert "records" in result.output
+    for file in ("mwd.csv", "truth.csv", "holes.csv", "geology.npz", "scenario.yaml"):
+        assert (out / file).is_file()
+    assert (out / "manifest.json").is_file()
+    assert (out / "plots" / "section.png").is_file()
+    assert (out / "plots" / "plan.png").is_file()
+    assert len(list((out / "plots").glob("hole_*.png"))) == 6
+    assert len(pd.read_csv(out / "mwd.csv")) == len(pd.read_csv(out / "truth.csv")) > 5000
+
+
+def test_run_twice_gives_identical_logs_and_seed_override_changes_them(tmp_path: Path) -> None:
+    scenario = str(SCENARIO_DIR / "drift_percussive.yaml")
+    for name, extra in (("a", []), ("b", []), ("c", ["--seed", "8"])):
+        args = ["run", scenario, "--out", str(tmp_path / name), "--no-plots", *extra]
+        assert runner.invoke(app, args).exit_code == 0
+    assert (tmp_path / "a" / "mwd.csv").read_bytes() == (tmp_path / "b" / "mwd.csv").read_bytes()
+    assert (tmp_path / "a" / "mwd.csv").read_bytes() != (tmp_path / "c" / "mwd.csv").read_bytes()
+    assert not (tmp_path / "a" / "plots").exists()
+    written = yaml.safe_load((tmp_path / "c" / "scenario.yaml").read_text())
+    assert written["seed"] == 8
+
+
+@pytest.mark.parametrize("name", SCENARIO_FILES)
+def test_validate_example_scenarios(name: str) -> None:
+    result = runner.invoke(app, ["validate", str(SCENARIO_DIR / name)])
+    assert result.exit_code == 0
+    assert result.output.startswith("OK ")
+
+
+def test_validate_reports_the_invalid_field(bench_raw: dict[str, Any], tmp_path: Path) -> None:
+    bench_raw["geology"]["units"]["soft"]["ucs_mean_mpa"] = -1
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(yaml.safe_dump(bench_raw))
+    result = runner.invoke(app, ["validate", str(bad)])
+    assert result.exit_code == 1
+    assert "geology.units.soft.ucs_mean_mpa" in result.output
+
+
+def test_validate_reports_holes_outside_the_grid(bench_raw: dict[str, Any], tmp_path: Path) -> None:
+    bench_raw["pattern"]["hole_length_m"] = 20
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(yaml.safe_dump(bench_raw))
+    for command in (["validate", str(bad)], ["run", str(bad), "--out", str(tmp_path / "o")]):
+        result = runner.invoke(app, command)
+        assert result.exit_code == 1
+        assert "outside the rock grid" in result.output
+    assert not (tmp_path / "o").exists()
+
+
+def test_missing_scenario_file() -> None:
+    result = runner.invoke(app, ["validate", "does_not_exist.yaml"])
+    assert result.exit_code != 0
+
+
+def test_presets_lists_example_scenarios(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["presets"])
+    assert result.exit_code == 0
+    assert "bench_rotary" in result.output and "drift_percussive" in result.output
+    explicit = runner.invoke(app, ["presets", "--dir", str(SCENARIO_DIR)])
+    assert explicit.output.count("\n") == 2
+    empty = runner.invoke(app, ["presets", "--dir", str(tmp_path)])
+    assert empty.exit_code == 1
+
+
+def test_presets_found_from_another_working_directory(tmp_path: Path) -> None:
+    cwd = Path.cwd()
+    os.chdir(tmp_path)
+    try:
+        result = runner.invoke(app, ["presets"])
+    finally:
+        os.chdir(cwd)
+    assert result.exit_code == 0
+    assert "bench_rotary" in result.output

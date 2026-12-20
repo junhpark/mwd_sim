@@ -59,13 +59,15 @@ def test_run_twice_gives_identical_logs_and_seed_override_changes_them(tmp_path:
     assert written["seeds"] == {"geology": 8, "operation": 8, "sensor": 8}
 
 
-def test_run_reports_a_model_that_is_not_implemented(tmp_path: Path) -> None:
+def test_run_kit_v1_scenario(tmp_path: Path) -> None:
     raw = kit_raw()
     path = tmp_path / "kit.yaml"
     path.write_text(yaml.safe_dump(raw))
-    result = runner.invoke(app, ["run", str(path), "--out", str(tmp_path / "o")])
-    assert result.exit_code == 1
-    assert "kit_v1 models are not implemented yet" in result.output
+    out = tmp_path / "o"
+    result = runner.invoke(app, ["run", str(path), "--out", str(out), "--no-plots"])
+    assert result.exit_code == 0, result.output
+    assert (out / "log" / "interval.csv").is_file()
+    assert (out / "truth" / "interval_truth.csv").is_file()
 
 
 @pytest.mark.parametrize("name", SCENARIO_FILES)

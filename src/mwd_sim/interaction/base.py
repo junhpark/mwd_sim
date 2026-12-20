@@ -40,6 +40,7 @@ class BitResponse:
     rop_m_s: ArrayLike  # new penetration only
     torque_req_nm: ArrayLike  # NaN where the model has no bit torque
     params: dict[str, ArrayLike] = field(default_factory=dict)  # coefficients used -> truth
+    abrasivity: ArrayLike | None = None  # relative abrasivity I_abr for the wear (eq. C4)
 
 
 class InteractionModel(Protocol):

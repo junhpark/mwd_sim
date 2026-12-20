@@ -1,0 +1,56 @@
+# 가상 실험 T01 (docs/SCENARIOS.md): 하향·수평·상향 공을 같은 피드 압력으로 뚫는다.
+# docs/PHYSICS.md §13의 기준 조건: 피드 100 bar, 복귀 15 bar, 면적 20/12 cm2, 효율 0.9,
+# 로드 계통 질량 200 kg(4 m 로드 47.5 kg/m + 비트 10 kg), 공벽 마찰 1 kN.
+# 식 A3에 따른 실제 축력은 17.34 / 15.38 / 13.42 kN이고 측정 피드 압력은 같다.
+# 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T01_attitude
+seeds: {geology: 1}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [20, 20, 20]
+    cell_m: [1, 1, 0.5]
+  units:
+    rock: {class: medium, ucs_mean_mpa: 100, ucs_cv: 0.0, abrasivity: 0.4, fracture_index: 0.0}
+  layering:
+    ref_point_m: [10, 10]
+    sequence:
+      - {unit: rock}
+
+equipment:
+  - config_id: T01-A
+    method: TH              # 프로파일 없음: 피드 기구는 탑해머 기본 가정값(기준 조건과 같다)
+    tool: {bit_d_mm: 45}
+    control: {percussion_pressure_bar: 200, feed_pressure_bar: 100, rpm: 150}
+    limits: {torque_max_nm: 1000}
+    string: {rod_length_m: 4.0}
+    assumed:
+      string: {rod_mass_kg_per_m: 47.5, bit_mass_kg: 10.0, drag_kn: 1.0}
+      impact: {energy_rated_j: 200, freq_rated_hz: 60, pressure_rated_bar: 200}
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: DOWN, collar_m: [10.5, 10.5, 10.0], theta_deg: 0, az_deg: 90, length_m: 3.0}
+    - {hole_id: LEVEL, collar_m: [10.5, 10.5, 10.0], theta_deg: 90, az_deg: 90, length_m: 3.0}
+    - {hole_id: UP, collar_m: [10.5, 10.5, 10.0], theta_deg: 180, az_deg: 90, length_m: 3.0}
+
+engine: {kind: quasi_static, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: false}
+  limits: {enabled: false}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: false}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

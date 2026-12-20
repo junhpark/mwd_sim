@@ -17,6 +17,7 @@ from numpy.typing import ArrayLike
 from mwd_sim import units
 from mwd_sim.data import load_table
 from mwd_sim.equipment.rig_config import FeedMechanism, Mechanism, RigConfig, RotationDrive
+from mwd_sim.interaction.energy import se_bin_pa
 from mwd_sim.mechanics import axial, impact
 
 
@@ -174,9 +175,8 @@ def derived_columns(
     # A negative work (for example from a spiked return pressure) is not a valid input:
     # the specific energy stays blank rather than showing a negative or a small value.
     parts = [work_axial, work_rot] + ([work_impact] if rig.method == "TH" else [])
-    valid = (volume > 0) & np.all([part >= 0 for part in parts], axis=0)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        se_pa = np.where(valid, sum(parts) / volume, np.nan)
+    valid = np.all([part >= 0 for part in parts], axis=0)
+    se_pa = np.where(valid, se_bin_pa(sum(parts), volume), np.nan)  # eq. S4
     return {
         "wob_N": wob,
         "torque_bit_Nm": torque,

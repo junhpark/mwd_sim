@@ -32,4 +32,25 @@ def make_model(rig: RigConfig, cfg: Scenario) -> InteractionModel:
         return SimpleV0PercussiveModel(
             coefficients=coefficients or SimpleV0Percussive(), method=method
         )
-    raise NotImplementedError("kit_v1 models are not implemented yet")
+    from mwd_sim.interaction.percussive_kit_v1 import PercussiveKitModel
+    from mwd_sim.interaction.rotary_kit_v1 import RotaryKitModel
+
+    names = cfg.geology.unit_names  # unit_id is the index into this tuple
+    units_given = tuple(cfg.geology.units[name].coefficients for name in names)
+    if method == "rotary":
+        return RotaryKitModel(
+            config=cfg.interaction.rotary,
+            rock_map=cfg.interaction.rock_map,
+            unit_coefficients=units_given,
+        )
+    if "rot_speed_rad_s" not in rig.control:
+        raise ValueError(
+            f"equipment '{rig.config_id}': control.rpm is required for the kit_v1 "
+            f"percussive model (without rotation there is no advance)"
+        )
+    return PercussiveKitModel(
+        method=method,
+        config=cfg.interaction.percussive,
+        rock_map=cfg.interaction.rock_map,
+        unit_coefficients=units_given,
+    )

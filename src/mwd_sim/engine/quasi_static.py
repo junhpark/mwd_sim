@@ -24,23 +24,25 @@ from mwd_sim.contract import tables
 from mwd_sim.drilling.pattern import Hole, check_holes_in_grid, generate_holes
 from mwd_sim.engine import effects as fx
 from mwd_sim.engine.controls import control_names, draw_operator_factors, generate_controls
-from mwd_sim.equipment.rig_config import RigConfig
+from mwd_sim.equipment.rig_config import RigConfig, WearSpec
 from mwd_sim.geology.build import build_grid
 from mwd_sim.geology.grid import RockGrid, RockSamples
 from mwd_sim.geology.labels import make_labels
 from mwd_sim.interaction import BitLoad, BitResponse, InteractionModel, ToolState, make_model
 from mwd_sim.interaction import simple_v0 as v0
+from mwd_sim.interaction.energy import se_bin_pa
 from mwd_sim.measurement import channels as ch
 from mwd_sim.measurement import quality as q
 from mwd_sim.measurement.logger import RecordGroups, interval_rate_m_s, step_time_s
 from mwd_sim.measurement.sensors import apply_sensor
-from mwd_sim.mechanics import axial
+from mwd_sim.mechanics import axial, impact
 from mwd_sim.trajectory.plan import plan_survey
 
 # Independent random streams, keyed so that changing the number or order of holes
 # does not change the geology (docs/ARCHITECTURE.md §8).
 _STREAM_GEOLOGY, _STREAM_RIG, _STREAM_HOLE, _STREAM_OPERATOR, _STREAM_LABEL = range(5)
 _BISECTION_STEPS = 60
+_WEAR_PASSES = 4  # fixed-point passes for the wear along one hole (eqs. C4 to C6)
 PASS_ID = 1  # the quasi-static engine drills every hole in one pass
 
 STATE_COLLAR, STATE_DRILL, STATE_LIMIT, STATE_ROD_CHANGE = "COLLAR", "DRILL", "LIMIT", "ROD_CHANGE"
@@ -107,7 +109,8 @@ class HoleSteps:
     eta_transfer: np.ndarray | None
     eta_contact: np.ndarray | None
     eta_wear: np.ndarray
-    wear_w: np.ndarray
+    wear_w: np.ndarray  # at the start of each step
+    wear_w_end: float  # after the last step
     params: dict[str, np.ndarray]
     channels: dict[str, np.ndarray]  # true value of each measured channel except the rate
     limit_active: np.ndarray
@@ -162,6 +165,53 @@ def _legacy_percussive(model: InteractionModel) -> bool:
     return model.name == "simple_v0" and model.method != "rotary"
 
 
+def _injected_efficiency(cfg: Scenario, config_id: str, md: np.ndarray) -> np.ndarray:
+    """Product of the tool efficiency factors injected over depth ranges of this
+    configuration (``effects.injections``, type ``tool_efficiency``)."""
+    factor = np.ones(len(md))
+    for injection in cfg.effects.injections:
+        if injection.type != "tool_efficiency":
+            continue
+        if injection.config_id not in (None, config_id):
+            continue
+        factor = np.where(
+            (md >= injection.from_md_m) & (md < injection.to_md_m),
+            factor * injection.factor,
+            factor,
+        )
+    return factor
+
+
+def _kit_wear(
+    w_start: float,
+    wear: WearSpec,
+    abrasivity: np.ndarray,
+    wob: np.ndarray,
+    torque: np.ndarray,
+    omega: np.ndarray,
+    impact_power_w: np.ndarray | None,
+    rop: np.ndarray,
+    dz: float,
+    skip: np.ndarray,
+) -> np.ndarray:
+    """Wear at the start of every step and after the last one (eqs. C4, C6), length
+    ``n + 1``.
+
+    ``dw = k_w·I_abr·P_contact·Δt / E_ref`` with ``Δt = Δmd / v`` and
+    ``P_contact = WOB·v + T_bit·ω + P_absorbed``. Steps without contact or without
+    advance (``skip``, ``v <= 0``) add nothing.
+    """
+    power = wob * rop + torque * omega
+    if impact_power_w is not None:
+        power = power + impact_power_w
+    with np.errstate(divide="ignore", invalid="ignore"):
+        dt = np.where(rop > 0, dz / rop, 0.0)
+    dw = np.where(
+        skip | ~np.isfinite(power), 0.0, wear.k_w * abrasivity * power * dt / wear.e_ref_j
+    )
+    return w_start + np.concatenate([[0.0], np.cumsum(dw)])
+
+
 def solve_steps(
     hole: Hole,
     rock: RockSamples,
@@ -177,24 +227,20 @@ def solve_steps(
     md = rock.md_m
     n = len(md)
     everything = slice(None)
-    string, feed = rig.actual.string, rig.actual.feed
+    kit = model.name == "kit_v1"
+    percussive = model.method != "rotary"
+    mech = rig.actual
+    string, feed = mech.string, mech.feed
     joints = axial.rod_joints(md, string.first_rod_length_m, string.rod_length_m)
     rods = 1 + joints
     in_void = rock.is_void.astype(bool) if eff.void.enabled else np.zeros(n, dtype=bool)
     omega = commands.get("rot_speed_rad_s")
     force_based = not _legacy_percussive(model)
-
-    # Wear of the legacy models (eq. E1). Voids neither wear the bit nor feel the wear.
-    abrasive = fx.abrasive_metres(rock.abrasivity, dz, state.bit_abrasive_m, skip=in_void)
-    if eff.bit_wear.enabled:
-        eta_wear = fx.wear_factor(abrasive[:-1], eff.bit_wear.w_max, eff.bit_wear.wear_length_m)
-    else:
-        eta_wear = np.ones(n)
-    wear_w = 1.0 - eta_wear
+    injected = _injected_efficiency(cfg, rig.config_id, md)
 
     # Axial force (eqs. A1 to A4). A force command is turned into a supply pressure with
     # the nominal mechanism; the actual mechanism decides what reaches the bit.
-    m_eff = ch.string_mass_kg(rig.actual, rods, md)
+    m_eff = ch.string_mass_kg(mech, rods, md)
     if force_based:
         if "feed_force_n" in commands:
             nominal = rig.nominal.feed
@@ -218,49 +264,133 @@ def solve_steps(
     else:
         wob = np.full(n, np.nan)
 
-    # Impact transfer of the legacy percussive model (eqs. P1, P2).
-    e_abs = freq = eta_transfer = eta_contact = None
-    if _legacy_percussive(model):
+    # Impact at the hammer and its way to the bit.
+    e_blow = freq = eta_transfer = None
+    legacy_contact = None
+    if _legacy_percussive(model):  # eqs. P1, P2
         c = model.coefficients  # type: ignore[attr-defined]
         p_perc, p_feed = commands["percussion_pressure_pa"], commands["feed_pressure_pa"]
+        e_blow = v0.blow_energy_j(p_perc, c)
         freq = v0.blow_freq_hz(p_perc, c)
         eta_transfer = v0.joint_transfer(joints, c)
-        eta_contact = v0.feed_match(p_feed, p_perc, c)
-        e_abs = v0.blow_energy_j(p_perc, c) * eta_transfer * eta_contact
+        legacy_contact = v0.feed_match(p_feed, p_perc, c)
+    elif percussive:  # eqs. W5, W2
+        spec = mech.impact
+        assert spec is not None
+        p_perc = commands["percussion_pressure_pa"]
+        e_blow = impact.blow_energy_j(p_perc, spec.energy_rated_j, spec.pressure_rated_pa)
+        freq = impact.blow_freq_hz(p_perc, spec.freq_rated_hz, spec.pressure_rated_pa)
+        rod_length = axial.string_length_m(rods, string.first_rod_length_m, string.rod_length_m, md)
+        eta_transfer = impact.transfer_efficiency(
+            rig.method, rod_length, joints, string.attenuation_per_m, string.joint_efficiency
+        )
+
+    def contact_at(wob_sel: np.ndarray, sel: Any) -> np.ndarray | None:
+        """Contact efficiency: feed matching (eq. P2) or a function of the bit force (W3)."""
+        if legacy_contact is not None:
+            return legacy_contact[sel]
+        if e_blow is None:
+            return None
+        spec = mech.impact
+        assert spec is not None
+        return impact.contact_efficiency(wob_sel, spec.contact_eta_max, spec.contact_force_ref_n)
+
+    def absorbed_at(wob_sel: np.ndarray, sel: Any) -> np.ndarray | None:
+        contact = contact_at(wob_sel, sel)
+        if e_blow is None or eta_transfer is None or contact is None:
+            return None
+        return impact.absorbed_energy_j(e_blow[sel], eta_transfer[sel], contact)
 
     def load_at(wob_sel: np.ndarray, sel: Any) -> BitLoad:
         return BitLoad(
             wob_n=wob_sel,
             rot_speed_rad_s=0.0 if omega is None else omega[sel],
-            impact_energy_j=None if e_abs is None else e_abs[sel],
+            impact_energy_j=absorbed_at(wob_sel, sel),
             impact_freq_hz=None if freq is None else freq[sel],
         )
 
-    def respond(wob_sel: np.ndarray, sel: Any) -> BitResponse:
-        tool = ToolState(bit_d_m=rig.bit_d_m, eta_clear=1.0, eta_wear=eta_wear[sel])
-        return model.respond(rock.subset(sel), load_at(wob_sel, sel), tool)
+    def solve(eta_wear: np.ndarray) -> tuple[np.ndarray, BitResponse, np.ndarray]:
+        """Bit force, response and torque-limit flags for a wear efficiency."""
 
-    # Torque limit (eq. H5): lower the bit force until the required torque equals the
-    # available torque. Torque rises with the bit force, so bisection finds it.
-    response = respond(wob, everything)
-    torque_limited = np.zeros(n, dtype=bool)
-    if eff.limits.enabled and omega is not None:
-        t_avail = rig.limits.torque_avail_nm(omega)
-        over = np.asarray(response.torque_req_nm) > t_avail
-        if over.any():
-            index = np.flatnonzero(over)
-            low, high = np.zeros(len(index)), wob[index].copy()
-            for _ in range(_BISECTION_STEPS):
-                mid = 0.5 * (low + high)
-                too_high = np.asarray(respond(mid, index).torque_req_nm) > t_avail[index]
-                high = np.where(too_high, mid, high)
-                low = np.where(too_high, low, mid)
-            wob = wob.copy()
-            wob[index] = low
-            torque_limited = over
-            response = respond(wob, everything)
-    rop = np.array(response.rop_m_s, dtype=float)
+        def respond(wob_sel: np.ndarray, sel: Any) -> BitResponse:
+            tool = ToolState(bit_d_m=rig.bit_d_m, eta_clear=1.0, eta_wear=eta_wear[sel])
+            return model.respond(rock.subset(sel), load_at(wob_sel, sel), tool)
+
+        # Torque limit (eq. H5): lower the bit force until the required torque equals
+        # the available torque. Torque rises with the bit force, so bisection finds it.
+        wob_now = wob
+        response = respond(wob_now, everything)
+        limited = np.zeros(n, dtype=bool)
+        if eff.limits.enabled and omega is not None and force_based:
+            t_avail = rig.limits.torque_avail_nm(omega)
+            over = np.asarray(response.torque_req_nm) > t_avail
+            if over.any():
+                index = np.flatnonzero(over)
+                low, high = np.zeros(len(index)), wob_now[index].copy()
+                for _ in range(_BISECTION_STEPS):
+                    mid = 0.5 * (low + high)
+                    too_high = np.asarray(respond(mid, index).torque_req_nm) > t_avail[index]
+                    high = np.where(too_high, mid, high)
+                    low = np.where(too_high, low, mid)
+                wob_now = wob_now.copy()
+                wob_now[index] = low
+                limited = over
+                response = respond(wob_now, everything)
+        return wob_now, response, limited
+
+    def after_effects(response: BitResponse) -> np.ndarray:
+        """Rate after fracture, void and the feed speed cap (docs/v0/PHYSICS.md §5)."""
+        rate = np.array(response.rop_m_s, dtype=float)
+        if eff.fracture.enabled:
+            rate *= fx.fracture_pr_factor(rock.fracture_index, eff.fracture.pr_gain)
+        rate = np.where(in_void, rig.limits.feed_speed_max_m_s, rate)
+        return np.minimum(rate, rig.limits.feed_speed_max_m_s) if eff.limits.enabled else rate
+
+    # Wear. simple_v0: eq. E1 over the abrasive metres, known before the response.
+    # kit_v1: eqs. C4 to C6 depend on the response, so the wear along the hole is found
+    # by fixed-point passes (the wear changes little over one hole).
+    load_factor = eff.void.load_factor
+    wear_on = eff.bit_wear.enabled
+    if kit:
+        wear_w = np.full(n, state.wear_w)
+        wear_w_end = state.wear_w
+        passes = _WEAR_PASSES if wear_on else 1
+        for i in range(passes):
+            eta_wear = np.exp(-mech.wear.k_eta * wear_w) * injected
+            wob_now, response, torque_limited = solve(eta_wear)
+            if not wear_on:
+                break
+            absorbed = absorbed_at(wob_now, everything)
+            assert response.abrasivity is not None
+            path = _kit_wear(
+                state.wear_w,
+                mech.wear,
+                np.asarray(response.abrasivity, dtype=float),
+                wob_now,
+                np.asarray(response.torque_req_nm, dtype=float),
+                np.zeros(n) if omega is None else omega,
+                None if absorbed is None or freq is None else absorbed * freq,
+                after_effects(response),
+                dz,
+                skip=in_void,
+            )
+            wear_w_end = float(path[-1])
+            if i < passes - 1:  # the reported wear is the one the response was solved with
+                wear_w = path[:-1]
+    else:
+        abrasive = fx.abrasive_metres(rock.abrasivity, dz, state.bit_abrasive_m, skip=in_void)
+        if wear_on:
+            eta_legacy = fx.wear_factor(abrasive, eff.bit_wear.w_max, eff.bit_wear.wear_length_m)
+        else:
+            eta_legacy = np.ones(n + 1)
+        wear_w = 1.0 - eta_legacy[:-1]
+        wear_w_end = float(1.0 - eta_legacy[-1])
+        eta_wear = eta_legacy[:-1] * injected
+        wob_now, response, torque_limited = solve(eta_wear)
+    wob = wob_now
     torque = np.array(response.torque_req_nm, dtype=float)
+    eta_contact = contact_at(wob, everything)
+    e_abs = absorbed_at(wob, everything)
 
     # Channels that only the legacy models have (eqs. R4, P4, P5), before the void.
     aux: dict[str, np.ndarray] = {}
@@ -268,20 +398,17 @@ def solve_steps(
         tool = ToolState(bit_d_m=rig.bit_d_m, eta_clear=1.0, eta_wear=eta_wear)
         aux = model.aux_channels(rock, load_at(wob, everything), tool, commands)
 
-    # Fracture and void (docs/v0/PHYSICS.md §5.1).
-    if eff.fracture.enabled:
-        rop *= fx.fracture_pr_factor(rock.fracture_index, eff.fracture.pr_gain)
+    # Fracture, void and the feed speed limit (docs/v0/PHYSICS.md §5.1, §5.4).
     v_max = rig.limits.feed_speed_max_m_s
-    load_factor = eff.void.load_factor
-    rop = np.where(in_void, v_max, rop)
+    uncapped = np.array(response.rop_m_s, dtype=float)
+    if eff.fracture.enabled:
+        uncapped *= fx.fracture_pr_factor(rock.fracture_index, eff.fracture.pr_gain)
+    rop = after_effects(response)
+    capped = (uncapped > v_max) & ~in_void if eff.limits.enabled else np.zeros(n, dtype=bool)
     wob = np.where(in_void, load_factor * wob, wob)
     torque = np.where(in_void, load_factor * torque, torque)
-
-    # Feed speed limit (§5.4).
-    capped = np.zeros(n, dtype=bool)
-    if eff.limits.enabled:
-        capped = (rop > v_max) & ~in_void
-        rop = np.minimum(rop, v_max)
+    if kit and e_abs is not None:
+        e_abs = np.where(in_void, load_factor * e_abs, e_abs)  # the bit hardly meets rock
     limit_active = (torque_limited | capped) & ~in_void
 
     # Rod changes (§5.5): a pause at each connection, optionally steps without advance.
@@ -299,11 +426,18 @@ def solve_steps(
         channels["p_feed_A"] = np.where(torque_limited | in_void, p_a, p_a_cmd)
         channels["p_feed_B"] = p_b
         channels["p_rot_in"], channels["p_rot_out"] = ch.rotation_pressures_pa(
-            torque, rig.actual.rotation
+            torque, mech.rotation
         )
         assert omega is not None
         channels["rpm"] = units.rad_s_to_rpm(omega)
         channels.update(aux)
+        if rig.method == "TH":
+            assert freq is not None
+            channels["p_perc"] = commands["percussion_pressure_pa"]
+            channels["freq_hz"] = freq
+        elif rig.method == "DTH":
+            # The supply air drives the hammer: stored as an absolute pressure.
+            channels["air_p"] = units.gauge_to_abs(commands["percussion_pressure_pa"])
     else:
         reduce = np.where(in_void, load_factor, 1.0)
         channels["p_perc"] = commands["percussion_pressure_pa"]
@@ -330,6 +464,7 @@ def solve_steps(
         eta_contact=eta_contact,
         eta_wear=eta_wear,
         wear_w=wear_w,
+        wear_w_end=wear_w_end,
         params={k: np.asarray(v, dtype=float) for k, v in response.params.items()},
         channels=channels,
         limit_active=limit_active,
@@ -475,10 +610,7 @@ def simulate_hole(
 
     energy = step_energy_j(steps, dz)
     drilled_volume = rig.bit_area_m2 * new_length
-    with np.errstate(divide="ignore", invalid="ignore"):
-        se_true = np.where(
-            drilled_volume > 0, groups.sum(np.nan_to_num(energy)) / drilled_volume, np.nan
-        )
+    se_true = se_bin_pa(groups.sum(np.nan_to_num(energy)), drilled_volume)  # eq. S4
     unit_id = groups.mode(rock.unit_id, len(grid.unit_names))
     truth: dict[str, Any] = {
         "hole_id": hole.hole_id,
@@ -518,8 +650,12 @@ def simulate_hole(
     abrasive_end = fx.abrasive_metres(rock.abrasivity, dz, state.bit_abrasive_m, skip=steps.in_void)
     state.bit_drilled_m += n * dz
     state.bit_abrasive_m = float(abrasive_end[-1])
-    state.wear_w = float(steps.wear_w[-1])
-    state.eta_wear = float(steps.eta_wear[-1])
+    state.wear_w = steps.wear_w_end
+    state.eta_wear = (
+        float(np.exp(-rig.actual.wear.k_eta * steps.wear_w_end))
+        if model.name == "kit_v1"
+        else 1.0 - steps.wear_w_end
+    )
     state.clock_s = t_end + cfg.engine.move_time_s
     state.holes_drilled += 1
     state.run_hole_first = state.run_hole_first or hole.hole_id

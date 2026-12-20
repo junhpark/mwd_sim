@@ -31,6 +31,7 @@ from mwd_sim.equipment.profiles import (
     motor_options_for,
 )
 from mwd_sim.equipment.tools import TOOL_KIND, ToolSpec, get_tool
+from mwd_sim.interaction.energy import area_m2
 
 ASSUMED_SOURCE = "assumed default"
 SCENARIO_ASSUMED_SOURCE = "scenario (assumed)"
@@ -210,7 +211,7 @@ class RigConfig:
 
     @property
     def bit_area_m2(self) -> float:
-        return float(np.pi * self.bit_d_m**2 / 4.0)
+        return area_m2(self.bit_d_m)  # eq. S1
 
 
 # ------------------------------------------------------------------ assumed defaults

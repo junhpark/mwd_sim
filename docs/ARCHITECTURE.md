@@ -1,70 +1,168 @@
 # 아키텍처
 
-## 1. 설계 원칙
+설계 기준은 연구 키트 v1.0 「광산 천공 MWD 기반 암반물성 평가와 특성화 시뮬레이터 — 기술 배경과 구현 요구사항」이다.
+이 문서는 그 가운데 이 저장소가 맡는 부분의 구조를 정한다. Phase 1에서 구현한 엔진의 구현 기준은 [v0/ARCHITECTURE.md](v0/ARCHITECTURE.md)에 있다.
 
-- 엔진과 화면을 나눈다. 물리 계산은 파이썬 패키지 `mwd_sim` 한 곳에만 둔다. CLI, 웹 백엔드, 노트북이 모두 같은 함수를 부른다.
+관련 문서: [물리 모형](PHYSICS.md), [데이터 계약](DATA_CONTRACT.md), [장비 프로파일과 공구](EQUIPMENT.md), [가상 실험](SCENARIOS.md), [출처](SOURCES.md), [개발 단계](ROADMAP.md).
+
+## 1. 범위
+
+설계 기준안은 천공 기록 하나를 다섯 모듈이 공유하는 구조를 둔다.
+
+| 모듈 | 입력 → 출력 | 이 저장소 |
+|---|---|---|
+| ① 장비 운전 | 조작 명령, 모드, 로드 구성 → 힘·회전·타격·유량과 상태 전이 | 포함 |
+| ② 암반–비트 상호작용 | 비트 위치, 암반장, 전달 에너지 → 굴진, 토크, 암분, 마모 | 포함 |
+| ③ MWD 계측 | 연속 물리량 → 시간 로그, 깊이 로그, 결측, 품질 비트 | 포함 |
+| ④ 해석·역산 | 계측값, 장비 이력 → 암반 물성 추정 | 범위 밖 |
+| ⑤ 공간 모델·훈련 | 공 궤적, 추정값, 사건 → 단면·블록·운전 재생 | 재생과 표시만 포함. 추정값의 공간 모델은 범위 밖 |
+
+```
+운전자·계획 → 제어기 → 유압·공압·전동 구동 → 로드·해머 → 비트 ↔ 암반장
+                ↑             ↓                  ↓       ↓
+                └── 지연된 피드백 ── 센서        배출 ← 암분
+                                    ↓
+                             로거 → 품질 판정 → log/   (여기까지가 이 저장소)
+```
+
+④와 ⑤의 추정 부분은 `log/`를 읽는 별도 도구의 몫이다. 이 저장소는 그 도구가 결과를 돌려줄 표의 형식(`prediction`)만 정한다.
+
+## 2. 설계 원칙
+
+- 정방향은 지질을 알고 계측값을 만든다. 측정 자료(`log/`)에는 실제 로거에서 얻을 수 있는 정보만 두고, 실제 암반 물성·실제 비트 축력·절리 통과 여부는 정답 자료(`truth/`)에 둔다.
+- 측정 자료의 형식은 실제 로그와 같게 한다. 실제 로그를 같은 형식으로 가져오면 같은 검사기와 화면을 쓴다.
+- 정방향 모형을 두 계열(`simple_v0`, `kit_v1`)로 유지한다. 한 모형으로 만든 자료를 같은 식으로 되짚은 결과는 단위시험에만 쓸 수 있다.
+- 문헌과 제원표에서 온 값, 설계 기준안이 제안한 모형, 이 저장소가 가정한 값을 구분해 적는다([PHYSICS.md](PHYSICS.md) §14).
+- 실제 기종의 제어 알고리즘과 보호 설정값을 만들어 내지 않는다. 제어는 모의시험용 일반형이다.
+- 물리 계산은 파이썬 패키지 `mwd_sim` 한 곳에만 둔다. CLI, 웹 백엔드, 노트북이 같은 함수를 부른다.
 - 시나리오 파일 하나가 실행 전체를 정한다. 같은 시나리오와 시드는 같은 결과를 낸다.
-- 측정 자료와 정답 자료를 다른 파일로 내보낸다. 로그를 쓰는 쪽이 정답을 실수로 읽지 않게 한다.
-- 천공 방식은 공통 인터페이스 뒤에 둔다. 새 방식이나 새 장비를 더할 때 엔진의 나머지를 고치지 않는다.
 
-## 2. 자료 흐름
+## 3. 계층
 
 ```
-scenario.yaml
-   │  (config: 검증)
-   ▼
-┌──────────┐   ┌──────────┐   ┌─────────────────────────────┐   ┌──────────┐
-│ geology  │──▶│ pattern  │──▶│ drilling                    │──▶│ io       │
-│ 암반 격자 │   │ 공 배치   │   │ 표본 추출 → 조작 변수 → 천공  │   │ CSV, 그림 │
-└──────────┘   └──────────┘   │ 모형 → 효과 → 로깅            │   └──────────┘
-                              └─────────────────────────────┘
-                                        ▲
-                                   rigs (회전식, 타격식)
+기준 자료(data/)            시나리오(YAML)
+ 채널 사전, 장비 프로파일,        │
+ 공구 표, 품질 비트, 상태         ▼
+        │                  설정 검증(config)
+        ▼                        │
+ 장비 설정판(equipment) ◀────────┤
+        │                        ▼
+        │                 암반장·절리(geology) ──▶ 공 배치·궤적(pattern, trajectory)
+        ▼                                                   │
+ ┌──────────────────────── 엔진(engine) ◀──────────────────┘
+ │  준정적(L0) 또는 시간 영역(L1)
+ │   ├─ 역학(mechanics): 축력, 회전, 타격 전달, 공압, 암분, 마모
+ │   ├─ 상호작용(interaction): simple_v0, kit_v1
+ │   └─ 제어(control): 상태기계, 제어 모드          ← L1만
+ ▼
+ 계측(measurement): 센서, 로거, 품질 판정
+ ▼
+ 계약(contract): 기록기 → log/ , truth/      검사기 · 가져오기
+ ▼
+ 그림(io/plots) · 화면(api, web)
 ```
 
-## 3. 디렉터리
+## 4. 엔진 두 가지
+
+| | 준정적 엔진 (L0) | 시간 영역 엔진 (L1) |
+|---|---|---|
+| 계산 축 | 심도 | 시간 |
+| 상태 | 공 사이로 넘기는 마모와 시각 | 비트 위치, 공저, 회전수, 구동 출력, 잔류 암분, 마모, 제어기 상태 |
+| 제어 | 설정값과 완만한 변동 | 상태기계, 제어 모드, 포화, 지연 |
+| 표현하지 못하는 것 | 접촉 소실, 재진입, 세척만 하는 구간, 끼임 대응, 센서 지연 | 타격 하나하나의 파형 |
+| 출력 | 깊이 로그, 사건 | 시간 로그, 깊이 로그, 사건 |
+| 용도 | 대량 자료 생성, 회귀 기준 | 운전 재현, 수동 조작, 사건 실험 |
+| 구현 | Phase 1에서 구현. Phase 2에서 계약과 모형을 맞춤 | Phase 3 |
+
+두 엔진은 암반장, 궤적, 장비 설정판, 상호작용 모형, 계약 기록기를 함께 쓴다.
+
+## 5. 시간 영역 엔진의 한 걸음
 
 ```
-mwd_sim/
-├─ CLAUDE.md
-├─ README.md
-├─ pyproject.toml
-├─ docs/
-├─ scenarios/                 # 시나리오 예시(YAML)
-├─ src/mwd_sim/
-│  ├─ config.py               # 시나리오 스키마(pydantic)와 로더
-│  ├─ units.py                # 단위 환산 상수와 함수
-│  ├─ geology/
-│  │  ├─ grid.py              # RockGrid: 셀 배열, 점 표본 추출
-│  │  ├─ fields.py            # 가우시안 무작위장, 층 경계면
-│  │  ├─ build.py             # 설정 → RockGrid
-│  │  └─ features.py          # 파쇄대, 공동
-│  ├─ rigs/
-│  │  ├─ base.py              # Rig 프로토콜, RigState
-│  │  ├─ rotary.py            # 식 R1~R4
-│  │  └─ percussive.py        # 식 P1~P5
-│  ├─ drilling/
-│  │  ├─ pattern.py           # 공 배치 생성
-│  │  ├─ controls.py          # 조작 변수 생성(식 E2, 공구부)
-│  │  ├─ effects.py           # 파쇄·공동, 마모, 한계, 로드 교체, 센서 잡음
-│  │  ├─ logging.py           # 간격 평균, 시각 생성
-│  │  └─ simulate.py          # 공 하나, 전체 실행
-│  ├─ io/
-│  │  ├─ export.py            # CSV, npz, manifest
-│  │  └─ plots.py             # 단면도, 공별 로그
-│  ├─ cli.py                  # mwd-sim 명령
-│  └─ api/                    # Phase 2: FastAPI
-├─ web/                       # Phase 2: React + three.js
-└─ tests/
+for t in 시뮬레이션 시계:
+    지연된 센서 값을 읽는다
+    제어 주기이면 상태와 명령을 갱신한다
+    구동 한계와 유체 수지를 푼다            (식 H5, D1~D4)
+    비트 위치에서 암반장과 이전 공저를 읽는다  (식 G3, G4)
+    접촉, 회전, 관입을 푼다                 (식 A3~A5, H3, M1~M3)
+    공구 위치, 공저, 암분, 마모를 전진시킨다   (식 C1~C5)
+    정답 자료를 따로 쓴다
+    지연·잡음·양자화를 넣어 센서를 표본한다
+    에너지, 체적, 사건을 적산하고 깊이 구간을 닫는다  (식 S4, L1)
 ```
 
-## 4. 핵심 인터페이스
+- 계산 간격의 시작값은 [PHYSICS.md](PHYSICS.md) §11.2에 있다.
+- 한 걸음을 계산하는 함수는 부동소수와 배열만 받는 순수 함수로 둔다. 필요하면 그대로 컴파일(numba)할 수 있게 하기 위해서다.
+- 닫힌 깊이 구간마다 부르는 콜백을 둔다. 화면과 외부 도구가 여기에 붙는다.
+
+## 6. 운전 상태
+
+상태 목록과 기록 규칙은 [DATA_CONTRACT.md](DATA_CONTRACT.md) §7에 있다(`data/states.csv`).
+
+- 시뮬레이터의 상태는 제어기가 실제로 가진 상태다. 설정판의 `exports_state`가 거짓이면 측정 자료에 쓰지 않고 정답 자료에만 쓴다.
+- `COLLAR`, `DRILL`, `LIMIT`, `REAM`에서만 신규 심도가 늘어난다.
+- 진입과 복귀의 임계값과 지속 시간을 따로 둔다(식 K1 아래의 규칙).
+- 로드 연결에서는 공저 심도를 유지하고 로드 수, 총 길이, 질량, 연결부를 갱신한다. 첫 로드 길이와 이후 연결 피치가 다를 수 있다.
+
+## 7. 패키지 구조
+
+`있음`은 Phase 1 코드, 숫자는 구현할 단계다.
+
+```
+src/mwd_sim/
+├─ data/                    # 있음: 기준 자료 표와 load_table
+├─ units.py                 # 있음 → 2: rad/s, 게이지압·절대압
+├─ conventions.py           # 2: 경사 θ, 방위, ENU, 접선 벡터(식 T1)
+├─ config.py                # 있음(스키마 1판) → 2: 스키마 2판과 1판 변환
+├─ equipment/               # 2
+│  ├─ profiles.py           #    프로파일 적재, 한계 영역 검사
+│  ├─ tools.py              #    공구 표, 보간
+│  └─ rig_config.py         #    장비 설정판(config_id)
+├─ geology/                 # 있음 → 3: 유한 절리, 얇은 층, 추가 물성장
+├─ trajectory/              # 2: 계획 궤적, survey 표 → 3: 편차, 최소곡률(식 T2)
+├─ mechanics/
+│  ├─ axial.py              # 2: 식 A1~A4 → 3: 식 A5
+│  ├─ impact.py             # 2: 식 W1~W5
+│  ├─ rotation.py           # 3: 식 H1~H6
+│  ├─ pneumatics.py         # 3: 식 D1~D7, 운전점
+│  └─ cuttings.py           # 3: 식 C1~C6
+├─ interaction/             # 2
+│  ├─ base.py               #    모형 인터페이스
+│  ├─ simple_v0.py          #    식 R1~R4, P1~P5 (rigs/에서 옮김)
+│  ├─ rotary_kit_v1.py      #    식 M1
+│  ├─ percussive_kit_v1.py  #    식 M2, M3
+│  ├─ rock_map.py           #    암반 물성 → 모형 계수(§9.3)
+│  └─ energy.py             #    식 S1~S5
+├─ control/                 # 3: 상태기계, 제어 모드(식 K1), 끼임 대응
+├─ engine/
+│  ├─ quasi_static.py       # 있음(drilling/simulate.py) → 2: 옮기고 계약에 맞춤
+│  └─ time_domain.py        # 3
+├─ measurement/
+│  ├─ channels.py           # 2: 채널 사전, 물리량 → 측정 채널
+│  ├─ quality.py            # 2: 품질 비트
+│  ├─ sensors.py            # 3: 지연, 잡음, 양자화, 포화, 고장
+│  └─ logger.py             # 2: 깊이 구간 집계 → 3: 시간 로그에서 깊이 로그로(식 L1)
+├─ contract/                # 2
+│  ├─ tables.py             #    표 스키마
+│  ├─ writer.py, reader.py  #    log/ 와 truth/ 기록, 읽기
+│  ├─ check.py              #    검사기
+│  └─ importer.py           #    열 대응표로 외부 로그 가져오기
+├─ drilling/pattern.py      # 있음 → 3: 부채꼴 장공
+├─ io/plots.py              # 있음 → 2: 계약 표를 읽도록 변경
+├─ cli.py                   # 있음
+├─ api/                     # 4
+└─ web/ (저장소 최상위)      # 4
+```
+
+`rigs/`는 장비와 암반–비트 모형이 섞여 있어 `equipment/`와 `interaction/`으로 나눈다. `drilling/`의 조작 변수·효과·로깅 코드는 `engine/`, `mechanics/`, `measurement/`로 옮긴다.
+
+## 8. 핵심 인터페이스
 
 ```python
 @dataclass(frozen=True)
 class RockSamples:
-    """Rock properties sampled along one hole (arrays of length n)."""
-    depth_m: np.ndarray
+    """Rock properties sampled along a hole (arrays of equal length)."""
+    md_m: np.ndarray
     unit_id: np.ndarray
     ucs_pa: np.ndarray
     abrasivity: np.ndarray
@@ -72,173 +170,147 @@ class RockSamples:
     is_void: np.ndarray
 
 
-class RockGrid:
-    def sample(self, points_xyz: np.ndarray, depth_m: np.ndarray | None = None) -> RockSamples: ...
-    def section(self, axis: str, position_m: float) -> dict[str, np.ndarray]: ...
-
-
-class Rig(Protocol):
-    id: str
-    kind: Literal["rotary", "percussive"]
-    control_names: tuple[str, ...]      # rotary: ("feed_force_n", "rot_speed_rps")
-    channel_names: tuple[str, ...]      # output column names
-    channels: tuple[Channel, ...]       # SI key, output column, SI -> output scale
-    setpoints: dict[str, float]         # SI value of each control
-    max_feed_speed_m_per_s: float
-    rod_length_m: float | None          # None = no rod changes
-
-    def response(
-        self, rock: RockSamples, controls: dict[str, np.ndarray]
-    ) -> dict[str, np.ndarray]:
-        """Ideal response in SI units, before wear, limits and noise."""
-
-    def limit_controls(self, rock, controls) -> dict[str, np.ndarray]:
-        """Controls reduced where the ideal response would exceed a rig limit."""
-
-    def specific_energy_pa(self, rock, response) -> np.ndarray: ...
-
-
-@dataclass
-class RigState:
-    """Carried from hole to hole in drilling order."""
-    bit_id: int
-    bit_drilled_m: float
-    bit_abrasive_m: float
-    clock_s: float
-    bit_life_m: float
-    holes_drilled: int
-
-
-def simulate_hole(
-    hole, grid, rig, state, cfg, rng, operator_factors=None
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return (log rows, truth rows) for one hole and update state."""
+@dataclass(frozen=True)
+class BitLoad:
+    """What reaches the bit. SI units, arrays or scalars."""
+    wob_n: ArrayLike
+    rot_speed_rad_s: ArrayLike
+    impact_energy_j: ArrayLike | None   # absorbed energy per blow; None for rotary
+    impact_freq_hz: ArrayLike | None
 
 
 @dataclass(frozen=True)
-class SimulationResult:
-    scenario: Scenario
-    grid: RockGrid
-    holes: list[Hole]
-    mwd: pd.DataFrame
-    truth: pd.DataFrame
+class ToolState:
+    bit_d_m: float
+    eta_clear: ArrayLike
+    eta_wear: ArrayLike
 
 
-def run_scenario(cfg: Scenario) -> SimulationResult: ...
+@dataclass(frozen=True)
+class BitResponse:
+    rop_m_s: ArrayLike          # new penetration only
+    torque_req_nm: ArrayLike
+    params: dict[str, ArrayLike]  # model coefficients actually used -> truth
+
+
+class InteractionModel(Protocol):
+    name: str                                   # "simple_v0" | "kit_v1"
+    method: Literal["rotary", "top_hammer", "dth"]
+
+    def respond(self, rock: RockSamples, load: BitLoad, tool: ToolState) -> BitResponse:
+        """Pure function: no state, no randomness."""
+
+
+@dataclass(frozen=True)
+class EquipmentProfile:
+    """Published limits of one rig and method. None = not published."""
+    profile: str
+    method: Literal["TH", "DTH", "ROTARY"]
+    hole_d_range_m: tuple[float, float]
+    feed_force_max_n: float | None
+    rot_speed_max_rad_s: float | None
+    torque_max_nm: float | None
+    impact_power_w: float | None
+    impact_freq_hz: float | None
+    impact_pressure_max_pa: float | None
+    air_flow_m3_s: float | None
+    air_pressure_pa: float | None
+    source: str
+    notes: str
+
+
+@dataclass(frozen=True)
+class RigConfig:
+    """One configuration version (config_id): nominal values go to log/, actual to truth/."""
+    config_id: str
+    profile: EquipmentProfile
+    tool: ToolSpec
+    feed: FeedMechanism           # areas, ratio, efficiency (eq. A1, A2)
+    rotation: RotationDrive       # displacement, ratio, limits (eq. H1 to H5)
+    string: DrillString           # rod length, mass per metre, joints, attenuation
+    sensors: dict[str, SensorSpec]
+    logger: LoggerSpec            # log mode, rates, exports_state
+
+
+def run_scenario(cfg: Scenario) -> RunResult: ...        # dispatches on cfg.engine.kind
+def write_run(result: RunResult, out_dir: Path) -> None: ...   # log/ and truth/
+def check_log(log_dir: Path) -> CheckReport: ...               # works on simulated or imported logs
 ```
 
-- `Rig.response`는 순수 함수로 둔다. 상태(마모, 시각)와 무작위 요소는 `drilling/` 쪽에서 다룬다. 이렇게 하면 식 단위 테스트가 쉽고, Phase 2의 수동 조작에서도 같은 함수를 부른다.
-- 공은 장비별 천공 순서대로 차례로 계산한다. 공 하나 안에서는 배열 연산으로 처리한다.
-- 난수는 시나리오 시드에서 만든 `numpy.random.SeedSequence`를 지질, 장비별, 공별로 `spawn`해서 쓴다. 공 수나 순서를 바꿔도 지질은 바뀌지 않는다.
-  - 흐름은 `spawn_key`로 구분한다: 지질 `(0,)`, 장비 `(1, 장비 순번)`, 공 `(2, 공 순번)`, 운전자 `(3, 운전자 순번)`. 공 하나의 흐름은 조작 변수, 센서, 비트 수명용으로 다시 나눈다.
-  - 공의 난수는 배치 안의 순번에만 달려 있어, 공 수를 줄여도 남은 공의 조작 변수와 잡음은 같다.
-- 공 번호 `hole_id`는 배치 순서(행, 열)대로 `H001`부터 매긴다. 각 장비는 자기 공을 배치 순서대로 뚫는다.
-- 장비 배정: `round_robin`은 공을 번갈아, `by_row`는 행을 번갈아 배정하고, `by_block`은 열을 장비 수만큼의 연속 구간으로 나눈다.
-- `face_parallel` 배치는 막장 사각형의 가장자리를 포함해 공을 고르게 놓는다. 가로축은 굴진 방위에 수직인 수평 방향이며 방위 90°일 때 +y이다.
+- 엔진은 `BitLoad`를 만들어 `InteractionModel.respond`를 부른다. 준정적 엔진은 공 하나를 배열로, 시간 영역 엔진은 한 걸음씩 부른다.
+- 공칭값과 실제값을 나눈다. `RigConfig`에는 현장이 아는 공칭값과, 시뮬레이터만 아는 실제값(효율, 센서 이득·영점·지연)을 함께 두고, 기록기가 각각 `log/`와 `truth/`로 보낸다.
+- 난수는 Phase 1과 같이 시나리오 시드의 `SeedSequence`를 용도별 `spawn_key`로 나눈다. 지질, 운전, 센서 시드를 따로 줄 수 있게 한다. 같은 암반장을 다른 장비로 다시 뚫는 실험에 필요하다.
 
-## 5. 시나리오 스키마
+## 9. 시나리오 스키마 2판
 
-예시는 `scenarios/`에 있다. 최상위 키는 다음과 같다.
+Phase 2에서 확정한다. 1판 파일은 읽을 때 2판으로 바꾼다.
 
-| 키 | 내용 |
-|---|---|
-| `name`, `seed` | 이름과 난수 시드 |
-| `geology` | 격자, 암종 단위, 층, 강도 분포, 지질 구조 |
-| `rigs` | 장비 목록. `kind`에 따라 필드가 달라진다 |
-| `pattern` | 공 배치와 장비 배정 |
-| `effects` | 마모, 운전 변동, 잡음 등의 켜고 끄기와 계수 |
-| `simulation` | 시뮬레이션 간격 `dz_sim_m` |
-| `logging` | 기록 간격 |
-| `output` | 그림 생성 여부 등 |
+```yaml
+schema_version: 2
+name: bench_rotary
+seeds: {geology: 42, operation: 1, sensor: 1}
+geology: {...}                      # 1판과 같음
+equipment:
+  - config_id: R1-A
+    profile: DR410i_MRH10
+    method: ROTARY
+    tool: {id: RR_200-229_X30S30, bit_d_mm: 229}
+    control: {mode: const_feed_force, feed_force_kn: 140, rpm: 90}
+    assumed: {...}                  # 제원표에 없는 값
+pattern: {type: bench_grid, theta_deg: 0, az_deg: 0, ...}
+engine: {kind: quasi_static}        # quasi_static | time_domain
+interaction: {model: kit_v1}        # kit_v1 | simple_v0
+effects: {...}
+logging: {depth_interval_m: 0.05}
+labels: {...}                       # 가상 독립 시험값(선택)
+output: {plots: true}
+```
 
-- `rigs[].kind`를 판별자로 쓰는 pydantic 판별 유니온으로 정의한다.
-- 생략한 계수는 `docs/PHYSICS.md`의 기본값을 쓴다.
-- 스키마에 없는 키는 오류로 처리한다. 전체 필드와 기본값은 `src/mwd_sim/config.py`에 있고, 실행할 때마다 기본값을 채운 `scenario.yaml`을 출력한다.
+- 설정값이 장비 한계, 공구 권장 영역, 현장 허용 영역의 교집합 밖이면 구성 오류다([EQUIPMENT.md](EQUIPMENT.md) §4).
+- 스키마에 없는 키는 오류로 처리한다.
 
-`effects`의 키는 다음과 같다. 모두 `enabled`로 끌 수 있고 기본은 켜짐이다.
+## 10. 검증 체계
 
-| 키 | 내용 | 계수(기본값) |
+| 층 | 내용 | 위치 |
 |---|---|---|
-| `control_variation` | 운전 변동(식 E2) | `theta_per_m` 1.0, `sigma_frac` 0.05, `operator_cv` 0.03 |
-| `collar` | 공구부 | `length_m` 0.5, `start_fraction` 0.5 |
-| `fracture` | 파쇄 구간의 천공속도와 잡음 | `pr_gain` 0.5, `noise_gain` 2.0 |
-| `void` | 공동 | `load_factor` 0.1 |
-| `bit_wear` | 비트 마모(식 E1)와 교체 | `w_max` 0.35, `wear_length_m` 300, `bit_life_m` 1500, `bit_life_spread` 0.2 |
-| `limits` | 최대 이송 속도와 토크 상한 | 값은 `rigs[].limits`에 둔다 |
-| `rod_change` | 로드 교체 | `n_samples` 3, `time_s` 60 |
-| `sensor_noise` | 센서 이득, 잡음, 탈락, 이상값 | `noise_cv` 0.05, `p_dropout` 0.002, `p_spike` 0.001, `spike_min` 10, `spike_max` 100 |
+| 기준 계산값 | 설계 기준안의 산술 예제 | `tests/test_kit_v1_vectors.py`, [PHYSICS.md](PHYSICS.md) §13 |
+| 기준 자료 | 채널 사전, 프로파일, 공구, 품질 비트, 상태 | `tests/test_reference_data.py` |
+| 기준 파일 | T03의 구간별 천공속도 | `tests/data/kit_v1/synthetic_T03.csv` |
+| 모형 성질 | 단조성, 한계, 값이 없는 경우의 처리 | 모듈별 테스트 |
+| 수지 | 에너지와 질량 잔차, 시간 간격 절반 재실행 | [SCENARIOS.md](SCENARIOS.md) §3 |
+| 가상 실험 | T01~T12 | [SCENARIOS.md](SCENARIOS.md) §2 |
+| 계약 | 표 스키마, 단위, 정답 분리 | `mwd-sim check` |
 
-그 밖의 실행 설정은 `simulation.dz_sim_m`(0.02), `logging.interval_m`(생략하면 방식별 기본값), `logging.move_time_s`(60), `output.plots`(true), `output.max_hole_logs`(6)이다.
-
-## 6. 출력
-
-`--out` 디렉터리에 다음 파일을 만든다.
-
-| 파일 | 내용 |
-|---|---|
-| `mwd.csv` | 측정 로그. 기록 한 건이 한 행 |
-| `truth.csv` | 정답 자료. `mwd.csv`와 행이 1:1로 대응 |
-| `holes.csv` | 공 목록: 좌표, 방향, 길이, 장비, 순서 |
-| `geology.npz` | 암반 격자 배열과 격자 정보 |
-| `scenario.yaml` | 실행에 쓴 시나리오(기본값을 채운 전체) |
-| `manifest.json` | 패키지 버전, 시드, 생성 시각, 행 수 |
-| `plots/*.png` | 단면도와 공별 로그 (`output.plots: true`일 때) |
-
-- CSV의 부동소수는 유효숫자 6자리로 쓴다. 같은 시나리오와 시드로 만든 CSV는 바이트 단위로 같다(`manifest.json`은 생성 시각이 달라진다).
-- 행은 장비(시나리오에 적힌 순서), 천공 순서, 심도 순으로 놓는다. `time_s`는 장비마다 0에서 시작한다.
-- `holes.csv` 열: `hole_id`, `rig_id`, `operator_id`, `order`, `row`, `col`, `x_m`, `y_m`, `z_m`, `dip_deg`, `azimuth_deg`, `dir_x`, `dir_y`, `dir_z`, `length_m`.
-- `geology.npz` 배열: `unit_id`, `ucs_mpa`, `abrasivity`, `fracture_index`, `is_void`(모두 `[ix, iy, iz]` 순서), `origin_m`, `cell_m`, `unit_names`.
-- `plots/`: `section.png`(가운데 공 열을 지나는 수직 단면), `plan.png`(공별 평균 천공속도), `hole_<hole_id>.png`(배치에서 고르게 고른 공, 최대 `output.max_hole_logs`개).
-
-### mwd.csv 열
-
-| 열 | 설명 |
-|---|---|
-| `record_id` | 행 번호(정답 자료와 연결) |
-| `hole_id`, `rig_id`, `bit_id`, `operator_id` | 식별자 |
-| `x_m`, `y_m`, `z_m` | 기록 구간 중심 좌표 |
-| `depth_m` | 기록 구간 중심 심도 |
-| `time_s` | 실행 시작부터의 시각 |
-| `pr_m_per_min` | 천공속도 |
-| 회전식: `feed_force_kn`, `rpm`, `torque_nm`, `air_pressure_bar` | |
-| 타격식: `percussion_pressure_bar`, `feed_pressure_bar`, `rotation_pressure_bar`, `damping_pressure_bar` | |
-| `event` | `""`, `collar`, `rod_change`, `dropout`, `spike` |
-
-한 실행에 두 방식이 섞이면 해당 없는 열은 비워 둔다.
-
-### truth.csv 열
-
-`record_id`, `unit_id`, `unit_name`, `ucs_mpa`, `abrasivity`, `fracture_index`, `is_void`, `wear_factor`, `se_mpa`(잡음 전 비에너지), 잡음 전 값 `pr_true_m_per_min`.
-
-## 7. CLI
+## 11. CLI
 
 ```
-mwd-sim run SCENARIO --out DIR [--seed N] [--no-plots]
-mwd-sim validate SCENARIO          # 스키마 검사와 공이 영역 안에 있는지 확인
-mwd-sim presets [--dir DIR]        # scenarios/ 목록
-mwd-sim version
+mwd-sim run SCENARIO --out DIR [--seed N] [--no-plots]   # 있음
+mwd-sim validate SCENARIO                                # 있음
+mwd-sim presets [--dir DIR]                              # 있음
+mwd-sim version                                          # 있음
+mwd-sim equipment [--profile NAME]                       # 2: 프로파일과 공구 표 보기, 한계 영역 검사
+mwd-sim check LOGDIR                                     # 2: 계약 검사와 품질 비트 보고
+mwd-sim import-csv FILE --mapping MAP.yaml --out DIR     # 2: 외부 로그를 계약 형식으로
+mwd-sim serve                                            # 4
 ```
 
-`--seed`는 시나리오의 시드를 바꾸고, `--no-plots`는 `output.plots`가 켜져 있어도 그림을 만들지 않는다.
+## 12. 성능 예산
 
-## 8. Phase 2 구조(예정)
-
-- 백엔드 `src/mwd_sim/api/` (FastAPI)
-
-| 경로 | 기능 |
+| 대상 | 목표 |
 |---|---|
-| `GET /api/presets` | 시나리오 프리셋 목록 |
-| `POST /api/geology` | 지질 설정 → 격자 요약과 표시용 축소 배열 |
-| `POST /api/simulate` | 시나리오 → 전체 실행, 결과 요약과 내려받기 경로 |
-| `WS /api/drill` | 공 하나의 천공을 표본 단위로 전송. 수신 메시지로 조작 변수 변경 |
+| 준정적 엔진, 공 96개(기록 약 3만 건, 0.05 m 간격) | 그림 없이 5초 안 |
+| 시간 영역 엔진, 4 m 막장공 1개 | 순수 파이썬으로 실시간보다 빠름 |
+| 시간 영역 엔진, 20 m 벤치공 1개 | 순수 파이썬 1분 안, 컴파일하면 수 초 |
 
-- 화면 `web/` (Vite, React, TypeScript, three.js, 로그 그래프는 uPlot)
-  - 지질 모형 화면과 천공 화면 두 개
-  - 화면 상태는 시나리오 객체 하나로 관리하고 YAML로 저장·불러오기
-- 수동 조작은 `Rig.response`를 표본 단위로 불러 구현한다. 엔진 쪽 추가 구현은 상태를 한 걸음씩 진행하는 함수 하나로 한정한다.
-
-## 9. 의존성
+## 13. 의존성
 
 - 실행: numpy, scipy, pandas, pydantic(v2), pyyaml, typer, matplotlib
 - 개발: pytest, ruff
-- Phase 2에서 추가: fastapi, uvicorn
+- 선택: numba(시간 영역 엔진 가속, Phase 3)
+- Phase 4에서 추가: fastapi, uvicorn
+
+## 14. 저장소 밖과의 연계
+
+- 해석 도구는 `log/`만 읽는다. `truth/`는 채점할 때만 쓴다.
+- 해석 결과는 `prediction` 표 형식으로 돌려받아 화면에서 정답과 겹쳐 본다.
+- 실제 광산 자료는 이 저장소에 커밋하지 않는다. `import-csv`로 계약 형식으로 바꿔 저장소 밖에 둔다.

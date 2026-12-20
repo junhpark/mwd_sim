@@ -1,4 +1,4 @@
-"""Write the output files of a run (docs/ARCHITECTURE.md §6)."""
+"""Write the output files of a run (docs/v0/ARCHITECTURE.md §6)."""
 
 from __future__ import annotations
 

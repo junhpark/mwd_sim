@@ -1,4 +1,4 @@
-"""Smooth Gaussian random fields and layer boundary surfaces (docs/PHYSICS.md §2.2, §2.3)."""
+"""Smooth Gaussian random fields and layer boundary surfaces (docs/v0/PHYSICS.md §2.2, §2.3)."""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 """Scenario schema (pydantic v2) and YAML loader.
 
-The top-level keys follow docs/ARCHITECTURE.md §5. Coefficient defaults follow
-docs/PHYSICS.md. Field names carry unit suffixes; values are converted to SI
+The top-level keys follow docs/v0/ARCHITECTURE.md §5. Coefficient defaults follow
+docs/v0/PHYSICS.md. Field names carry unit suffixes; values are converted to SI
 inside the engine, not here.
 """
 
@@ -304,7 +304,7 @@ PatternConfig = Annotated[BenchGridPattern | FaceParallelPattern, Field(discrimi
 
 
 class ControlVariationConfig(_Model):
-    """Eq. E2 (docs/PHYSICS.md §5.3)."""
+    """Eq. E2 (docs/v0/PHYSICS.md §5.3)."""
 
     enabled: bool = True
     theta_per_m: PositiveFloat = 1.0
@@ -330,7 +330,7 @@ class VoidEffectConfig(_Model):
 
 
 class BitWearConfig(_Model):
-    """Eq. E1 (docs/PHYSICS.md §5.2)."""
+    """Eq. E1 (docs/v0/PHYSICS.md §5.2)."""
 
     enabled: bool = True
     w_max: Annotated[float, Field(ge=0, lt=1)] = 0.35

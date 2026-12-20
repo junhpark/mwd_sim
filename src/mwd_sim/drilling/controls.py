@@ -1,4 +1,4 @@
-"""Control variable generation: operator variation and collaring (docs/PHYSICS.md §5.3, §5.5)."""
+"""Control variable generation: operator variation and collaring (docs/v0/PHYSICS.md §5.3, §5.5)."""
 
 from __future__ import annotations
 

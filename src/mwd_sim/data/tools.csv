@@ -1,0 +1,5 @@
+﻿tool_id,kind,series,size_min_mm,size_max_mm,variant,wob_min_klbf,wob_max_klbf,wob_min_kN,wob_max_kN,rpm_min,rpm_max,source,notes
+RR_200-229_X30S30,rotary_bit,RR240/RR340,200,229,X30/S30,16,35,71.2,155.7,75,120,B03_p15,열을 바꾸면 하중과 속도 범위가 함께 바뀜
+RR_200-229_X60S60,rotary_bit,RR240/RR340,200,229,X60/S60,25,55,111.2,244.7,60,100,B03_p15,표의 빈칸은 호환 미확인으로 처리
+ROK_600A,dth_hammer,ROK,155,178,,,,,,15,60,B01_p16,권장 비트 경과 회전수. 섕크·나사 호환은 별도 확인
+ROK_600T,dth_hammer,ROK T,155,178,,,,,,15,60,B01_p16,권장 비트 경과 회전수. 섕크·나사 호환은 별도 확인

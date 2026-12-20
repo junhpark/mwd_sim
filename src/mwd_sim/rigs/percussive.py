@@ -1,4 +1,4 @@
-"""Percussive (top-hammer, DTH) drilling model, eqs. P1-P5 of docs/PHYSICS.md §4."""
+"""Percussive (top-hammer, DTH) drilling model, eqs. P1-P5 of docs/v0/PHYSICS.md §4."""
 
 from __future__ import annotations
 

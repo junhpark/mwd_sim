@@ -1,0 +1,311 @@
+# 데이터 계약
+
+시뮬레이터가 내보내는 자료의 형식이다. 실제 로그를 같은 형식으로 가져오면 같은 검사기와 화면을 쓸 수 있게 만든다.
+계약 판은 `manifest.json`의 `contract_version`에 적는다. 이 문서는 1판이다.
+
+## 1. 원칙
+
+- 측정 자료(`log/`)에는 실제 로거와 현장 기록에서 얻을 수 있는 정보만 둔다.
+- 정답 자료(`truth/`)에는 시뮬레이터만 아는 값을 둔다. 실제 암반 물성, 실제 비트 축력과 토크, 절리 통과 여부, 주입한 고장의 원인이 여기에 속한다.
+- 측정 자료만으로 정답 자료의 값을 그대로 복원할 수 있는 열을 `log/`에 두지 않는다.
+- 저장 단위는 SI다(§5). 그림과 화면에서만 현장 단위(bar, m/min, kN)로 바꾼다.
+- 압력에서 환산한 축력과 토크는 측정값이 아니라 환산 채널이다. 교정 정보가 없으면 비운다.
+- 장비가 깊이 로그만 내보내는 구성이면 시간에서 파생한 값을 측정값처럼 채우지 않는다.
+
+## 2. 디렉터리
+
+```
+<실행 디렉터리>/
+├─ manifest.json        # 패키지 판, 계약 판, 시드, 생성 시각, 파일별 행 수와 해시
+├─ scenario.yaml        # 기본값을 채운 실행 시나리오
+├─ log/                 # 측정 자료
+│  ├─ rig_config.csv    # 장비 설정판 요약
+│  ├─ rig_config/<config_id>.yaml
+│  ├─ hole.csv
+│  ├─ survey.csv
+│  ├─ tool_run.csv
+│  ├─ sample.csv        # 시간 로그 (시간 영역 엔진)
+│  ├─ event.csv
+│  ├─ interval.csv      # 깊이 로그
+│  └─ label.csv         # 가상 독립 시험값 (선택)
+├─ truth/               # 정답 자료
+│  ├─ geology.npz
+│  ├─ joints.csv
+│  ├─ rig_truth.yaml
+│  ├─ interval_truth.csv
+│  ├─ sample_truth.csv
+│  ├─ event_truth.csv
+│  └─ tool_truth.csv
+└─ plots/
+```
+
+파일은 UTF-8 CSV다. 부동소수는 유효숫자 6자리로 쓴다. 같은 시나리오와 시드는 바이트 단위로 같은 CSV를 만든다.
+
+## 3. 측정 자료의 표
+
+### 3.1 `rig_config` — 키 `config_id`
+
+장비, 붐, 헤드, 공구, 펌웨어, 센서 교정이 하나라도 바뀌면 새 `config_id`를 쓴다.
+
+| 열 | 내용 |
+|---|---|
+| `config_id` | 설정판 식별자 |
+| `rig_id`, `boom_id` | 장비와 붐 |
+| `profile`, `method` | 장비 프로파일(`equipment.csv`)과 천공 방식 `TH`, `DTH`, `ROTARY` |
+| `head`, `motor`, `firmware`, `sensor_cal_date` | 착암기 또는 회전 헤드, 모터, 제어 펌웨어, 센서 교정일 |
+| `bit_type`, `bit_d_nominal_m` | 공칭 비트 형식과 직경 |
+| `rod_length_m`, `rod_mass_kg_per_m`, `pipe_od_m` | 로드 또는 관 |
+| `flushing` | `water` 또는 `air` |
+| `feed_area_A_m2`, `feed_area_B_m2`, `feed_ratio`, `feed_eff` | 피드 기구의 공칭값(식 A1, A2) |
+| `rot_disp_m3_per_rev`, `rot_ratio` | 회전 모터의 공칭값(식 H1, H2) |
+| `log_mode` | `time+depth` 또는 `depth` |
+| `time_rate_hz`, `depth_interval_m` | 기록 간격 |
+| `exports_state` | 제어기 상태를 로그에 내보내는지 |
+| `calib_wob`, `calib_torque` | 환산 채널을 낼 교정이 있는지 |
+
+- 모르는 값은 비운다. 0으로 채우지 않는다.
+- 공칭값은 현장이 알고 있는 값이다. 실제 값과 다를 수 있고, 실제 값은 `truth/rig_truth.yaml`에 있다.
+- `rig_config/<config_id>.yaml`에는 채널별 센서 범위, 분해능, 설치 여부, 값의 출처(`source`)와 가정 여부(`assumed`)를 적는다.
+
+### 3.2 `hole` — 키 `hole_id`
+
+| 열 | 내용 |
+|---|---|
+| `hole_id` | 공 식별자. 현장 안에서 유일 |
+| `site`, `zone`, `bench_or_round` | 현장, 구역, 벤치 또는 발파 라운드 |
+| `config_id`, `order` | 설정판과 천공 순서 |
+| `plan_e_m`, `plan_n_m`, `plan_u_m` | 계획 공구 좌표 |
+| `collar_e_m`, `collar_n_m`, `collar_u_m` | 실측 공구 좌표 |
+| `crs` | 좌표계 설명 |
+| `plan_theta_deg`, `plan_az_deg`, `plan_length_m` | 계획 방향과 길이 |
+| `t_start_s`, `t_end_s` | 시작과 종료 시각 |
+| `end_reason` | `planned_depth`, `stopped`, `fault`, `data_loss` |
+
+결측만으로 완료라고 적지 않는다. 완료, 중단, 자료 단절을 구분한다.
+
+### 3.3 `survey` — 키 `(hole_id, version, md_m)`
+
+`version`은 `plan` 또는 `measured`이다. 열은 `md_m`, `theta_deg`, `az_deg`, `e_m`, `n_m`, `u_m`, `sigma_deg`.
+실측이 없으면 `plan`만 쓴다.
+
+### 3.4 `tool_run` — 키 `run_id`
+
+`run_id`, `config_id`, `bit_serial`, `bit_type`, `t_start_s`, `t_end_s`, `hole_first`, `hole_last`, `drilled_m`, `regrind_count`, `bit_d_measured_m`, `change_reason`.
+비트를 바꾸거나 재연마하면 새 `run_id`를 쓴다.
+
+### 3.5 `sample` — 키 `(hole_id, pass_id, t_s, seq)`
+
+시간 로그다. 열은 §5의 채널 사전을 따르고, 설치된 채널만 열로 둔다.
+
+- `t_s`는 단조 증가하는 경과 시간이다. 로거의 원시 시각 `t_utc`가 있으면 함께 둔다.
+- `pass_id`는 같은 공을 다시 지날 때마다 올린다.
+- 명령값(`feed_cmd`, `rpm_cmd`, `rop_cmd_m_s`)과 실제값을 따로 둔다.
+- `state`는 `exports_state`가 참일 때만 제어기 값을 쓴다.
+
+### 3.6 `event` — 키 `event_id`
+
+제어기와 로거가 아는 사건만 적는다. 지질에 따른 사건은 `truth/event_truth.csv`에 둔다.
+
+| 열 | 내용 |
+|---|---|
+| `event_id`, `hole_id`, `pass_id` | 키 |
+| `t_start_s`, `t_end_s`, `md_start_m`, `md_end_m` | 시작과 끝 |
+| `type` | 아래 목록 |
+| `source` | `controller`, `logger`, `operator` |
+| `result` | 복구 결과 |
+
+`type`: `collar`, `limit`, `anti_jam`, `rod_change`, `reentry`, `ream`, `flush_only`, `stop`, `fault`, `end`, `bit_change`, `logger_gap`, `clock_reset`, `depth_jump`, `value_frozen`.
+
+### 3.7 `interval` — 키 `(hole_id, pass_id, from_md_m, to_md_m)`
+
+깊이 로그다. 집계 규칙은 [PHYSICS.md](PHYSICS.md) §11.3을 따른다.
+
+| 열 | 내용 |
+|---|---|
+| `hole_id`, `pass_id`, `from_md_m`, `to_md_m` | 키 |
+| `config_id`, `run_id`, `rod_count` | 구간에 적용된 설정판, 비트 이력, 로드 수 |
+| `e_m`, `n_m`, `u_m` | 구간 중심 좌표(쓸 수 있는 가장 좋은 궤적 기준) |
+| `t_valid_s` | 유효 시간. `log_mode`가 `depth`이면 비움 |
+| `new_length_m` | 신규 굴진 길이 |
+| 채널별 평균 | 설치된 측정 채널의 길이 가중 평균. 열 이름은 채널 이름 |
+| `rop_m_s` | 신규 길이 / 유효 시간. `depth` 모드에서는 로거가 기록한 값 |
+| `work_axial_J`, `work_rot_J`, `work_impact_J` | 구간 일. 환산할 수 없으면 비움 |
+| `volume_new_m3` | 신규 체적 |
+| `se_MPa` | 비에너지. 비우는 조건은 [PHYSICS.md](PHYSICS.md) §7 |
+| `n_samples`, `missing_frac` | 표본 수와 결측률 |
+| `state_main` | 구간에서 가장 오래 유지한 상태 |
+| `quality` | 구간에 나타난 품질 비트의 OR |
+| `qfrac_<name>` | 품질 비트별 길이 비율 |
+
+한 표본의 문제를 구간 전체로 넓히지 않도록 비트별 길이 비율을 함께 둔다.
+
+### 3.8 `label` — 키 `label_id`
+
+독립 시험값이다. 시뮬레이터는 암반장에서 가상 시험값을 만든다.
+
+`label_id`, `hole_id`, `method`, `from_md_m`, `to_md_m`, `e_m`, `n_m`, `u_m`, `value`, `unit`, `sigma`, `orientation`, `moisture`, `match_basis`.
+
+- `method`: `ucs_lab`, `point_load`, `schmidt`, `core_log`, `televiewer`.
+- 시험값에는 측정 오차와 시편 길이를 반영한다.
+- 파쇄가 심해 코어가 회수되지 않는 구간은 시험값이 없게 만들 수 있다(선택 편향 재현).
+- 긴 분석 구간의 값 하나를 촘촘한 간격의 여러 정답으로 복제하지 않는다.
+
+### 3.9 `prediction` — 키 `(model_id, hole_id, pass_id, from_md_m, to_md_m, target)`
+
+이 저장소 밖의 도구가 쓰는 표다. 형식만 정의하고, 화면에서 정답과 겹쳐 볼 때 읽는다.
+
+`model_id`, `hole_id`, `pass_id`, `from_md_m`, `to_md_m`, `target`, `value`, `lower`, `upper`, `out_of_range`, `withheld_reason`, `input_version`.
+
+## 4. 정답 자료의 표
+
+| 파일 | 내용 |
+|---|---|
+| `geology.npz` | 암반 격자 배열(암종 단위, 강도, 연마성, 파쇄 정도, 공동 등)과 격자 정보 |
+| `joints.csv` | 유한 절리면: 중심, 법선, 크기, 개구, 충전 |
+| `rig_truth.yaml` | 설정판별 실제 기구 치수, 효율, 센서 이득·영점·지연, 가정한 해머 성능 표 |
+| `interval_truth.csv` | `interval.csv`와 같은 키. 아래 열 |
+| `sample_truth.csv` | `sample.csv`와 같은 키. 실제 물리량 |
+| `event_truth.csv` | 지질 사건과 주입한 원인 |
+| `tool_truth.csv` | `run_id`별 마모도와 실제 게이지 직경 |
+
+`interval_truth.csv`의 열:
+
+| 열 | 내용 |
+|---|---|
+| `unit_id`, `unit_name` | 구간에서 가장 긴 암종 단위 |
+| `ucs_MPa`, `abrasivity`, `fracture_index`, `void_frac` | 암반 물성의 길이 가중 평균과 공동 비율 |
+| 모형 계수 | 회전식 `f0_N`, `k_cut_MPa`. 타격식 `s_break_MPa`, `e_threshold_J` |
+| `wob_true_N`, `torque_bit_true_Nm` | 실제 비트 축력과 토크 |
+| `e_abs_J`, `eta_transfer`, `eta_contact` | 흡수 타격 에너지, 로드 전달률, 접촉 효율 |
+| `eta_clear`, `m_cut_kg` | 배출 효율과 잔류 암분 |
+| `eta_wear`, `wear_w` | 마모 효율과 마모도 |
+| `rop_true_m_s`, `se_true_MPa` | 센서 오차가 없는 값 |
+
+`event_truth.csv`의 `type`: `unit_boundary`, `joint_cross`, `void`, `contact_loss`, `contact_regain`, `rod_joint_loss`, `supply_drop`, `backpressure_rise`, `clearing_loss`, `sensor_fault`.
+로드 연결에 따른 변화는 `rod_joint_loss`로 적는다. 지질 사건으로 적지 않는다.
+
+## 5. 채널 사전
+
+`src/mwd_sim/data/channels.csv`가 기준이다. 이 표는 그 파일에서 만들었다.
+
+<!-- channels:start -->
+| 이름 | 단위·형 | 출처 | 의미 | 확인할 것 |
+|---|---|---|---|---|
+| `hole_id` | str | key | 공 식별자 | 현장 내 고유성 |
+| `config_id` | str | key | 장비 설정판 | 붐과 펌웨어 포함 |
+| `run_id` | str | key | 비트 사용 이력 | 교체 시 변경 |
+| `pass_id` | int | key | 통과 번호 | 재진입 구분 |
+| `t_s` | s | sensor | 경과시간 | 단조성 |
+| `seq` | int | logger | 원시 순번 | 누락과 중복 |
+| `md_m` | m | sensor | 공축 비트 위치 | 후진 허용 |
+| `bottom_m` | m | derived | 신뢰 최대 신규 심도 | 오류 제거 후 갱신 |
+| `theta_deg` | deg | survey | 하향 연직 기준 경사 | 0~180 |
+| `az_deg` | deg | survey | 북 기준 시계 방향 | 0 이상 360 미만 |
+| `rod_count` | int | event | 로드 수 | 연결 신호 대조 |
+| `bit_d_m` | m | tool | 실측 비트 경 | 외경 마모 이력 |
+| `pipe_od_m` | m | tool | 관 외경 | 공경보다 작아야 함 |
+| `mode` | str | controller | 제어 모드 | 자동 수동 분리 |
+| `state` | str | controller | 운전 상태 | 추정 상태 출처 명시 |
+| `feed_cmd` | float | command | 피드 목표 | 모드별 단위 별도 기록 |
+| `rpm_cmd` | rpm | command | 목표 회전수 | 실제값과 구분 |
+| `rop_cmd_m_s` | m/s | command | 목표 관입률 | 속도 제어에 한함 |
+| `p_feed_A` | Pa_g | sensor | 피드 공급압 | 포트 식별 |
+| `p_feed_B` | Pa_g | sensor | 피드 귀환압 | 로드측 면적 |
+| `p_rot_in` | Pa_g | sensor | 회전 입구압 | 역전 방향 확인 |
+| `p_rot_out` | Pa_g | sensor | 회전 귀환압 | 차압 계산 |
+| `rpm` | rpm | sensor | 헤드 회전수 | 역전 부호 |
+| `p_perc` | Pa_g | sensor | 타격압 | 방식별 포트 명시 |
+| `p_damp` | Pa_g | sensor | 댐핑 압력 | 축력 환산 금지 |
+| `freq_hz` | Hz | sensor | 타격 주파수 | 정격값과 구분 |
+| `water_p` | Pa_g | sensor | 수세 압력 | 관로 위치 |
+| `water_q` | m3/s | sensor | 수세 공급 유량 | 회수량과 구분 |
+| `water_return` | m3/s | sensor | 회수 유량 | 미측정과 유실 구분 |
+| `air_p` | Pa_abs | sensor | 공급 절대압 | 현지 대기압 교정 |
+| `air_q_ref` | m3/s | sensor | 기준 공기량 | 압력과 온도 기준 필수 |
+| `oil_temp_K` | K | sensor | 유온 | 효율 보정 |
+| `wob_N` | N | derived | 유효 비트 축력 | 교정 없으면 결측 |
+| `torque_bit_Nm` | Nm | derived | 비트 토크 | 공벽 손실 분리 |
+| `rop_m_s` | m/s | derived | 신규 관입률 | 정지와 후진 제외 |
+| `se_MPa` | MPa | derived | 비에너지 | 측정 경계 필수 |
+| `quality` | int | derived | 품질 비트 | 문서 6.3 |
+<!-- channels:end -->
+
+- `origin`이 `derived`인 채널은 환산값이다. 교정이나 측정 경계가 없으면 비운다.
+- 지표에서 잰 공압을 공저 압력이라고 이름 붙이지 않는다.
+- 타격압(`p_perc`)과 공급 공압(`air_p`), 회전 입구압(`p_rot_in`)과 관입률(`rop_m_s`)처럼 약어가 겹치기 쉬운 채널은 장비별 사전에서 이 이름으로 대응시킨다.
+
+### 값이 없는 경우의 구분
+
+| 상황 | 표현 |
+|---|---|
+| 실제 값이 0 | `0` |
+| 센서가 없음 | 열을 두지 않고 `rig_config`에 미설치로 적음 |
+| 센서는 있으나 기록하지 않음 | 열을 두지 않고 `rig_config`에 미수집으로 적음 |
+| 기록 누락 | 빈칸. 길면 품질 비트 256 |
+| 비정상 값 | 값은 그대로 두고 품질 비트 1, 2 |
+| 포화 | 값은 그대로 두고 품질 비트 16 |
+| 보간한 값 | 시뮬레이터는 보간값을 쓰지 않는다. 가져온 자료에 있으면 `event`에 구간을 적는다 |
+
+## 6. 품질 비트
+
+`src/mwd_sim/data/quality_bits.csv`가 기준이다. 비트는 OR로 결합한다.
+
+<!-- quality:start -->
+| 비트 | 이름 | 의미 | 설정 주체 | 처리 |
+|---|---|---|---|---|
+| 1 | `time_error` | 시간 오류 | logger | 미분과 공간 정렬 보류. 복구 내역 보존 |
+| 2 | `depth_error` | 심도 오류 | logger | 미분과 공간 정렬 보류. 복구 내역 보존 |
+| 4 | `non_drilling` | 비굴진 | logger | 운전 시간과 에너지에는 포함 |
+| 8 | `reentry` | 재진입 | logger | 신규 굴진에서 제외. 운전 시간과 에너지에는 포함 |
+| 16 | `saturated` | 포화 | logger | 해당 채널의 선형 환산 제한 |
+| 32 | `control_intervention` | 제어 개입 | logger | 제어 전후 구간을 구분 |
+| 64 | `tool_unknown` | 공구 불명 | logger | 물리 단위 환산 제한 |
+| 128 | `calibration_missing` | 교정 누락 | logger | 물리 단위 환산 제한 |
+| 256 | `long_gap` | 긴 결측 | logger | 영향 구간을 미관측으로 표시 |
+| 512 | `out_of_distribution` | 분포 이탈 | consumer | 자료를 쓰는 쪽이 설정 |
+| 1024 | `position_uncertain` | 위치 불확실 | logger | 공간 배치 시 불확실도 반영 |
+| 2048 | `no_independent_label` | 독립 라벨 없음 | consumer | 자료를 쓰는 쪽이 설정 |
+<!-- quality:end -->
+
+- `logger`는 측정 자료만으로 판정할 수 있는 비트다. 시뮬레이터의 로거와 검사기(`mwd-sim check`)가 설정한다.
+- `consumer`는 자료를 쓰는 쪽이 설정하는 비트다. 시뮬레이터는 0으로 둔다.
+
+## 7. 운전 상태
+
+`src/mwd_sim/data/states.csv`가 기준이다.
+
+<!-- states:start -->
+| 상태 | 의미 | 신규 심도 | 기록 |
+|---|---|---|---|
+| `POSITION` | 공 번호 할당과 정렬 | 아니오 | 좌표, 붐, 자세 저장 |
+| `APPROACH` | 비트 접근 | 아니오 | 자유 전진은 관입이 아님 |
+| `COLLAR` | 접촉 후 저출력 구간 | 예 | 공구 입구 영향과 램프를 구분 |
+| `DRILL` | 접촉, 신규 심도 증가, 모드 안정 | 예 | 정상 굴진 |
+| `LIMIT` | 속도·토크·압력·동력 상한 활성 | 예 | 포화 채널을 표시 |
+| `ANTI_JAM` | 회전 저하와 부하 지속에 따른 피드 완화 또는 후진 | 아니오 | 사건 위치 저장. 후진은 신규 굴진에서 제외 |
+| `ROD_CHANGE` | 스트로크 끝, 로드 연결 | 아니오 | 공저 심도 유지. 로드 수, 총 길이, 질량, 연결부 갱신 |
+| `REENTRY` | 기존 심도 안에서 재전진 | 아니오 | 통과 번호를 올림 |
+| `REAM` | 확공 | 예 | 실제 새 체적만 집계 |
+| `FLUSH_ONLY` | 세척 유지, 신규 전진 없음 | 아니오 | 배출 회복 시간과 소비 에너지 기록 |
+| `STOP` | 계획 정지 | 아니오 | 완료와 구분 |
+| `FAULT` | 고장 또는 통신 단절 | 아니오 | 결측만으로 완료 판정하지 않음 |
+| `END` | 계획 심도 도달 | 아니오 | 공 종료 |
+<!-- states:end -->
+
+실제 제어기의 상태 비트가 있으면 그것을 쓴다. 추정한 상태를 쓸 때는 출처를 따로 적는다.
+
+## 8. Phase 1 출력과의 대응
+
+| Phase 1 | 1판 |
+|---|---|
+| `mwd.csv` | `log/interval.csv` |
+| `truth.csv` | `truth/interval_truth.csv` |
+| `holes.csv` | `log/hole.csv`, `log/survey.csv` |
+| `record_id` | `(hole_id, pass_id, from_md_m, to_md_m)` |
+| `depth_m` (구간 중심) | `from_md_m`, `to_md_m` |
+| `pr_m_per_min` | `rop_m_s` |
+| `feed_force_kn`, `torque_nm` | `p_feed_A`, `p_feed_B`, `p_rot_in`, `p_rot_out`과 환산 채널 `wob_N`, `torque_bit_Nm` |
+| `percussion_pressure_bar`, `feed_pressure_bar`, `rotation_pressure_bar`, `damping_pressure_bar` | `p_perc`, `p_feed_A`, `p_rot_in`, `p_damp` |
+| `air_pressure_bar` | `air_p` |
+| `event` 열 | `log/event.csv`와 `quality` |
+| `dip_deg` | `theta_deg = 90 − dip_deg` |

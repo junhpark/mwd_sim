@@ -1,4 +1,4 @@
-"""Effects applied on top of the ideal rig response (docs/PHYSICS.md §5).
+"""Effects applied on top of the ideal rig response (docs/v0/PHYSICS.md §5).
 
 Order of application: rock samples -> controls (with collaring) -> drilling model ->
 fracture and void -> wear -> rig limits -> rod change -> sensor noise.

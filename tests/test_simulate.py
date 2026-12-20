@@ -1,4 +1,4 @@
-"""Tests for simulate_hole and run_scenario (docs/PHASE1.md T5)."""
+"""Tests for simulate_hole and run_scenario (docs/v0/PHASE1.md T5)."""
 
 from __future__ import annotations
 

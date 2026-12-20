@@ -1,0 +1,4 @@
+﻿unit,motor,torque_Nm,torque_ref_bar,rpm_max,source,notes
+RD525,OMS80,400,175,400,A02_p1-2,선택 사양은 묶음으로 쓴다. 다른 모터의 토크와 속도를 섞지 않는다
+RD525,OMS125,625,175,280,A02_p1-2,DD422i 제원표의 탑재 구성
+RD525,OMS160,700,175,225,A02_p1-2,

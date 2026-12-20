@@ -1,0 +1,13 @@
+﻿bit,name,meaning_ko,set_by,handling_ko
+1,time_error,시간 오류,logger,미분과 공간 정렬 보류. 복구 내역 보존
+2,depth_error,심도 오류,logger,미분과 공간 정렬 보류. 복구 내역 보존
+4,non_drilling,비굴진,logger,운전 시간과 에너지에는 포함
+8,reentry,재진입,logger,신규 굴진에서 제외. 운전 시간과 에너지에는 포함
+16,saturated,포화,logger,해당 채널의 선형 환산 제한
+32,control_intervention,제어 개입,logger,제어 전후 구간을 구분
+64,tool_unknown,공구 불명,logger,물리 단위 환산 제한
+128,calibration_missing,교정 누락,logger,물리 단위 환산 제한
+256,long_gap,긴 결측,logger,영향 구간을 미관측으로 표시
+512,out_of_distribution,분포 이탈,consumer,자료를 쓰는 쪽이 설정
+1024,position_uncertain,위치 불확실,logger,공간 배치 시 불확실도 반영
+2048,no_independent_label,독립 라벨 없음,consumer,자료를 쓰는 쪽이 설정

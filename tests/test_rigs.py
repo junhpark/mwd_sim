@@ -65,7 +65,7 @@ def pr_m_per_min(response: dict[str, np.ndarray]) -> np.ndarray:
 
 # ----------------------------------------------------------------------------- rotary
 
-# docs/PHYSICS.md §3.5
+# docs/v0/PHYSICS.md §3.5
 ROTARY_REFERENCE = [
     (30, 0.374, 10581),
     (60, 0.301, 9750),
@@ -98,7 +98,7 @@ def test_rotary_air_pressure_follows_r4() -> None:
 
 
 def test_rotary_values_stay_in_plausible_range() -> None:
-    """docs/PHYSICS.md §7."""
+    """docs/v0/PHYSICS.md §7."""
     rig = rotary_rig()
     response = rig.response(rock(np.linspace(30, 250, 50)), rig.setpoints)
     pr = pr_m_per_min(response)
@@ -157,7 +157,7 @@ def test_response_is_pure() -> None:
 
 # ------------------------------------------------------------------------- percussive
 
-# docs/PHYSICS.md §4.6
+# docs/v0/PHYSICS.md §4.6
 PERCUSSIVE_REFERENCE = [(80, 3.714), (150, 1.981), (220, 1.350)]
 
 
@@ -176,7 +176,7 @@ def test_percussive_soft_rock_exceeds_feed_speed_limit() -> None:
 
 
 def test_percussive_values_stay_in_plausible_range() -> None:
-    """docs/PHYSICS.md §7."""
+    """docs/v0/PHYSICS.md §7."""
     rig = percussive_rig()
     response = rig.response(rock(np.linspace(80, 250, 50)), rig.setpoints)
     pr = pr_m_per_min(response)

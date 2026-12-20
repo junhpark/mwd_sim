@@ -1,4 +1,4 @@
-"""Simulation of one hole and of a whole scenario (docs/ARCHITECTURE.md §4)."""
+"""Simulation of one hole and of a whole scenario (docs/v0/ARCHITECTURE.md §4)."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ TRUTH_COLUMNS = (
 )
 
 # Independent random streams, keyed so that changing the number or order of holes
-# does not change the geology (docs/ARCHITECTURE.md §4).
+# does not change the geology (docs/v0/ARCHITECTURE.md §4).
 _STREAM_GEOLOGY, _STREAM_RIG, _STREAM_HOLE, _STREAM_OPERATOR = range(4)
 
 
@@ -70,7 +70,7 @@ def simulate_hole(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return (log rows, truth rows) for one hole and update ``state``.
 
-    Follows the order of docs/PHYSICS.md §5: rock samples -> controls -> drilling
+    Follows the order of docs/v0/PHYSICS.md §5: rock samples -> controls -> drilling
     model -> fracture and void -> wear -> rig limits -> rod change -> logging ->
     sensor noise. The rig limit on torque is applied by lowering the feed force
     before the model is evaluated, which gives the same result because the effects

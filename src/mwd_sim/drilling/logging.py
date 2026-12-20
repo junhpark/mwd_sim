@@ -1,4 +1,4 @@
-"""Interval averaging and time stamps (docs/PHYSICS.md §6)."""
+"""Interval averaging and time stamps (docs/v0/PHYSICS.md §6)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Check plots: vertical section, hole logs and plan view (docs/PHASE1.md T6)."""
+"""Check plots: vertical section, hole logs and plan view (docs/v0/PHASE1.md T6)."""
 
 from __future__ import annotations
 

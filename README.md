@@ -7,11 +7,11 @@ A forward simulator that generates Measurement-While-Drilling logs (penetration 
 
 ## 상태
 
-설계와 저장소 골격까지 준비된 단계입니다. 시뮬레이션 엔진은 Phase 1에서 구현합니다.
+시뮬레이션 엔진과 CLI(Phase 1)까지 구현했습니다. 시나리오 YAML 하나로 가상 암반과 천공 로그를 만들어 CSV와 그림으로 내보냅니다.
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| Phase 1 | 시뮬레이션 엔진과 CLI | 준비 완료, 구현 전 |
+| Phase 1 | 시뮬레이션 엔진과 CLI | 완료 |
 | Phase 2 | 웹 시뮬레이터(3D 지질·천공 화면) | 예정 |
 | Phase 3 | 데이터셋 일괄 생성, 시나리오 확장, 배포 | 예정 |
 
@@ -39,11 +39,57 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Phase 1이 끝나면 다음과 같이 실행합니다.
+예시 시나리오를 실행합니다.
 
 ```bash
-mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary
+mwd-sim presets                                                         # 예시 시나리오 목록
+mwd-sim validate scenarios/bench_rotary.yaml                            # 스키마 검사
+mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary          # 노천 벤치, 회전식 2대, 공 96개
+mwd-sim run scenarios/drift_percussive.yaml --out out/drift_percussive  # 갱내 막장, 탑해머 2대, 공 42개
 ```
+
+`run`에 `--seed N`을 주면 시드를 바꾸고, `--no-plots`를 주면 그림을 만들지 않습니다.
+같은 시나리오와 시드는 같은 `mwd.csv`를 만듭니다.
+
+`--out` 디렉터리에 만들어지는 파일은 다음과 같습니다.
+
+| 파일 | 내용 |
+|---|---|
+| `mwd.csv` | 측정 로그(천공속도, 추력·토크 또는 타격압·피드압 등). 기록 한 건이 한 행 |
+| `truth.csv` | 정답 자료(암종 단위, 강도, 파쇄 정도, 공동, 마모 계수). `record_id`로 `mwd.csv`와 연결 |
+| `holes.csv` | 공 목록: 좌표, 방향, 길이, 장비, 순서 |
+| `geology.npz` | 암반 격자 배열 |
+| `scenario.yaml` | 기본값을 채운 실행 시나리오 |
+| `manifest.json` | 패키지 버전, 시드, 생성 시각, 행 수 |
+| `plots/` | 단면도(`section.png`), 공별 평균 천공속도(`plan.png`), 공별 로그(`hole_*.png`) |
+
+파이썬에서 엔진을 직접 부를 수도 있습니다.
+
+```python
+from mwd_sim.config import load_scenario
+from mwd_sim.drilling.simulate import run_scenario
+
+result = run_scenario(load_scenario("scenarios/bench_rotary.yaml"))
+result.mwd      # 측정 로그 (pandas DataFrame)
+result.truth    # 정답 자료
+```
+
+새 시나리오는 `scenarios/`의 예시를 복사해 고치면 됩니다. 열 이름과 설정 키는 [아키텍처](docs/ARCHITECTURE.md) §5, §6에 있습니다.
+
+## 출력 예시
+
+벤치 시나리오의 수직 단면(강도 분포와 공 위치)과, 공동을 지나는 공 H021의 로그입니다.
+층 경계에서 천공속도와 토크가 바뀌고, 공동 구간(심도 9~11 m)에서 천공속도가 최대 이송 속도까지 오르며 추력과 토크가 떨어집니다.
+
+![벤치 시나리오 수직 단면](docs/images/bench_rotary_section.png)
+
+![벤치 시나리오 공 H021 로그](docs/images/bench_rotary_hole_H021.png)
+
+갱내 막장 시나리오의 단면과 공 H026의 로그입니다. 경암에서 보통암으로 넘어가며 천공속도가 오르고, 파쇄대(심도 2.2~2.5 m)에서 회전압이 오르고 댐핑압이 떨어집니다.
+
+![갱내 시나리오 수직 단면](docs/images/drift_percussive_section.png)
+
+![갱내 시나리오 공 H026 로그](docs/images/drift_percussive_hole_H026.png)
 
 ## 문서
 

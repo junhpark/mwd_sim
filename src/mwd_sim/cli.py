@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Optional
 
 import typer
 from pydantic import ValidationError
@@ -66,8 +66,10 @@ def version() -> None:
 def run(
     scenario: ScenarioArg,
     out: Annotated[Path, typer.Option("--out", help="Output directory")],
+    # typer needs Optional[...] here: older releases reject "int | None" on Python 3.10.
     seed: Annotated[
-        int | None, typer.Option("--seed", min=0, help="Override the scenario seed")
+        Optional[int],  # noqa: UP045
+        typer.Option("--seed", min=0, help="Override the scenario seed"),
     ] = None,
     no_plots: Annotated[
         bool, typer.Option("--no-plots", help="Skip the plots even if the scenario asks for them")
@@ -106,7 +108,8 @@ def validate(scenario: ScenarioArg) -> None:
 @app.command()
 def presets(
     directory: Annotated[
-        Path | None, typer.Option("--dir", help="Directory with scenario YAML files")
+        Optional[Path],  # noqa: UP045
+        typer.Option("--dir", help="Directory with scenario YAML files"),
     ] = None,
 ) -> None:
     """List the example scenarios in scenarios/."""

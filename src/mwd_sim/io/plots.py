@@ -289,10 +289,10 @@ def plot_hole_log(result: SimulationResult, hole_id: str, path: Path) -> Path:
         axes[0].set_ylabel("Depth (m)")
         rig_id = mwd["rig_id"].iloc[0]
         bit_id = mwd["bit_id"].iloc[0]
-        fig.tight_layout(rect=(0, 0, 1, 0.9))
+        fig.tight_layout(rect=(0, 0, 1, 0.97))
         fig.text(
             0.02,
-            0.975,
+            0.995,
             f"{result.scenario.name}: hole {hole_id} (rig {rig_id}, bit {bit_id})",
             ha="left",
             va="top",

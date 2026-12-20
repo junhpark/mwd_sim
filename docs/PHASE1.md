@@ -97,13 +97,16 @@ Claude Code에서 "docs/PHASE1.md를 읽고 Phase 1을 구현해 줘"라고 요�
 
 ## 완료 기준
 
-- [ ] `mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary` 성공
-- [ ] `mwd-sim run scenarios/drift_percussive.yaml --out out/drift_percussive` 성공
-- [ ] 같은 시드로 두 번 실행한 `mwd.csv`가 바이트 단위로 같다
-- [ ] 기준 계산값 테스트 통과
-- [ ] `pytest`, `ruff check .`, `ruff format --check .` 통과
-- [ ] 벤치 시나리오(공 96개, 기록 약 1만 4천 건) 실행이 일반 노트북에서 10초 안에 끝난다
-- [ ] README와 ROADMAP 갱신
+- [x] `mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary` 성공
+- [x] `mwd-sim run scenarios/drift_percussive.yaml --out out/drift_percussive` 성공
+- [x] 같은 시드로 두 번 실행한 `mwd.csv`가 바이트 단위로 같다
+- [x] 기준 계산값 테스트 통과
+- [x] `pytest`, `ruff check .`, `ruff format --check .` 통과
+- [x] 벤치 시나리오(공 96개, 기록 1만 4천4백 건) 실행이 일반 노트북에서 10초 안에 끝난다 (그림 포함 약 3초)
+- [x] README와 ROADMAP 갱신
+
+구현하면서 정한 세부 사항은 `docs/PHYSICS.md`의 해당 절과 `docs/ARCHITECTURE.md` §4~§7에 적었다.
+"시작 전" 4번의 문헌 대조는 2차 문헌까지만 했고, 원문 대조는 `docs/PHYSICS.md` §8에 남은 일로 적었다.
 
 ## 이번 단계에서 하지 않는 것
 

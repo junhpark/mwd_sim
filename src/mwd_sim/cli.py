@@ -76,8 +76,8 @@ def run(
     ] = False,
 ) -> None:
     """Run a scenario and write logs, truth data and plots."""
-    from mwd_sim.drilling.simulate import run_scenario
-    from mwd_sim.io.export import write_outputs
+    from mwd_sim.contract.writer import write_run
+    from mwd_sim.engine.quasi_static import run_scenario
 
     cfg = _load(scenario)
     if seed is not None:
@@ -85,15 +85,16 @@ def run(
     started = time.perf_counter()
     try:
         result = run_scenario(cfg)
-        paths = write_outputs(result, out, plots=False if no_plots else None)
-    except ValueError as error:
+        paths = write_run(result, out, plots=False if no_plots else None)
+    except (ValueError, NotImplementedError) as error:
         raise _fail(f"{scenario}: {error}") from error
     elapsed = time.perf_counter() - started
     typer.echo(
-        f"{cfg.name} (seed {cfg.seed}): {len(result.holes)} holes, {len(result.mwd)} records "
-        f"in {elapsed:.1f} s"
+        f"{cfg.name} (seed {cfg.seed}): {len(result.holes)} holes, "
+        f"{len(result.interval)} intervals in {elapsed:.1f} s"
     )
-    typer.echo(f"wrote {out}/: " + ", ".join(sorted(p.name for p in paths.values())))
+    names = sorted(p.relative_to(out).as_posix() for p in paths.values())
+    typer.echo(f"wrote {out}/: " + ", ".join(names))
 
 
 @app.command()

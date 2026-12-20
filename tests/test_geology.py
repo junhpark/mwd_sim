@@ -201,7 +201,7 @@ def test_sample_reads_containing_cell() -> None:
     assert samples.ucs_pa[1] == grid.ucs_pa[12, 30, 39]
     assert samples.ucs_pa[2] == grid.ucs_pa[39, 39, 39]
     assert samples.unit_id.tolist() == [1, 0, 0]
-    assert samples.depth_m[0] == 0.0
+    assert samples.md_m[0] == 0.0
     assert len(samples) == 3
 
 

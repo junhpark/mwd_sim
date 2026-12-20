@@ -14,7 +14,7 @@ _AXES = {"x": 0, "y": 1, "z": 2}
 class RockSamples:
     """Rock properties sampled along one hole (arrays of length n)."""
 
-    depth_m: np.ndarray
+    md_m: np.ndarray
     unit_id: np.ndarray
     ucs_pa: np.ndarray
     abrasivity: np.ndarray
@@ -22,7 +22,18 @@ class RockSamples:
     is_void: np.ndarray
 
     def __len__(self) -> int:
-        return len(self.depth_m)
+        return len(self.md_m)
+
+    def subset(self, index: np.ndarray) -> RockSamples:
+        """The samples selected by a boolean mask or an index array."""
+        return RockSamples(
+            md_m=self.md_m[index],
+            unit_id=self.unit_id[index],
+            ucs_pa=self.ucs_pa[index],
+            abrasivity=self.abrasivity[index],
+            fracture_index=self.fracture_index[index],
+            is_void=self.is_void[index],
+        )
 
 
 @dataclass(frozen=True)
@@ -74,17 +85,17 @@ class RockGrid:
             )
         return np.clip(np.floor(rel).astype(int), 0, shape - 1)
 
-    def sample(self, points_xyz: np.ndarray, depth_m: np.ndarray | None = None) -> RockSamples:
+    def sample(self, points_xyz: np.ndarray, md_m: np.ndarray | None = None) -> RockSamples:
         """Read the properties of the cell containing each point (nearest cell).
 
-        ``depth_m`` defaults to the distance from the first point.
+        ``md_m`` defaults to the distance from the first point.
         """
         points = np.atleast_2d(np.asarray(points_xyz, dtype=float))
         ix, iy, iz = self.cell_index(points).T
-        if depth_m is None:
-            depth_m = np.linalg.norm(points - points[0], axis=1)
+        if md_m is None:
+            md_m = np.linalg.norm(points - points[0], axis=1)
         return RockSamples(
-            depth_m=np.asarray(depth_m, dtype=float),
+            md_m=np.asarray(md_m, dtype=float),
             unit_id=self.unit_id[ix, iy, iz],
             ucs_pa=self.ucs_pa[ix, iy, iz],
             abrasivity=self.abrasivity[ix, iy, iz],

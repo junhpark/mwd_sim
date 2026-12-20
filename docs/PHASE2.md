@@ -76,6 +76,13 @@ Phase 1의 준정적 엔진을 설계 기준안의 규약, 장비 프로파일, 
   - 같은 시나리오와 시드는 바이트 단위로 같은 CSV를 만든다.
   - 교정이 없는 설정판에서는 환산 채널이 비어 있다.
   - 공칭 치수와 실제 치수가 다르면 `wob_N`과 `wob_true_N`이 그만큼 다르다.
+- 구현하면서 정한 것
+  - 엔진 출력을 계약 형식으로 바꾸는 데 필요해서 `interaction/base.py`와 `interaction/simple_v0.py`(T7), `mechanics/axial.py`(T5), `trajectory/plan.py`를 이 작업에서 먼저 옮겼다. T5와 T7에서는 테스트, 가상 실험, `kit_v1` 모형을 더한다.
+  - `drilling/`의 조작 변수와 효과는 `engine/`으로, 기록은 `measurement/`로 옮겼다. `rigs/`와 `io/export.py`는 없앴다. `drilling/`에는 `pattern.py`만 남는다.
+  - 구간 `rop_m_s`는 모든 모형에서 식 L1이다. Phase 1과의 비교는 걸음별 천공속도를 Phase 1 방식(구간 평균)으로 집계해서 한다(`tests/test_v0_regression.py`).
+  - `simple_v0` 회전식은 추력 명령을 공칭 치수로 공급 압력으로 바꾸고, 실제 치수로 비트 축력을 계산한다. 측정 채널은 `p_feed_A`, `p_feed_B`, `p_rot_in`, `p_rot_out`, `rpm`, `air_p`다. 준정적 엔진에서는 헤드 토크를 비트 토크와 같게 둔다.
+  - `simple_v0` 타격식은 축력과 토크를 계산하지 않는다. 정답 표의 `wob_true_N`, `torque_bit_true_Nm`과 환산 채널은 비어 있다. 측정 채널은 `p_perc`, `p_feed_A`, `p_rot_in`, `p_damp`다.
+  - 나머지 세부 규칙은 [DATA_CONTRACT.md](DATA_CONTRACT.md) §3.7, §3.8, §4, §6에 적었다.
 
 ### T4. 검사기와 가져오기
 

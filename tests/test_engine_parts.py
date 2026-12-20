@@ -5,18 +5,28 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mwd_sim.config import BitWearConfig, EffectsConfig, RotaryRigConfig, SensorNoiseConfig
-from mwd_sim.drilling import effects as fx
-from mwd_sim.drilling.controls import (
+from mwd_sim.config import BitWearConfig, EffectsConfig, Scenario, SensorNoiseConfig
+from mwd_sim.engine import effects as fx
+from mwd_sim.engine.controls import (
     collar_ramp,
+    control_names,
     draw_operator_factors,
     generate_controls,
     ou_deviation,
 )
-from mwd_sim.drilling.logging import RecordGroups, elapsed_time_s
-from mwd_sim.rigs import RigState, RotaryRig
+from mwd_sim.engine.quasi_static import ConfigState, _replace_bit
+from mwd_sim.measurement.logger import (
+    RecordGroups,
+    elapsed_time_s,
+    interval_rate_m_s,
+    step_time_s,
+)
+from mwd_sim.measurement.sensors import apply_sensor
+from mwd_sim.mechanics.axial import rod_count, rod_joints
 
-from .conftest import ROTARY_RIG
+from .conftest import uniform_raw
+
+ROTARY_SETPOINTS = {"feed_force_n": 250e3, "rot_speed_rad_s": 3 * np.pi}
 
 # --------------------------------------------------------------------------- controls
 
@@ -43,27 +53,41 @@ def test_collar_ramp() -> None:
 
 
 def test_controls_equal_setpoints_when_effects_are_off() -> None:
-    rig = RotaryRig(RotaryRigConfig.model_validate(ROTARY_RIG))
     depth = (np.arange(100) + 0.5) * 0.02
     controls = generate_controls(
-        rig, depth, 0.02, EffectsConfig.all_disabled(), np.random.default_rng(0)
+        ROTARY_SETPOINTS, depth, 0.02, EffectsConfig.all_disabled(), np.random.default_rng(0)
     )
+    assert list(controls) == ["feed_force_n", "rot_speed_rad_s"]
     assert np.all(controls["feed_force_n"] == 250e3)
     assert controls["rot_speed_rad_s"] == pytest.approx(np.full(100, 3 * np.pi))
 
 
 def test_controls_vary_around_operator_mean_and_ramp_up_at_collar() -> None:
-    rig = RotaryRig(RotaryRigConfig.model_validate(ROTARY_RIG))
     depth = (np.arange(50_000) + 0.5) * 0.02
     effects = EffectsConfig()
     factors = {"feed_force_n": 1.1, "rot_speed_rad_s": 0.9}
-    controls = generate_controls(rig, depth, 0.02, effects, np.random.default_rng(0), factors)
+    controls = generate_controls(
+        ROTARY_SETPOINTS, depth, 0.02, effects, np.random.default_rng(0), factors
+    )
     force = controls["feed_force_n"]
     assert force[100:].mean() == pytest.approx(1.1 * 250e3, rel=0.01)
     assert force[100:].std() == pytest.approx(0.05 * 250e3 / np.sqrt(2), rel=0.1)
     assert controls["rot_speed_rad_s"][100:].mean() == pytest.approx(0.9 * 3 * np.pi, rel=0.01)
     # First sample is at about half of the setpoint.
     assert force[0] == pytest.approx(0.5 * 1.1 * 250e3, rel=0.2)
+
+
+def test_control_names_keep_the_phase_1_draw_order() -> None:
+    force = {"feed_force_n": 1.0, "rot_speed_rad_s": 1.0}
+    assert control_names("ROTARY", force) == ("feed_force_n", "rot_speed_rad_s")
+    pressure = {"feed_pressure_pa": 1.0, "percussion_pressure_pa": 1.0}
+    assert control_names("TH", pressure) == ("percussion_pressure_pa", "feed_pressure_pa")
+    with_speed = {**pressure, "rot_speed_rad_s": 1.0}
+    assert control_names("DTH", with_speed) == (
+        "percussion_pressure_pa",
+        "feed_pressure_pa",
+        "rot_speed_rad_s",
+    )
 
 
 def test_operator_factors_are_reproducible_and_near_one() -> None:
@@ -93,50 +117,75 @@ def test_abrasive_metres_accumulate_and_skip_voids() -> None:
     assert total == pytest.approx([10.0, 11.0, 11.0, 11.4, 11.8])
 
 
-def test_bit_is_replaced_only_after_its_life() -> None:
-    wear = BitWearConfig(bit_life_m=100, bit_life_spread=0.2)
+def test_a_new_bit_starts_a_new_run_without_wear() -> None:
+    wear = {"enabled": True, "bit_life_m": 100, "bit_life_spread": 0.2}
+    cfg = Scenario.model_validate(uniform_raw(effects={"bit_wear": wear}))
     rng = np.random.default_rng(0)
-    state = RigState(bit_drilled_m=90.0, bit_abrasive_m=40.0, bit_life_m=100.0)
-    assert not fx.replace_bit_if_worn(state, wear, rng)
-    state.bit_drilled_m = 105.0
-    assert fx.replace_bit_if_worn(state, wear, rng)
-    assert (state.bit_id, state.bit_drilled_m, state.bit_abrasive_m) == (2, 0.0, 0.0)
+    state = ConfigState(
+        config_id="R1", bit_drilled_m=105.0, bit_abrasive_m=40.0, wear_w=0.3, eta_wear=0.7
+    )
+    state.clock_s = 500.0
+    assert state.run_id == "R1-B01"
+    _replace_bit(state, cfg, rng)
+    assert state.run_id == "R1-B02"
+    assert (state.bit_drilled_m, state.bit_abrasive_m, state.wear_w, state.eta_wear) == (
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    )
+    assert state.run_t_start_s == 500.0 and state.run_hole_first is None
     assert 80.0 <= state.bit_life_m <= 120.0
-    lives = [fx.draw_bit_life_m(wear, rng) for _ in range(200)]
+    lives = [fx.draw_bit_life_m(BitWearConfig(**wear), rng) for _ in range(200)]
     assert min(lives) >= 80.0 and max(lives) <= 120.0 and max(lives) - min(lives) > 30.0
 
 
-def test_rod_change_mask() -> None:
+def test_rod_joints_and_rod_change_mask() -> None:
     depth = (np.arange(20) + 0.5) * 0.5  # 0.25 ... 9.75
-    mask, starts = fx.rod_change_mask(depth, 3.0, 3)
+    joints = rod_joints(depth, None, 3.0)
+    assert joints.tolist() == [0] * 6 + [1] * 6 + [2] * 6 + [3] * 2
+    assert np.array_equal(rod_count(depth, None, 3.0), 1 + joints)
+    mask, starts = fx.rod_change_mask(joints, 3)
     assert np.flatnonzero(starts).tolist() == [6, 12, 18]
     assert np.flatnonzero(mask).tolist() == [6, 7, 8, 12, 13, 14, 18, 19]
+    no_mask, starts = fx.rod_change_mask(joints, 0)
+    assert not no_mask.any() and np.flatnonzero(starts).tolist() == [6, 12, 18]
+
+
+def test_first_rod_length_and_single_pass() -> None:
+    depth = np.array([0.5, 1.9, 2.0, 4.9, 5.0, 8.1])
+    # First rod reaches 2 m, then a rod every 3 m.
+    assert rod_joints(depth, 2.0, 3.0).tolist() == [0, 0, 1, 1, 2, 3]
+    assert rod_count(depth, 2.0, 3.0).tolist() == [1, 1, 2, 2, 3, 4]
+    assert rod_joints(depth, None, None).tolist() == [0] * 6
+    assert rod_count(depth, None, None).tolist() == [1] * 6
 
 
 def test_sensor_noise_statistics_and_gain() -> None:
     cfg = SensorNoiseConfig(noise_cv=0.05, p_dropout=0.0, p_spike=0.0)
     values = {"a": np.full(100_000, 10.0), "b": np.full(100_000, 10.0)}
-    out = fx.apply_sensor(
+    out = apply_sensor(
         values, {"b": 1.08}, {"b": np.full(100_000, 3.0)}, cfg, np.random.default_rng(0)
     )
     assert np.log(out.values["a"] / 10.0).std() == pytest.approx(0.05, rel=0.02)
     assert np.log(out.values["b"] / 10.8).std() == pytest.approx(0.15, rel=0.02)
     assert np.median(out.values["b"]) == pytest.approx(10.8, rel=0.01)
-    assert not out.dropout.any() and not out.spike.any()
+    assert not out.dropout_any.any() and not out.spike_any.any()
 
 
-def test_sensor_dropouts_and_spikes() -> None:
+def test_sensor_dropouts_are_blank_and_spikes_keep_their_value() -> None:
     cfg = SensorNoiseConfig(noise_cv=0.0, p_dropout=0.02, p_spike=0.01)
     n = 200_000
-    out = fx.apply_sensor({"a": np.full(n, 5.0)}, {}, {}, cfg, np.random.default_rng(0))
+    out = apply_sensor({"a": np.full(n, 5.0)}, {}, {}, cfg, np.random.default_rng(0))
     a = out.values["a"]
-    assert (a == 0).mean() == pytest.approx(0.02, rel=0.1)
-    assert out.dropout.mean() == pytest.approx(0.02, rel=0.1)
-    assert out.spike.mean() == pytest.approx(0.01 * 0.98, rel=0.1)
-    assert np.array_equal(a == 0, out.dropout)
-    spiked = a[out.spike]
+    dropout, spike = out.dropout["a"], out.spike["a"]
+    assert np.isnan(a).mean() == pytest.approx(0.02, rel=0.1)
+    assert spike.mean() == pytest.approx(0.01 * 0.98, rel=0.1)
+    assert np.array_equal(np.isnan(a), dropout)
+    assert np.array_equal(out.dropout_any, dropout)
+    spiked = a[spike]
     assert spiked.min() >= 50.0 and spiked.max() <= 500.0
-    assert np.all(a[~out.spike & ~out.dropout] == 5.0)
+    assert np.all(a[~spike & ~dropout] == 5.0)
 
 
 # ---------------------------------------------------------------------------- logging
@@ -169,3 +218,17 @@ def test_elapsed_time() -> None:
     pause = np.array([0.0, 0.0, 30.0, 0.0])
     assert elapsed_time_s(pr, 0.02) == pytest.approx([2.0, 3.0, 3.0, 4.0])
     assert elapsed_time_s(pr, 0.02, pause) == pytest.approx([2.0, 3.0, 33.0, 34.0])
+
+
+def test_interval_rate_is_length_over_time() -> None:
+    """docs/PHYSICS.md §13, L1: 5 cm in 1 s, then 5 cm in 4 s."""
+    dt = step_time_s(np.array([0.05, 0.0125]), 0.05)
+    assert dt == pytest.approx([1.0, 4.0])
+    groups = RecordGroups.build(2, 2)
+    rate = interval_rate_m_s(groups.sum(np.full(2, 0.05)), groups.sum(dt))
+    assert rate == pytest.approx([0.02])
+    assert rate[0] != pytest.approx(0.03125)  # the plain mean of the two speeds
+    # With a 5 s stop the overall production rate is 0.01 m/s.
+    assert interval_rate_m_s(np.array([0.1]), np.array([10.0])) == pytest.approx([0.01])
+    # No new length: the rate is zero, not blank.
+    assert interval_rate_m_s(np.array([0.0]), np.array([0.0])).tolist() == [0.0]

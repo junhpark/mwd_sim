@@ -18,17 +18,35 @@ V0_SCENARIO_DIR = SCENARIO_DIR  # schema 1 examples
 
 
 def phase1_interval_pr(cfg: Scenario) -> pd.DataFrame:
-    """Noise-free penetration rate per interval, aggregated as Phase 1 did.
+    """Noise-free penetration rate per interval, aggregated as Phase 1 did: the mean of
+    the step rates of each interval (the contract uses eq. L1 instead).
 
     Columns: ``hole_id``, ``depth_m`` (interval centre), ``pr_m_per_min``.
     """
-    from mwd_sim.drilling.simulate import run_scenario
+    from mwd_sim.engine.quasi_static import run_scenario
+    from mwd_sim.measurement.logger import RecordGroups
 
-    result = run_scenario(cfg)
-    frame = result.mwd[["hole_id", "depth_m"]].copy()
-    frame["depth_m"] = frame["depth_m"].round(9)
-    frame["pr_m_per_min"] = result.truth["pr_true_m_per_min"].to_numpy()
-    return frame
+    result = run_scenario(cfg, keep_steps=True)
+    interval = {rig.config_id: rig.logger.depth_interval_m for rig in result.rig_configs}
+    frames = []
+    for hole in result.holes:
+        steps = result.steps[hole.hole_id]
+        per_record = round(interval[hole.config_id] / cfg.engine.dz_m)
+        groups = RecordGroups.build(len(steps.md_m), per_record)
+        frames.append(
+            pd.DataFrame(
+                {
+                    "hole_id": hole.hole_id,
+                    "depth_m": groups.mean(steps.md_m).round(9),
+                    "pr_m_per_min": groups.mean(steps.rop_m_s) * 60.0,
+                }
+            )
+        )
+    order = {rig.config_id: i for i, rig in enumerate(result.rig_configs)}
+    by_config = sorted(
+        zip(result.holes, frames, strict=True), key=lambda x: (order[x[0].config_id], x[0].order)
+    )
+    return pd.concat([frame for _, frame in by_config], ignore_index=True)
 
 
 def load_raw(name: str) -> dict[str, Any]:
@@ -156,3 +174,46 @@ def kit_raw(**updates: Any) -> dict[str, Any]:
         "output": {"plots": False},
     }
     return deep_update(raw, copy.deepcopy(updates))
+
+
+def field_view(result: Any) -> pd.DataFrame:
+    """Depth log and truth of a run side by side in the field units and names of Phase 1.
+
+    Measured: ``pr_m_per_min``, pressures in bar, derived ``feed_force_kn`` (``wob_N``)
+    and ``torque_nm`` (``torque_bit_Nm``). Truth: ``pr_true_m_per_min``, ``ucs_mpa``,
+    ``is_void``, ``wear_factor``, ``se_mpa``.
+    """
+    log, truth = result.interval, result.interval_truth
+    view = pd.DataFrame(
+        {
+            "hole_id": log["hole_id"],
+            "config_id": log["config_id"],
+            "run_id": log["run_id"],
+            "depth_m": (log["from_md_m"] + log["to_md_m"]) / 2.0,
+            "pr_m_per_min": log["rop_m_s"] * 60.0,
+            "feed_force_kn": log["wob_N"] / 1e3,
+            "torque_nm": log["torque_bit_Nm"],
+            "quality": log["quality"],
+            "pr_true_m_per_min": truth["rop_true_m_s"] * 60.0,
+            "ucs_mpa": truth["ucs_MPa"],
+            "unit_name": truth["unit_name"],
+            "fracture_index": truth["fracture_index"],
+            "is_void": truth["void_frac"] >= 0.5,
+            "wear_factor": truth["eta_wear"],
+            "se_mpa": truth["se_true_MPa"],
+        }
+    )
+    bar = {
+        "p_perc": "percussion_pressure_bar",
+        "p_feed_A": "feed_pressure_bar",
+        "p_rot_in": "rotation_pressure_bar",
+        "p_damp": "damping_pressure_bar",
+    }
+    for channel, name in bar.items():
+        if channel in log.columns:
+            view[name] = log[channel] / 1e5
+    if "rpm" in log.columns:
+        view["rpm"] = log["rpm"]
+    if "air_p" in log.columns:
+        view["air_pressure_bar"] = (log["air_p"] - 101325.0) / 1e5
+    return view

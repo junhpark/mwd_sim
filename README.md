@@ -7,13 +7,15 @@ A forward simulator that generates Measurement-While-Drilling logs (penetration 
 
 ## 상태
 
-시뮬레이션 엔진과 CLI(Phase 1)까지 구현했습니다. 시나리오 YAML 하나로 가상 암반과 천공 로그를 만들어 CSV와 그림으로 내보냅니다.
+준정적 엔진과 CLI(Phase 1)까지 구현했습니다. 시나리오 YAML 하나로 가상 암반과 천공 로그를 만들어 CSV와 그림으로 내보냅니다.
+다음 단계부터는 설계 기준안(연구 키트 v1.0)에 맞춰 장비 프로파일, 데이터 계약, 시간 영역 엔진을 차례로 올립니다.
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| Phase 1 | 시뮬레이션 엔진과 CLI | 완료 |
-| Phase 2 | 웹 시뮬레이터(3D 지질·천공 화면) | 예정 |
-| Phase 3 | 데이터셋 일괄 생성, 시나리오 확장, 배포 | 예정 |
+| Phase 1 | 준정적 엔진과 CLI | 완료 |
+| Phase 2 | 기반 정렬: 규약, 장비 프로파일, 데이터 계약, `kit_v1` 모형 | 준비 완료, 구현 전 |
+| Phase 3 | 시간 영역 엔진: 상태기계, 제어, 구동, 암분, 센서와 로거 | 예정 |
+| Phase 4 | 화면과 활용: 웹 시뮬레이터, 전략 비교, 데이터셋 묶음 | 예정 |
 
 ## 입력과 출력
 
@@ -28,7 +30,8 @@ A forward simulator that generates Measurement-While-Drilling logs (penetration 
 
 ## 범위
 
-이 저장소는 암반에서 천공 로그를 만드는 순방향 모형만 다룹니다.
+이 저장소는 장비 운전, 암반–비트 상호작용, MWD 계측까지의 순방향 모형을 다룹니다.
+측정 자료(`log/`)에는 실제 로거에서 얻을 수 있는 정보만 두고, 실제 암반 물성 같은 정답은 따로(`truth/`) 내보냅니다.
 천공 로그에서 암반 물성을 추정하는 방법은 이 저장소의 범위가 아닙니다.
 
 ## 시작하기
@@ -74,7 +77,7 @@ result.mwd      # 측정 로그 (pandas DataFrame)
 result.truth    # 정답 자료
 ```
 
-새 시나리오는 `scenarios/`의 예시를 복사해 고치면 됩니다. 열 이름과 설정 키는 [아키텍처](docs/ARCHITECTURE.md) §5, §6에 있습니다.
+새 시나리오는 `scenarios/`의 예시를 복사해 고치면 됩니다. 열 이름과 설정 키는 [Phase 1 구현 기준 문서](docs/v0/ARCHITECTURE.md) §5, §6에 있습니다. Phase 2에서 출력 형식이 [데이터 계약](docs/DATA_CONTRACT.md)으로 바뀝니다.
 
 ## 출력 예시
 
@@ -93,7 +96,11 @@ result.truth    # 정답 자료
 
 ## 문서
 
-- [아키텍처](docs/ARCHITECTURE.md)
-- [물리 모형](docs/PHYSICS.md)
-- [개발 단계](docs/ROADMAP.md)
-- [Phase 1 작업 지시서](docs/PHASE1.md)
+- [아키텍처](docs/ARCHITECTURE.md): 범위, 계층, 엔진, 패키지 구조
+- [물리 모형](docs/PHYSICS.md): 식, 단위, 기준 계산값, 가정 목록
+- [데이터 계약](docs/DATA_CONTRACT.md): 측정 자료와 정답 자료의 표, 채널 사전, 품질 비트
+- [장비 프로파일과 공구](docs/EQUIPMENT.md)
+- [가상 실험](docs/SCENARIOS.md): T01~T12
+- [출처](docs/SOURCES.md)
+- [개발 단계](docs/ROADMAP.md)와 [Phase 2 작업 지시서](docs/PHASE2.md)
+- [Phase 1 구현 기준 문서](docs/v0/)

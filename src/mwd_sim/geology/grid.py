@@ -1,4 +1,4 @@
-"""RockGrid: cell arrays of rock properties and point sampling (docs/PHYSICS.md §2.1, §2.5)."""
+"""RockGrid: cell arrays of rock properties and point sampling (docs/v0/PHYSICS.md §2.1, §2.5)."""
 
 from __future__ import annotations
 

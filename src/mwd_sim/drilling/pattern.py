@@ -1,4 +1,4 @@
-"""Hole pattern generation and rig assignment (docs/PHASE1.md T4)."""
+"""Hole pattern generation and rig assignment (docs/v0/PHASE1.md T4)."""
 
 from __future__ import annotations
 

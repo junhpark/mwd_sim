@@ -1,4 +1,4 @@
-"""Common rig interface (docs/ARCHITECTURE.md §4)."""
+"""Common rig interface (docs/v0/ARCHITECTURE.md §4)."""
 
 from __future__ import annotations
 

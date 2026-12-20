@@ -1,4 +1,4 @@
-"""Rotary (tricone) drilling model, eqs. R1-R4 of docs/PHYSICS.md §3."""
+"""Rotary (tricone) drilling model, eqs. R1-R4 of docs/v0/PHYSICS.md §3."""
 
 from __future__ import annotations
 

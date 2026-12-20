@@ -1,4 +1,4 @@
-"""Build a RockGrid from the geology section of a scenario (docs/PHYSICS.md §2)."""
+"""Build a RockGrid from the geology section of a scenario (docs/v0/PHYSICS.md §2)."""
 
 from __future__ import annotations
 

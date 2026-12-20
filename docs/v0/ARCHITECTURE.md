@@ -1,4 +1,6 @@
-# 아키텍처
+# 아키텍처 (v0, Phase 1 구현 기준)
+
+> Phase 1에서 구현한 준정적 엔진의 구현 기준 문서다. 전체 설계는 [../ARCHITECTURE.md](../ARCHITECTURE.md)가 기준이며, Phase 2에서 이 엔진을 새 구조로 옮기면서 이 문서의 내용을 흡수한다. §8의 Phase 2 계획은 폐기했다.
 
 ## 1. 설계 원칙
 
@@ -152,7 +154,7 @@ def run_scenario(cfg: Scenario) -> SimulationResult: ...
 | `output` | 그림 생성 여부 등 |
 
 - `rigs[].kind`를 판별자로 쓰는 pydantic 판별 유니온으로 정의한다.
-- 생략한 계수는 `docs/PHYSICS.md`의 기본값을 쓴다.
+- 생략한 계수는 `docs/v0/PHYSICS.md`의 기본값을 쓴다.
 - 스키마에 없는 키는 오류로 처리한다. 전체 필드와 기본값은 `src/mwd_sim/config.py`에 있고, 실행할 때마다 기본값을 채운 `scenario.yaml`을 출력한다.
 
 `effects`의 키는 다음과 같다. 모두 `enabled`로 끌 수 있고 기본은 켜짐이다.

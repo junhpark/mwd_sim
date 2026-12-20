@@ -1,7 +1,7 @@
 """Unit conversion constants and helpers.
 
 Internal calculations use SI units (m, s, N, Pa, N·m). Field units appear only
-at the input/output boundary (see docs/PHYSICS.md §1).
+at the input/output boundary (see docs/v0/PHYSICS.md §1).
 """
 
 from __future__ import annotations

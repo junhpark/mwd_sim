@@ -1,4 +1,4 @@
-"""Geological structures: fracture zones and voids (docs/PHYSICS.md §2.4)."""
+"""Geological structures: fracture zones and voids (docs/v0/PHYSICS.md §2.4)."""
 
 from __future__ import annotations
 

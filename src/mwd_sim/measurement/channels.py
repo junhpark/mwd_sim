@@ -17,7 +17,7 @@ from numpy.typing import ArrayLike
 from mwd_sim import units
 from mwd_sim.data import load_table
 from mwd_sim.equipment.rig_config import FeedMechanism, Mechanism, RigConfig, RotationDrive
-from mwd_sim.mechanics import axial
+from mwd_sim.mechanics import axial, impact
 
 
 @dataclass(frozen=True)
@@ -191,5 +191,21 @@ def derived_columns(
 def hammer_work_j(
     rig: RigConfig, measured: dict[str, np.ndarray], time_s: np.ndarray
 ) -> np.ndarray:
-    """Impact work of an interval at the hammer; NaN where it cannot be derived."""
-    return np.full(len(time_s), np.nan)
+    """Impact work of an interval at the hammer (eq. W1 over the valid time).
+
+    A top hammer with a nominal rated point: blow energy from the measured percussion
+    pressure (eq. W5), blow frequency from the frequency channel if installed, else
+    from the pressure. This is the output of the hammer, not what the bit absorbs.
+    NaN where it cannot be derived; a DTH hammer has no published performance.
+    """
+    spec = rig.nominal.impact
+    if rig.method != "TH" or spec is None or "p_perc" not in measured:
+        return np.full(len(time_s), np.nan)
+    pressure = measured["p_perc"]
+    energy = impact.blow_energy_j(pressure, spec.energy_rated_j, spec.pressure_rated_pa)
+    freq = (
+        measured["freq_hz"]
+        if "freq_hz" in measured
+        else impact.blow_freq_hz(pressure, spec.freq_rated_hz, spec.pressure_rated_pa)
+    )
+    return impact.impact_power_w(energy, freq) * time_s

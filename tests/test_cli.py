@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 import mwd_sim
 from mwd_sim.cli import app
 
-from .conftest import SCENARIO_DIR, SCENARIO_FILES, kit_raw
+from .conftest import SCENARIO_DIR, SCENARIO_FILES, V0_SCENARIO_DIR, kit_raw
 
 runner = CliRunner()
 
@@ -70,11 +70,24 @@ def test_run_kit_v1_scenario(tmp_path: Path) -> None:
     assert (out / "truth" / "interval_truth.csv").is_file()
 
 
+@pytest.mark.parametrize("directory", [SCENARIO_DIR, V0_SCENARIO_DIR], ids=["v2", "v0"])
 @pytest.mark.parametrize("name", SCENARIO_FILES)
-def test_validate_example_scenarios(name: str) -> None:
-    result = runner.invoke(app, ["validate", str(SCENARIO_DIR / name)])
+def test_validate_example_scenarios(name: str, directory: Path) -> None:
+    result = runner.invoke(app, ["validate", str(directory / name)])
     assert result.exit_code == 0
     assert result.output.startswith("OK ")
+
+
+@pytest.mark.parametrize("name", SCENARIO_FILES)
+def test_run_schema_1_scenarios(name: str, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    args = ["run", str(V0_SCENARIO_DIR / name), "--out", str(out), "--no-plots"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    written = yaml.safe_load((out / "scenario.yaml").read_text())
+    assert written["schema_version"] == 2
+    assert written["interaction"]["model"] == "simple_v0"
+    assert runner.invoke(app, ["check", str(out / "log")]).exit_code == 0
 
 
 def test_validate_reports_the_invalid_field(bench_raw: dict[str, Any], tmp_path: Path) -> None:

@@ -14,7 +14,7 @@ from mwd_sim.config import Scenario
 
 SCENARIO_DIR = Path(__file__).resolve().parents[1] / "scenarios"
 SCENARIO_FILES = ("bench_rotary.yaml", "drift_percussive.yaml")
-V0_SCENARIO_DIR = SCENARIO_DIR  # schema 1 examples
+V0_SCENARIO_DIR = SCENARIO_DIR / "v0"  # the same two examples in schema 1 (simple_v0)
 
 
 def phase1_interval_pr(cfg: Scenario) -> pd.DataFrame:
@@ -50,16 +50,19 @@ def phase1_interval_pr(cfg: Scenario) -> pd.DataFrame:
 
 
 def load_raw(name: str) -> dict[str, Any]:
-    return yaml.safe_load((SCENARIO_DIR / name).read_text(encoding="utf-8"))
+    """Schema 1 example scenario as a mapping (the Phase 1 tests edit schema 1 fields)."""
+    return yaml.safe_load((V0_SCENARIO_DIR / name).read_text(encoding="utf-8"))
 
 
 @pytest.fixture
 def bench_raw() -> dict[str, Any]:
+    """Schema 1 bench scenario: two rotary rigs with ``simple_v0``."""
     return copy.deepcopy(load_raw("bench_rotary.yaml"))
 
 
 @pytest.fixture
 def drift_raw() -> dict[str, Any]:
+    """Schema 1 drift scenario: two top-hammer rigs with ``simple_v0``."""
     return copy.deepcopy(load_raw("drift_percussive.yaml"))
 
 

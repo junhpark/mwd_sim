@@ -18,9 +18,9 @@ mwd-sim check out/import_example
 가져온 로그에는 `log/`만 있고 `truth/`는 없다. 좌표와 비트 이력, 교정 정보가 없으므로 품질 비트 64, 128, 1024가 선다.
 대응표의 형식은 [docs/DATA_CONTRACT.md](../../docs/DATA_CONTRACT.md) §10에 있다.
 
-원본을 다시 만들려면:
+원본을 다시 만들려면 아래처럼 한다. 공기압 채널(게이지압 → 절대압 환산)이 있는 `simple_v0` 회전식 시나리오를 쓴다.
 
 ```bash
-mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary --no-plots
-python examples/import/make_example.py out/bench_rotary
+mwd-sim run scenarios/v0/bench_rotary.yaml --out out/v0_bench_rotary --no-plots
+python examples/import/make_example.py out/v0_bench_rotary
 ```

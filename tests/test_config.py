@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from mwd_sim.config import EffectsConfig, Scenario, ScenarioV1, load_scenario
 
-from .conftest import SCENARIO_DIR, SCENARIO_FILES
+from .conftest import SCENARIO_DIR, SCENARIO_FILES, V0_SCENARIO_DIR
 
 
 @pytest.mark.parametrize("name", SCENARIO_FILES)
@@ -16,6 +16,18 @@ def test_example_scenarios_validate(name: str) -> None:
     assert cfg.name == name.removesuffix(".yaml")
     assert len(cfg.equipment) == 2
     assert cfg.schema_version == 2
+    assert cfg.interaction.model == "kit_v1"
+    assert all(entry.profile is not None for entry in cfg.equipment)
+
+
+@pytest.mark.parametrize("name", SCENARIO_FILES)
+def test_schema_1_example_scenarios_validate(name: str) -> None:
+    cfg = load_scenario(V0_SCENARIO_DIR / name)
+    assert cfg.name == name.removesuffix(".yaml")
+    assert len(cfg.equipment) == 2
+    assert cfg.schema_version == 2  # converted on reading
+    assert cfg.interaction.model == "simple_v0"
+    assert all(entry.profile is None for entry in cfg.equipment)
 
 
 def test_defaults_follow_physics_doc(bench_raw: dict[str, Any], drift_raw: dict[str, Any]) -> None:

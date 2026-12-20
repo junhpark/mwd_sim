@@ -1,7 +1,7 @@
 """Make the virtual site log of this example from a simulator run.
 
-    mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary --no-plots
-    python examples/import/make_example.py out/bench_rotary
+    mwd-sim run scenarios/v0/bench_rotary.yaml --out out/v0_bench_rotary --no-plots
+    python examples/import/make_example.py out/v0_bench_rotary
 
 The script takes the depth log of the first holes of the run and writes it with the
 column names and field units of ``mapping.yaml``. No site data is involved.

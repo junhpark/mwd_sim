@@ -106,55 +106,59 @@ for t in 시뮬레이션 시계:
 
 ## 7. 패키지 구조
 
-`있음`은 Phase 1 코드, 숫자는 구현할 단계다.
+`있음`은 Phase 2까지 구현한 코드, 숫자는 구현할 단계다.
 
 ```
 src/mwd_sim/
 ├─ data/                    # 있음: 기준 자료 표와 load_table
-├─ units.py                 # 있음 → 2: rad/s, 게이지압·절대압
-├─ conventions.py           # 2: 경사 θ, 방위, ENU, 접선 벡터(식 T1)
-├─ config.py                # 있음(스키마 1판) → 2: 스키마 2판과 1판 변환
-├─ equipment/               # 2
-│  ├─ profiles.py           #    프로파일 적재, 한계 영역 검사
+├─ units.py                 # 있음: SI 환산, rad/s, 게이지압·절대압
+├─ conventions.py           # 있음: 경사 θ, 방위, ENU, 접선 벡터(식 T1)
+├─ config.py                # 있음: 스키마 2판과 1판 변환
+├─ equipment/               # 있음
+│  ├─ profiles.py           #    프로파일 적재
 │  ├─ tools.py              #    공구 표, 보간
-│  └─ rig_config.py         #    장비 설정판(config_id)
-├─ geology/                 # 있음 → 3: 유한 절리, 얇은 층, 추가 물성장
-├─ trajectory/              # 2: 계획 궤적, survey 표 → 3: 편차, 최소곡률(식 T2)
+│  ├─ rig_config.py         #    장비 설정판(config_id), 한계 영역 검사
+│  └─ assumed_defaults.yaml #    제원표에 없는 값의 기본 가정값
+├─ geology/                 # 있음: 격자, 층, 강도장, 파쇄대, 공동, 가상 시험값(labels.py)
+│                           #   → 3: 유한 절리, 얇은 층, 추가 물성장
+├─ trajectory/plan.py       # 있음: 계획 궤적, survey 표 → 3: 편차, 최소곡률(식 T2)
 ├─ mechanics/
-│  ├─ axial.py              # 2: 식 A1~A4 → 3: 식 A5
-│  ├─ impact.py             # 2: 식 W1~W5
+│  ├─ axial.py              # 있음: 식 A1~A4 → 3: 식 A5
+│  ├─ impact.py             # 있음: 식 W1~W5
 │  ├─ rotation.py           # 3: 식 H1~H6
 │  ├─ pneumatics.py         # 3: 식 D1~D7, 운전점
 │  └─ cuttings.py           # 3: 식 C1~C6
-├─ interaction/             # 2
+├─ interaction/             # 있음
 │  ├─ base.py               #    모형 인터페이스
-│  ├─ simple_v0.py          #    식 R1~R4, P1~P5 (rigs/에서 옮김)
+│  ├─ simple_v0.py          #    식 R1~R4, P1~P5
 │  ├─ rotary_kit_v1.py      #    식 M1
 │  ├─ percussive_kit_v1.py  #    식 M2, M3
 │  ├─ rock_map.py           #    암반 물성 → 모형 계수(§9.3)
 │  └─ energy.py             #    식 S1~S5
 ├─ control/                 # 3: 상태기계, 제어 모드(식 K1), 끼임 대응
 ├─ engine/
-│  ├─ quasi_static.py       # 있음(drilling/simulate.py) → 2: 옮기고 계약에 맞춤
+│  ├─ quasi_static.py       # 있음: 공 하나의 걸음 계산, 구간 집계, 전체 실행
+│  ├─ controls.py           # 있음: 명령 생성(운전 변동, 공구부)
+│  ├─ effects.py            # 있음: 파쇄·공동, simple_v0 마모, 로드 교체
 │  └─ time_domain.py        # 3
 ├─ measurement/
-│  ├─ channels.py           # 2: 채널 사전, 물리량 → 측정 채널
-│  ├─ quality.py            # 2: 품질 비트
-│  ├─ sensors.py            # 3: 지연, 잡음, 양자화, 포화, 고장
-│  └─ logger.py             # 2: 깊이 구간 집계 → 3: 시간 로그에서 깊이 로그로(식 L1)
-├─ contract/                # 2
+│  ├─ channels.py           # 있음: 채널 사전, 물리량 → 측정 채널, 환산 채널
+│  ├─ quality.py            # 있음: 품질 비트
+│  ├─ sensors.py            # 있음: 이득, 잡음, 탈락, 이상값 → 3: 지연, 양자화, 포화, 고장
+│  └─ logger.py             # 있음: 깊이 구간 집계 → 3: 시간 로그에서 깊이 로그로(식 L1)
+├─ contract/                # 있음
 │  ├─ tables.py             #    표 스키마
 │  ├─ writer.py, reader.py  #    log/ 와 truth/ 기록, 읽기
 │  ├─ check.py              #    검사기
 │  └─ importer.py           #    열 대응표로 외부 로그 가져오기
-├─ drilling/pattern.py      # 있음 → 3: 부채꼴 장공
-├─ io/plots.py              # 있음 → 2: 계약 표를 읽도록 변경
+├─ drilling/pattern.py      # 있음: 벤치 격자, 막장 평행공, 공 목록 → 3: 부채꼴 장공
+├─ io/plots.py              # 있음: 계약 표로 그리는 단면도와 공별 로그
 ├─ cli.py                   # 있음
 ├─ api/                     # 4
 └─ web/ (저장소 최상위)      # 4
 ```
 
-`rigs/`는 장비와 암반–비트 모형이 섞여 있어 `equipment/`와 `interaction/`으로 나눈다. `drilling/`의 조작 변수·효과·로깅 코드는 `engine/`, `mechanics/`, `measurement/`로 옮긴다.
+Phase 1의 `rigs/`는 `equipment/`와 `interaction/`으로 나눴고, `drilling/`의 조작 변수·효과·로깅 코드는 `engine/`, `mechanics/`, `measurement/`로 옮겼다.
 
 ## 8. 핵심 인터페이스
 
@@ -191,6 +195,7 @@ class BitResponse:
     rop_m_s: ArrayLike          # new penetration only
     torque_req_nm: ArrayLike
     params: dict[str, ArrayLike]  # model coefficients actually used -> truth
+    abrasivity: ArrayLike | None  # relative abrasivity for the wear model (eq. C4)
 
 
 class InteractionModel(Protocol):
@@ -220,16 +225,28 @@ class EquipmentProfile:
 
 
 @dataclass(frozen=True)
+class Mechanism:
+    feed: FeedMechanism           # areas, ratio, efficiency (eq. A1, A2)
+    rotation: RotationDrive       # displacement, ratio, efficiencies (eq. H1)
+    string: DrillString           # rod length, mass per metre, joints, attenuation
+    impact: ImpactSpec | None     # rated point and contact efficiency (eq. W3, W5)
+    wear: WearSpec                # eq. C4, C5
+
+
+@dataclass(frozen=True)
 class RigConfig:
     """One configuration version (config_id): nominal values go to log/, actual to truth/."""
     config_id: str
-    profile: EquipmentProfile
-    tool: ToolSpec
-    feed: FeedMechanism           # areas, ratio, efficiency (eq. A1, A2)
-    rotation: RotationDrive       # displacement, ratio, limits (eq. H1 to H5)
-    string: DrillString           # rod length, mass per metre, joints, attenuation
+    method: Literal["TH", "DTH", "ROTARY"]
+    profile: EquipmentProfile | None
+    tool: ToolSpec | None
+    bit_d_m: float
+    nominal: Mechanism            # what the site knows
+    actual: Mechanism             # what the simulator uses
+    limits: OperatingLimits       # intersection of rig, tool and site limits
     sensors: dict[str, SensorSpec]
-    logger: LoggerSpec            # log mode, rates, exports_state
+    logger: LoggerSpec            # log mode, depth interval, exports_state, calibrations
+    provenance: dict[str, dict]   # source of every value, and whether it is assumed
 
 
 def run_scenario(cfg: Scenario) -> RunResult: ...        # dispatches on cfg.engine.kind
@@ -243,7 +260,7 @@ def check_run(root: Path) -> tuple[RunData, CheckReport]: ...  # works on simula
 
 ## 9. 시나리오 스키마 2판
 
-Phase 2에서 확정한다. 1판 파일은 읽을 때 2판으로 바꾼다.
+Phase 2에서 확정했다. 1판 파일은 읽을 때 2판으로 바꾼다. 전체 필드와 기본값은 `src/mwd_sim/config.py`에 있고, 실행할 때마다 기본값을 채운 `scenario.yaml`을 출력한다.
 
 ```yaml
 schema_version: 2
@@ -256,18 +273,24 @@ equipment:
     method: ROTARY
     tool: {id: RR_200-229_X30S30, bit_d_mm: 229}
     control: {mode: const_feed_force, feed_force_kn: 140, rpm: 90}
-    assumed: {...}                  # 제원표에 없는 값
+    limits: {torque_max_nm: 12000}  # 현장 허용 한계
+    string: {rod_length_m: 10.0}    # 생략하면 한 번에 뚫는다
+    assumed: {...}                  # 제원표에 없는 값(공칭)
+    actual: {...}                   # 공칭과 다른 실제값 → truth/
+    sensors: {gain: {p_rot_in: 1.05}}
 pattern: {type: bench_grid, theta_deg: 0, az_deg: 0, ...}
-engine: {kind: quasi_static}        # quasi_static | time_domain
-interaction: {model: kit_v1}        # kit_v1 | simple_v0
-effects: {...}
+engine: {kind: quasi_static, dz_m: 0.01}   # time_domain은 Phase 3
+interaction: {model: kit_v1}        # kit_v1 | simple_v0. 모형 계수와 암반 대응 상수도 여기에 둔다
+effects: {...}                      # 1판의 효과와 injections(공구 효율 배율)
 logging: {depth_interval_m: 0.05}
-labels: {...}                       # 가상 독립 시험값(선택)
+labels: [{method: ucs_lab, hole_every: 12, spacing_m: 3.0}]   # 가상 독립 시험값(선택)
 output: {plots: true}
 ```
 
 - 설정값이 장비 한계, 공구 권장 영역, 현장 허용 영역의 교집합 밖이면 구성 오류다([EQUIPMENT.md](EQUIPMENT.md) §4).
 - 스키마에 없는 키는 오류로 처리한다.
+- 암종 단위의 모형 계수를 직접 지정하려면 `geology.units.<이름>.coefficients`에 적는다([PHYSICS.md](PHYSICS.md) §9.3).
+- `seeds`를 정수 하나(`seed: 42`)로 주면 세 시드에 같은 값을 쓴다.
 
 ## 10. 검증 체계
 
@@ -278,7 +301,8 @@ output: {plots: true}
 | 기준 파일 | T03의 구간별 천공속도 | `tests/data/kit_v1/synthetic_T03.csv` |
 | 모형 성질 | 단조성, 한계, 값이 없는 경우의 처리 | 모듈별 테스트 |
 | 수지 | 에너지와 질량 잔차, 시간 간격 절반 재실행 | [SCENARIOS.md](SCENARIOS.md) §3 |
-| 가상 실험 | T01~T12 | [SCENARIOS.md](SCENARIOS.md) §2 |
+| 가상 실험 | T01~T12 | [SCENARIOS.md](SCENARIOS.md) §2, `tests/test_experiments.py` |
+| Phase 1 회귀 | 스키마 1판 시나리오의 천공속도 | `tests/test_v0_regression.py`, `tests/data/v0/` |
 | 계약 | 표 스키마, 단위, 정답 분리 | `mwd-sim check` |
 
 ## 11. CLI
@@ -288,9 +312,9 @@ mwd-sim run SCENARIO --out DIR [--seed N] [--no-plots]   # 있음
 mwd-sim validate SCENARIO                                # 있음
 mwd-sim presets [--dir DIR]                              # 있음
 mwd-sim version                                          # 있음
-mwd-sim equipment [--profile NAME]                       # 2: 프로파일과 공구 표 보기, 한계 영역 검사
-mwd-sim check LOGDIR                                     # 2: 계약 검사와 품질 비트 보고
-mwd-sim import-csv FILE --mapping MAP.yaml --out DIR     # 2: 외부 로그를 계약 형식으로
+mwd-sim equipment [--profile NAME] [--scenario FILE]     # 있음: 프로파일과 공구 표 보기, 한계 영역 검사
+mwd-sim check LOGDIR [--write] [--all-holes]             # 있음: 계약 검사와 품질 비트 보고
+mwd-sim import-csv FILE --mapping MAP.yaml --out DIR     # 있음: 외부 로그를 계약 형식으로
 mwd-sim serve                                            # 4
 ```
 

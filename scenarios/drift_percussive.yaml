@@ -1,6 +1,8 @@
-# 갱내 막장, 탑해머 붐 2대, 굴진 방향으로 45도 기운 세 층
+# 갱내 막장, 탑해머 점보(DD422i, RD525) 붐 2개, 굴진 방향으로 45도 기운 세 층
+# 스키마 2판, kit_v1 모형. 지질과 운전 조건은 모두 가상값이다.
+schema_version: 2
 name: drift_percussive
-seed: 7
+seeds: {geology: 7, operation: 8, sensor: 9}
 
 geology:
   grid:
@@ -32,24 +34,27 @@ geology:
       ucs_factor: 0.5
       fracture_index: 0.9
 
-rigs:
-  - id: J1
-    kind: percussive
-    hammer: top
+equipment:
+  - config_id: J1-B1
+    rig_id: J1
+    boom_id: B1
     operator_id: OP1
-    bit_diameter_mm: 45
-    rod_length_m: 4.3
-    setpoints: {percussion_pressure_bar: 200, feed_pressure_bar: 80}
-    limits: {max_feed_speed_m_per_min: 6.0}
-  - id: J2
-    kind: percussive
-    hammer: top
+    profile: DD422i_RD525_OMS125
+    method: TH
+    tool: {bit_d_mm: 45}
+    control: {percussion_pressure_bar: 180, feed_pressure_bar: 60, rpm: 180}
+    string: {rod_length_m: 4.3}
+  - config_id: J1-B2
+    rig_id: J1
+    boom_id: B2
     operator_id: OP1
-    bit_diameter_mm: 45
-    rod_length_m: 4.3
-    setpoints: {percussion_pressure_bar: 190, feed_pressure_bar: 85}
-    limits: {max_feed_speed_m_per_min: 6.0}
-    sensor_gain: {rotation_pressure_bar: 0.95}
+    profile: DD422i_RD525_OMS125
+    method: TH
+    tool: {bit_d_mm: 45}
+    control: {percussion_pressure_bar: 190, feed_pressure_bar: 65, rpm: 190}
+    string: {rod_length_m: 4.3}
+    sensors:
+      gain: {p_rot_in: 0.95}            # 회전 입구압 센서가 5 % 낮게 읽는다
 
 pattern:
   type: face_parallel
@@ -59,22 +64,22 @@ pattern:
   n_horizontal: 7
   n_vertical: 6
   hole_length_m: 4.0
-  dip_deg: 0
-  azimuth_deg: 90                  # +x 방향으로 굴진
+  theta_deg: 90                    # 수평공
+  az_deg: 90                       # +x(동쪽)으로 굴진
   assignment: by_block
+
+engine: {kind: quasi_static, dz_m: 0.01}
+
+interaction: {model: kit_v1}
 
 effects:
   control_variation: {enabled: true}
   collar: {enabled: true, length_m: 0.3}
-  bit_wear: {enabled: true, bit_life_m: 300}
+  bit_wear: {enabled: true, bit_life_m: 60}
   rod_change: {enabled: false}
   sensor_noise: {enabled: true, noise_cv: 0.05, p_dropout: 0.002, p_spike: 0.001}
 
-simulation:
-  dz_sim_m: 0.01
-
-logging:
-  interval_m: 0.02
+logging: {depth_interval_m: 0.02}
 
 output:
   plots: true

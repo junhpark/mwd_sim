@@ -1,0 +1,81 @@
+# 노천 벤치, 회전식 천공기 2대, 동쪽으로 완만하게 기운 세 층
+name: bench_rotary
+seed: 42
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [80, 50, 16]        # 벤치 상면 고도 16 m
+    cell_m: [1.0, 1.0, 0.25]
+  units:
+    soft:   {class: soft,   ucs_mean_mpa: 40,  ucs_cv: 0.25, abrasivity: 0.2, fracture_index: 0.15}
+    medium: {class: medium, ucs_mean_mpa: 90,  ucs_cv: 0.20, abrasivity: 0.4, fracture_index: 0.08}
+    hard:   {class: hard,   ucs_mean_mpa: 170, ucs_cv: 0.15, abrasivity: 0.7, fracture_index: 0.03}
+  layering:
+    ref_point_m: [40, 25]       # 두께를 정의하는 기준점 (x, y)
+    dip_deg: 8
+    dip_dir_deg: 90             # 북에서 시계 방향, 90 = 동쪽으로 낮아짐
+    undulation_m: 0.4
+    undulation_corr_len_m: 15
+    sequence:                   # 위에서 아래로
+      - {unit: soft, thickness_m: 4}
+      - {unit: medium, thickness_m: 6}
+      - {unit: hard}            # 영역 바닥까지
+  ucs_field:
+    corr_len_m: [12, 12, 2]
+  features:
+    - type: fracture_zone
+      point_m: [30, 25, 8]
+      strike_deg: 20
+      dip_deg: 75
+      thickness_m: 1.5
+      ucs_factor: 0.4
+      fracture_index: 0.8
+    - type: void
+      center_m: [58, 13, 6]       # 공 H021(x 58, y 12.5)이 지나는 위치
+      radii_m: [1.5, 1.5, 1.0]
+
+rigs:
+  - id: R1
+    kind: rotary
+    operator_id: OP1
+    bit_diameter_mm: 251
+    setpoints: {feed_force_kn: 250, rpm: 90}
+    limits: {torque_max_nm: 15000, max_feed_speed_m_per_min: 5.0}
+  - id: R2
+    kind: rotary
+    operator_id: OP2
+    bit_diameter_mm: 251
+    setpoints: {feed_force_kn: 220, rpm: 100}
+    limits: {torque_max_nm: 15000, max_feed_speed_m_per_min: 5.0}
+    pr_scale: 0.9
+    sensor_gain: {torque_nm: 1.08}
+
+pattern:
+  type: bench_grid
+  first_collar_m: [7.0, 7.5, 16.0]
+  rows: 8                       # y 방향
+  cols: 12                      # x 방향
+  burden_m: 5.0                 # 열 간격 (y)
+  spacing_m: 6.0                # 공 간격 (x)
+  staggered: true
+  hole_length_m: 15.0
+  dip_deg: 90                   # 수평에서 아래로 잰 각, 90 = 수직
+  azimuth_deg: 0
+  assignment: by_block          # round_robin | by_row | by_block
+
+effects:
+  control_variation: {enabled: true}
+  collar: {enabled: true, length_m: 0.5}
+  bit_wear: {enabled: true, bit_life_m: 400}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: true, noise_cv: 0.05, p_dropout: 0.002, p_spike: 0.001}
+
+simulation:
+  dz_sim_m: 0.02
+
+logging:
+  interval_m: 0.1
+
+output:
+  plots: true

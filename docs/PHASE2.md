@@ -157,18 +157,23 @@ Phase 1의 준정적 엔진을 설계 기준안의 규약, 장비 프로파일, 
 - [v0/](v0/) 문서에서 새 구조로 옮겨 더 맞지 않는 부분을 고치거나 지운다.
 - 구현하면서 정한 세부 사항을 해당 문서에 한 줄씩 적는다. 가정을 바꾸면 [PHYSICS.md](PHYSICS.md) §14를 고친다.
 - `main`으로 PR을 연다. 본문에 완료 기준 표, 대표 그림, 채널별 요약 통계, 확인이 필요한 점을 적는다.
+- 구현하면서 정한 것
+  - 벤치 예시는 파이프 길이 10 m(프로파일의 첫 패스 깊이)로 두어 15 m 공마다 파이프를 한 번 더한다. 토크 상한은 현장 설정값(가상값)으로 준다. 제원에는 회전 동력만 있기 때문이다.
+  - 갱내 예시는 한 리그의 두 붐을 설정판 둘로 둔다. 둘째 붐은 회전 입구압 센서 이득이 다르다.
+  - 스키마 1판 예시는 `scenarios/v0/`에 그대로 두고, Phase 1 테스트는 이 파일로 계속 돌린다. `examples/import/`의 가상 원본도 공기압 채널이 있는 1판 벤치 시나리오로 만든다.
+  - 예시 시나리오의 실행, 검사, 재현성, 실행 시간은 `tests/test_examples.py`에서 확인한다.
 
 ## 완료 기준
 
-- [ ] `mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary`와 `scenarios/drift_percussive.yaml` 실행 성공, 출력은 계약 1판
-- [ ] `mwd-sim check`가 두 실행 결과에서 오류를 내지 않음
-- [ ] [PHYSICS.md](PHYSICS.md) §13의 A, W, S, M 값을 패키지 함수로 재현
-- [ ] T01, T02(준정적), T03, T05, T09(다른 붐) 시나리오와 테스트 통과
-- [ ] 스키마 1판 시나리오를 `simple_v0`로 실행한 천공속도가 Phase 1과 같음
-- [ ] 같은 시드로 두 번 실행한 `log/`와 `truth/`의 CSV가 바이트 단위로 같음
-- [ ] `pytest`, `ruff check .`, `ruff format --check .` 통과
-- [ ] 벤치 시나리오(공 96개, 0.05 m 간격) 실행이 그림 없이 5초 안에 끝남
-- [ ] README, ROADMAP, v0 문서 갱신
+- [x] `mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary`와 `scenarios/drift_percussive.yaml` 실행 성공, 출력은 계약 1판
+- [x] `mwd-sim check`가 두 실행 결과에서 오류를 내지 않음
+- [x] [PHYSICS.md](PHYSICS.md) §13의 A, W, S, M 값을 패키지 함수로 재현
+- [x] T01, T02(준정적), T03, T05, T09(다른 붐) 시나리오와 테스트 통과
+- [x] 스키마 1판 시나리오를 `simple_v0`로 실행한 천공속도가 Phase 1과 같음
+- [x] 같은 시드로 두 번 실행한 `log/`와 `truth/`의 CSV가 바이트 단위로 같음
+- [x] `pytest`, `ruff check .`, `ruff format --check .` 통과
+- [x] 벤치 시나리오(공 96개, 0.05 m 간격) 실행이 그림 없이 5초 안에 끝남
+- [x] README, ROADMAP, v0 문서 갱신
 
 ## 이번 단계에서 하지 않는 것
 

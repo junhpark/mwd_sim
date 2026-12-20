@@ -1,0 +1,80 @@
+# 갱내 막장, 탑해머 붐 2대, 굴진 방향으로 45도 기운 세 층
+name: drift_percussive
+seed: 7
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [12, 8, 7]
+    cell_m: [0.1, 0.1, 0.1]
+  units:
+    soft:   {class: soft,   ucs_mean_mpa: 60,  ucs_cv: 0.25, abrasivity: 0.2, fracture_index: 0.20}
+    medium: {class: medium, ucs_mean_mpa: 110, ucs_cv: 0.20, abrasivity: 0.4, fracture_index: 0.10}
+    hard:   {class: hard,   ucs_mean_mpa: 180, ucs_cv: 0.15, abrasivity: 0.7, fracture_index: 0.03}
+  layering:
+    ref_point_m: [6, 4]
+    dip_deg: 45
+    dip_dir_deg: 90
+    undulation_m: 0.15
+    undulation_corr_len_m: 3
+    sequence:
+      - {unit: soft, thickness_m: 3}
+      - {unit: medium, thickness_m: 3}
+      - {unit: hard}
+  ucs_field:
+    corr_len_m: [1.5, 1.5, 1.0]
+  features:
+    - type: fracture_zone
+      point_m: [4.5, 4, 3]
+      strike_deg: 0
+      dip_deg: 80
+      thickness_m: 0.3
+      ucs_factor: 0.5
+      fracture_index: 0.9
+
+rigs:
+  - id: J1
+    kind: percussive
+    hammer: top
+    operator_id: OP1
+    bit_diameter_mm: 45
+    rod_length_m: 4.3
+    setpoints: {percussion_pressure_bar: 200, feed_pressure_bar: 80}
+    limits: {max_feed_speed_m_per_min: 6.0}
+  - id: J2
+    kind: percussive
+    hammer: top
+    operator_id: OP1
+    bit_diameter_mm: 45
+    rod_length_m: 4.3
+    setpoints: {percussion_pressure_bar: 190, feed_pressure_bar: 85}
+    limits: {max_feed_speed_m_per_min: 6.0}
+    sensor_gain: {rotation_pressure_bar: 0.95}
+
+pattern:
+  type: face_parallel
+  face_origin_m: [2.0, 1.5, 1.0]   # 막장 사각형의 왼쪽 아래 모서리
+  width_m: 5.0                     # y 방향
+  height_m: 4.5                    # z 방향
+  n_horizontal: 7
+  n_vertical: 6
+  hole_length_m: 4.0
+  dip_deg: 0
+  azimuth_deg: 90                  # +x 방향으로 굴진
+  assignment: by_block
+
+effects:
+  control_variation: {enabled: true}
+  collar: {enabled: true, length_m: 0.3}
+  bit_wear: {enabled: true, bit_life_m: 300}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: true, noise_cv: 0.05, p_dropout: 0.002, p_spike: 0.001}
+
+simulation:
+  dz_sim_m: 0.01
+
+logging:
+  interval_m: 0.02
+
+output:
+  plots: true

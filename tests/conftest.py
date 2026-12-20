@@ -116,3 +116,43 @@ def uniform_raw(**updates: Any) -> dict[str, Any]:
         "output": {"plots": False},
     }
     return deep_update(raw, copy.deepcopy(updates))
+
+
+KIT_ROTARY: dict[str, Any] = {
+    "config_id": "R1-A",
+    "profile": "DR410i_MRH10",
+    "method": "ROTARY",
+    "tool": {"id": "RR_200-229_X30S30", "bit_d_mm": 229},
+    "control": {"feed_force_kn": 140, "rpm": 90},
+    "limits": {"torque_max_nm": 12000},
+}
+KIT_TOP_HAMMER: dict[str, Any] = {
+    "config_id": "J1-A",
+    "profile": "DD422i_RD525_OMS125",
+    "method": "TH",
+    "tool": {"bit_d_mm": 45},
+    "control": {"percussion_pressure_bar": 180, "feed_pressure_bar": 60, "rpm": 180},
+}
+
+
+def kit_raw(**updates: Any) -> dict[str, Any]:
+    """Small schema 2 scenario: uniform 100 MPa rock, one vertical rotary hole on a
+    profile, ``kit_v1``, all effects off."""
+    v1 = uniform_raw()
+    raw: dict[str, Any] = {
+        "schema_version": 2,
+        "name": "kit_uniform",
+        "seeds": {"geology": 1},
+        "geology": v1["geology"],
+        "equipment": [copy.deepcopy(KIT_ROTARY)],
+        "pattern": {
+            "type": "hole_list",
+            "holes": [{"collar_m": [10.5, 10.5, 20.0], "theta_deg": 0, "length_m": 15.0}],
+        },
+        "engine": {"kind": "quasi_static", "dz_m": 0.01},
+        "interaction": {"model": "kit_v1"},
+        "effects": copy.deepcopy(v1["effects"]),
+        "logging": {"depth_interval_m": 0.05},
+        "output": {"plots": False},
+    }
+    return deep_update(raw, copy.deepcopy(updates))

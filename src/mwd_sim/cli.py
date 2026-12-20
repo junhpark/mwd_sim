@@ -1,4 +1,4 @@
-"""Command-line entry point: ``mwd-sim run | validate | presets | version``."""
+"""Command-line entry point: ``mwd-sim run | validate | presets | equipment | version``."""
 
 from __future__ import annotations
 
@@ -123,3 +123,134 @@ def presets(
         first = path.read_text(encoding="utf-8").splitlines()[:1]
         note = first[0].lstrip("# ").strip() if first and first[0].startswith("#") else ""
         typer.echo(f"{path.stem}\t{path}\t{note}".rstrip())
+
+
+def _cell(value: float | None, scale: float = 1.0) -> str:
+    return "" if value is None else f"{value * scale:.6g}"
+
+
+def _bound(bound: object, scale: float, unit: str) -> str:
+    if bound is None:
+        return "-"
+    return f"{bound.value * scale:.6g} {unit} ({bound.source})"  # type: ignore[attr-defined]
+
+
+@app.command()
+def equipment(
+    profile: Annotated[
+        Optional[str],  # noqa: UP045
+        typer.Option("--profile", help="Show one profile with its details and motor options"),
+    ] = None,
+    scenario: Annotated[
+        Optional[Path],  # noqa: UP045
+        typer.Option(
+            "--scenario",
+            help="Check the limit region of every equipment configuration of a scenario",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+) -> None:
+    """List equipment profiles and tools, or check the limit region of a scenario."""
+    from mwd_sim import units
+    from mwd_sim.equipment.profiles import load_profiles, motor_options_for, profile_names
+    from mwd_sim.equipment.tools import load_tools
+
+    to_rpm = units.S_PER_MIN / units.RAD_PER_REV
+    if scenario is not None:
+        cfg = _load(scenario)
+        for rig in cfg.rig_configs():
+            limits = rig.limits
+            profile_name = rig.profile.profile if rig.profile else "-"
+            tool_id = rig.tool.tool_id if rig.tool else "-"
+            typer.echo(
+                f"{rig.config_id}: {rig.method}, profile {profile_name}, tool {tool_id}, "
+                f"bit {rig.bit_d_m * 1e3:.6g} mm"
+            )
+            typer.echo(f"  feed force  min {_bound(limits.feed_force_min_n, 1e-3, 'kN')}")
+            typer.echo(f"              max {_bound(limits.feed_force_max_n, 1e-3, 'kN')}")
+            typer.echo(f"  rotation    min {_bound(limits.rot_speed_min_rad_s, to_rpm, 'rpm')}")
+            typer.echo(f"              max {_bound(limits.rot_speed_max_rad_s, to_rpm, 'rpm')}")
+            typer.echo(f"  torque      max {_bound(limits.torque_max_nm, 1.0, 'N·m')}")
+            typer.echo(f"  rot. power  max {_bound(limits.rot_power_max_w, 1e-3, 'kW')}")
+            if "rot_speed_rad_s" in rig.control:
+                avail = float(limits.torque_avail_nm(rig.control["rot_speed_rad_s"]))
+                typer.echo(
+                    f"  available torque at {rig.control['rot_speed_rad_s'] * to_rpm:.6g} rpm "
+                    f"(eq. H5): {avail:.6g} N·m"
+                )
+            assumed = sorted(k for k, v in rig.provenance.items() if v["assumed"])
+            typer.echo(f"  assumed values: {len(assumed)} ({', '.join(assumed[:4])}, ...)")
+        typer.echo(f"OK {cfg.name}: every setpoint is inside its limit region")
+        return
+
+    profiles = load_profiles()
+    if profile is not None:
+        rows = [p for (name, _), p in profiles.items() if name == profile]
+        if not rows:
+            raise _fail(f"unknown profile '{profile}'; known: {', '.join(profile_names())}")
+        for row in rows:
+            typer.echo(f"{row.profile} [{row.method}]  source: {row.source}")
+            typer.echo(
+                f"  hole diameter   {row.hole_d_range_m[0] * 1e3:.6g} to "
+                f"{row.hole_d_range_m[1] * 1e3:.6g} mm"
+            )
+            for label, value, unit in (
+                ("feed / pull-down", _cell(row.feed_force_max_n, 1e-3), "kN"),
+                ("rotation speed", _cell(row.rot_speed_max_rad_s, to_rpm), "rpm"),
+                ("torque", _cell(row.torque_max_nm), "N·m"),
+                ("impact power", _cell(row.impact_power_w, 1e-3), "kW"),
+                ("impact frequency", _cell(row.impact_freq_hz), "Hz"),
+                ("impact pressure", _cell(row.impact_pressure_max_pa, 1e-5), "bar"),
+                ("air flow", _cell(row.air_flow_m3_s, 60.0), "m3/min"),
+                ("air pressure", _cell(row.air_pressure_pa, 1e-5), "bar"),
+            ):
+                typer.echo(f"  {label:<17}{value + ' ' + unit if value else '(not published)'}")
+            for detail in row.details.values():
+                typer.echo(
+                    f"  + {detail.item}: {detail.value:.6g} {detail.unit}  [{detail.source}]"
+                    + (f"  {detail.notes}" if detail.notes else "")
+                )
+            if row.notes:
+                typer.echo(f"  note: {row.notes}")
+        for motor in motor_options_for(profile).values():
+            typer.echo(
+                f"  motor option {motor.motor}: {motor.torque_max_nm:.6g} N·m at "
+                f"{motor.torque_ref_pa * 1e-5:.6g} bar, "
+                f"max {motor.rot_speed_max_rad_s * to_rpm:.6g} rpm  [{motor.source}]"
+            )
+        return
+
+    typer.echo("profile\tmethod\thole_mm\tfeed_kN\trpm_max\ttorque_Nm\timpact_kW\tsource")
+    for row in profiles.values():
+        hole = f"{row.hole_d_range_m[0] * 1e3:.6g}-{row.hole_d_range_m[1] * 1e3:.6g}"
+        typer.echo(
+            "\t".join(
+                [
+                    row.profile,
+                    row.method,
+                    hole,
+                    _cell(row.feed_force_max_n, 1e-3),
+                    _cell(row.rot_speed_max_rad_s, to_rpm),
+                    _cell(row.torque_max_nm),
+                    _cell(row.impact_power_w, 1e-3),
+                    row.source,
+                ]
+            )
+        )
+    typer.echo("")
+    typer.echo("tool\tkind\tsize_mm\twob_kN\trpm\tsource")
+    for tool in load_tools().values():
+        size = f"{tool.size_range_m[0] * 1e3:.6g}-{tool.size_range_m[1] * 1e3:.6g}"
+        wob = (
+            ""
+            if tool.wob_range_n is None
+            else f"{tool.wob_range_n[0] * 1e-3:.6g}-{tool.wob_range_n[1] * 1e-3:.6g}"
+        )
+        rpm = (
+            ""
+            if tool.rot_speed_range_rad_s is None
+            else f"{tool.rot_speed_range_rad_s[0] * to_rpm:.6g}-"
+            f"{tool.rot_speed_range_rad_s[1] * to_rpm:.6g}"
+        )
+        typer.echo("\t".join([tool.tool_id, tool.kind, size, wob, rpm, tool.source]))

@@ -12,12 +12,15 @@ the equipment layer, not here.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from mwd_sim.conventions import theta_from_dip, wrap_azimuth
+
+if TYPE_CHECKING:
+    from mwd_sim.equipment.rig_config import RigConfig
 
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
@@ -966,6 +969,7 @@ class Scenario(_Model):
                 raise ValueError(
                     f"equipment[{i}] ({entry.config_id}): control.rpm is required for kit_v1"
                 )
+            self._check_equipment(i, entry)
         if isinstance(self.pattern, HoleListPattern):
             for j, hole in enumerate(self.pattern.holes):
                 if hole.config_id is not None and hole.config_id not in ids:
@@ -980,6 +984,24 @@ class Scenario(_Model):
                     f"equipment config_id {ids}"
                 )
         return self
+
+    def _check_equipment(self, index: int, entry: EquipmentEntry) -> None:
+        """Limit region of one entry (docs/EQUIPMENT.md §3, §4)."""
+        from mwd_sim.equipment.rig_config import resolve_rig_config
+
+        try:
+            resolve_rig_config(entry, self.interaction.model, self.interval_for(entry))
+        except ValueError as error:
+            raise ValueError(f"equipment[{index}] ({entry.config_id}): {error}") from error
+
+    def rig_configs(self) -> list[RigConfig]:
+        """Resolved equipment configurations, in scenario order."""
+        from mwd_sim.equipment.rig_config import resolve_rig_config
+
+        return [
+            resolve_rig_config(entry, self.interaction.model, self.interval_for(entry))
+            for entry in self.equipment
+        ]
 
     @property
     def seed(self) -> int:

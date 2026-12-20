@@ -1,0 +1,38 @@
+﻿field,unit_or_type,origin,meaning_ko,check_ko
+hole_id,str,key,공 식별자,현장 내 고유성
+config_id,str,key,장비 설정판,붐과 펌웨어 포함
+run_id,str,key,비트 사용 이력,교체 시 변경
+pass_id,int,key,통과 번호,재진입 구분
+t_s,s,sensor,경과시간,단조성
+seq,int,logger,원시 순번,누락과 중복
+md_m,m,sensor,공축 비트 위치,후진 허용
+bottom_m,m,derived,신뢰 최대 신규 심도,오류 제거 후 갱신
+theta_deg,deg,survey,하향 연직 기준 경사,0~180
+az_deg,deg,survey,북 기준 시계 방향,0 이상 360 미만
+rod_count,int,event,로드 수,연결 신호 대조
+bit_d_m,m,tool,실측 비트 경,외경 마모 이력
+pipe_od_m,m,tool,관 외경,공경보다 작아야 함
+mode,str,controller,제어 모드,자동 수동 분리
+state,str,controller,운전 상태,추정 상태 출처 명시
+feed_cmd,float,command,피드 목표,모드별 단위 별도 기록
+rpm_cmd,rpm,command,목표 회전수,실제값과 구분
+rop_cmd_m_s,m/s,command,목표 관입률,속도 제어에 한함
+p_feed_A,Pa_g,sensor,피드 공급압,포트 식별
+p_feed_B,Pa_g,sensor,피드 귀환압,로드측 면적
+p_rot_in,Pa_g,sensor,회전 입구압,역전 방향 확인
+p_rot_out,Pa_g,sensor,회전 귀환압,차압 계산
+rpm,rpm,sensor,헤드 회전수,역전 부호
+p_perc,Pa_g,sensor,타격압,방식별 포트 명시
+p_damp,Pa_g,sensor,댐핑 압력,축력 환산 금지
+freq_hz,Hz,sensor,타격 주파수,정격값과 구분
+water_p,Pa_g,sensor,수세 압력,관로 위치
+water_q,m3/s,sensor,수세 공급 유량,회수량과 구분
+water_return,m3/s,sensor,회수 유량,미측정과 유실 구분
+air_p,Pa_abs,sensor,공급 절대압,현지 대기압 교정
+air_q_ref,m3/s,sensor,기준 공기량,압력과 온도 기준 필수
+oil_temp_K,K,sensor,유온,효율 보정
+wob_N,N,derived,유효 비트 축력,교정 없으면 결측
+torque_bit_Nm,Nm,derived,비트 토크,공벽 손실 분리
+rop_m_s,m/s,derived,신규 관입률,정지와 후진 제외
+se_MPa,MPa,derived,비에너지,측정 경계 필수
+quality,int,derived,품질 비트,문서 6.3

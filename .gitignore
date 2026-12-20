@@ -20,3 +20,6 @@ web/dist/
 .vscode/
 .idea/
 .DS_Store
+
+# Reference documents (not redistributed; see docs/SOURCES.md)
+refs/

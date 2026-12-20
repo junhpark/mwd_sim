@@ -1,0 +1,8 @@
+﻿profile,method,hole_min_mm,hole_max_mm,feed_or_pulldown_kN,rpm_max,torque_Nm,impact_kW,impact_Hz,impact_max_bar,air_m3_min,air_bar,source,notes
+DD422i_RD525_OMS125,TH,43,64,25,280,625,25,93,220,,,A01_p5+A02_p2,확공 제외 및 토크는 175 bar
+DL421_HL1560ST_ST68,TH,102,115,31,100,2330,33,40,200,,,A03_p5,40-40 Hz 원문 재확인 필요
+DP1500i_S5,TH,89,152,36,,2050,33,,220,14,10,A04_p1-2,표지 출력 기준 및 주파수 35~40 Hz
+DI650i_T3_MRH6,DTH,115,203,54,100,5800,,,,28.3,24,A05_p1-2,헤드 사양과 해머별 제한 구분
+DI650i_T3_HTRH6,DTH,115,203,54,100,4300,,,,28.3,24,A05_p1-2,선택 헤드 관경 제약 확인
+DR410i_MRH10,ROTARY,152,251,222,160,,,,,45.3,6.9,A06_p2,리그 전체 공경 범위 및 비트별 교집합 필요
+DR410i_MRH10,DTH,152,251,222,160,,,,,41,24.1,A06_p2,리그 전체 공경 범위 및 해머별 교집합 필요

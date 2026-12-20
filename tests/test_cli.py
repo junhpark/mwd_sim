@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 import mwd_sim
 from mwd_sim.cli import app
 
-from .conftest import SCENARIO_DIR, SCENARIO_FILES
+from .conftest import SCENARIO_DIR, SCENARIO_FILES, V0_SCENARIO_DIR, kit_raw
 
 runner = CliRunner()
 
@@ -28,14 +28,22 @@ def test_run_example_scenarios(name: str, tmp_path: Path) -> None:
     out = tmp_path / "out"
     result = runner.invoke(app, ["run", str(SCENARIO_DIR / name), "--out", str(out)])
     assert result.exit_code == 0, result.output
-    assert "records" in result.output
-    for file in ("mwd.csv", "truth.csv", "holes.csv", "geology.npz", "scenario.yaml"):
+    assert "intervals" in result.output and "log/interval.csv" in result.output
+    for file in (
+        "log/interval.csv",
+        "log/hole.csv",
+        "log/rig_config.csv",
+        "truth/interval_truth.csv",
+        "truth/geology.npz",
+        "scenario.yaml",
+        "manifest.json",
+    ):
         assert (out / file).is_file()
-    assert (out / "manifest.json").is_file()
     assert (out / "plots" / "section.png").is_file()
     assert (out / "plots" / "plan.png").is_file()
     assert len(list((out / "plots").glob("hole_*.png"))) == 6
-    assert len(pd.read_csv(out / "mwd.csv")) == len(pd.read_csv(out / "truth.csv")) > 5000
+    log = pd.read_csv(out / "log" / "interval.csv")
+    assert len(log) == len(pd.read_csv(out / "truth" / "interval_truth.csv")) > 5000
 
 
 def test_run_twice_gives_identical_logs_and_seed_override_changes_them(tmp_path: Path) -> None:
@@ -43,18 +51,43 @@ def test_run_twice_gives_identical_logs_and_seed_override_changes_them(tmp_path:
     for name, extra in (("a", []), ("b", []), ("c", ["--seed", "8"])):
         args = ["run", scenario, "--out", str(tmp_path / name), "--no-plots", *extra]
         assert runner.invoke(app, args).exit_code == 0
-    assert (tmp_path / "a" / "mwd.csv").read_bytes() == (tmp_path / "b" / "mwd.csv").read_bytes()
-    assert (tmp_path / "a" / "mwd.csv").read_bytes() != (tmp_path / "c" / "mwd.csv").read_bytes()
+    log = Path("log") / "interval.csv"
+    assert (tmp_path / "a" / log).read_bytes() == (tmp_path / "b" / log).read_bytes()
+    assert (tmp_path / "a" / log).read_bytes() != (tmp_path / "c" / log).read_bytes()
     assert not (tmp_path / "a" / "plots").exists()
     written = yaml.safe_load((tmp_path / "c" / "scenario.yaml").read_text())
-    assert written["seed"] == 8
+    assert written["seeds"] == {"geology": 8, "operation": 8, "sensor": 8}
+
+
+def test_run_kit_v1_scenario(tmp_path: Path) -> None:
+    raw = kit_raw()
+    path = tmp_path / "kit.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    out = tmp_path / "o"
+    result = runner.invoke(app, ["run", str(path), "--out", str(out), "--no-plots"])
+    assert result.exit_code == 0, result.output
+    assert (out / "log" / "interval.csv").is_file()
+    assert (out / "truth" / "interval_truth.csv").is_file()
+
+
+@pytest.mark.parametrize("directory", [SCENARIO_DIR, V0_SCENARIO_DIR], ids=["v2", "v0"])
+@pytest.mark.parametrize("name", SCENARIO_FILES)
+def test_validate_example_scenarios(name: str, directory: Path) -> None:
+    result = runner.invoke(app, ["validate", str(directory / name)])
+    assert result.exit_code == 0
+    assert result.output.startswith("OK ")
 
 
 @pytest.mark.parametrize("name", SCENARIO_FILES)
-def test_validate_example_scenarios(name: str) -> None:
-    result = runner.invoke(app, ["validate", str(SCENARIO_DIR / name)])
-    assert result.exit_code == 0
-    assert result.output.startswith("OK ")
+def test_run_schema_1_scenarios(name: str, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    args = ["run", str(V0_SCENARIO_DIR / name), "--out", str(out), "--no-plots"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    written = yaml.safe_load((out / "scenario.yaml").read_text())
+    assert written["schema_version"] == 2
+    assert written["interaction"]["model"] == "simple_v0"
+    assert runner.invoke(app, ["check", str(out / "log")]).exit_code == 0
 
 
 def test_validate_reports_the_invalid_field(bench_raw: dict[str, Any], tmp_path: Path) -> None:

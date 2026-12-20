@@ -1,0 +1,76 @@
+# 가상 실험 T03 (docs/SCENARIOS.md): 심도 8~10 m에서 S_break만 두 배, 11~12 m에서 공구 효율 절반.
+# docs/PHYSICS.md §13의 M2 조건: D 45 mm, f 93 Hz, E_abs 110 J, E_threshold 10 J,
+# S_break 200 MJ/m3, 인덱싱 계수 1. 전달 손실, 접촉 효율, 운전 변동, 마모, 잡음은 끈다.
+# 기준 파일: tests/data/kit_v1/synthetic_T03.csv. 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T03_breaking_resistance
+seeds: {geology: 3}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [4, 4, 14]
+    cell_m: [1, 1, 0.05]
+  units:
+    base:
+      class: medium
+      ucs_mean_mpa: 100
+      ucs_cv: 0.0
+      abrasivity: 0.4
+      fracture_index: 0.0
+      coefficients: {s_break_mpa: 200, e_threshold_j: 10}
+    strong:                 # 같은 암반에서 S_break만 두 배
+      class: medium
+      ucs_mean_mpa: 100
+      ucs_cv: 0.0
+      abrasivity: 0.4
+      fracture_index: 0.0
+      coefficients: {s_break_mpa: 400, e_threshold_j: 10}
+  layering:
+    ref_point_m: [2, 2]
+    sequence:
+      - {unit: base, thickness_m: 8}
+      - {unit: strong, thickness_m: 2}
+      - {unit: base}
+
+equipment:
+  - config_id: T03-A
+    method: TH              # 프로파일 없음: 정격점을 실험 조건으로 직접 준다
+    tool: {bit_d_mm: 45}
+    control: {percussion_pressure_bar: 200, feed_pressure_bar: 100, rpm: 150}
+    limits: {torque_max_nm: 1000}
+    assumed:
+      impact:
+        energy_rated_j: 110       # 정격 압력에서 운전하므로 E_blow = 110 J
+        freq_rated_hz: 93
+        pressure_rated_bar: 200
+        contact_eta_max: 1.0      # 접촉 효율 1
+        contact_force_ref_kn: 0.0
+      string: {attenuation_per_m: 0.0, joint_efficiency: 1.0}
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: H1, collar_m: [2.5, 2.5, 14.0], theta_deg: 0, length_m: 12.0}
+
+engine: {kind: quasi_static, dz_m: 0.01}
+
+interaction:
+  model: kit_v1
+  percussive: {g_index: false}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: false}
+  limits: {enabled: false}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: false}
+  injections:
+    - {type: tool_efficiency, from_md_m: 11.0, to_md_m: 12.0, factor: 0.5}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

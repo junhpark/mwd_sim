@@ -1,0 +1,70 @@
+# 가상 실험 T09 (docs/SCENARIOS.md), 다른 붐: 같은 암반장의 같은 자리를 설정판이 다른 두 붐으로 뚫는다.
+# 붐 B는 운전 압력이 다르고, 회전 압력 센서의 이득과 로드 감쇠의 실제값이 공칭값과 다르다.
+# 같은 좌표의 정답 암반 물성은 같고 측정값은 설정판만큼 다르다. 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T09_two_booms
+seeds: {geology: 9}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [8, 6, 6]
+    cell_m: [0.1, 0.25, 0.25]
+  units:
+    soft: {class: soft, ucs_mean_mpa: 70, ucs_cv: 0.2, abrasivity: 0.2, fracture_index: 0.0}
+    hard: {class: hard, ucs_mean_mpa: 160, ucs_cv: 0.15, abrasivity: 0.6, fracture_index: 0.0}
+  layering:
+    ref_point_m: [4, 3]
+    dip_deg: 60
+    dip_dir_deg: 90
+    sequence:
+      - {unit: soft, thickness_m: 3}
+      - {unit: hard}
+  ucs_field:
+    corr_len_m: [1.5, 1.5, 1.0]
+
+equipment:
+  - config_id: J1-B1
+    rig_id: J1
+    boom_id: B1
+    profile: DD422i_RD525_OMS125
+    method: TH
+    tool: {bit_d_mm: 45}
+    control: {percussion_pressure_bar: 180, feed_pressure_bar: 60, rpm: 180}
+  - config_id: J1-B2
+    rig_id: J1
+    boom_id: B2
+    profile: DD422i_RD525_OMS125
+    method: TH
+    tool: {bit_d_mm: 45}
+    control: {percussion_pressure_bar: 200, feed_pressure_bar: 70, rpm: 200}
+    actual:
+      string: {attenuation_per_m: 0.03}     # 공칭 0.01보다 큰 손실
+    sensors:
+      gain: {p_rot_in: 0.95}
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: A1, collar_m: [1.0, 2.125, 2.125], theta_deg: 90, az_deg: 90, length_m: 5.0, config_id: J1-B1}
+    - {hole_id: A2, collar_m: [1.0, 3.875, 3.125], theta_deg: 90, az_deg: 90, length_m: 5.0, config_id: J1-B1}
+    - {hole_id: B1, collar_m: [1.0, 2.125, 2.125], theta_deg: 90, az_deg: 90, length_m: 5.0, config_id: J1-B2}
+    - {hole_id: B2, collar_m: [1.0, 3.875, 3.125], theta_deg: 90, az_deg: 90, length_m: 5.0, config_id: J1-B2}
+
+engine: {kind: quasi_static, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: false}
+  limits: {enabled: true}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: false}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

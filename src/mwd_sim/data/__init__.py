@@ -18,6 +18,7 @@ TABLES = (
     "channels",
     "equipment",
     "motor_options",
+    "profile_details",
     "tools",
     "dth_air",
     "quality_bits",

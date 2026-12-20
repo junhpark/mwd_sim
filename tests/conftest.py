@@ -6,24 +6,63 @@ import copy
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import pytest
 import yaml
 
+from mwd_sim.config import Scenario
+
 SCENARIO_DIR = Path(__file__).resolve().parents[1] / "scenarios"
 SCENARIO_FILES = ("bench_rotary.yaml", "drift_percussive.yaml")
+V0_SCENARIO_DIR = SCENARIO_DIR / "v0"  # the same two examples in schema 1 (simple_v0)
+
+
+def phase1_interval_pr(cfg: Scenario) -> pd.DataFrame:
+    """Noise-free penetration rate per interval, aggregated as Phase 1 did: the mean of
+    the step rates of each interval (the contract uses eq. L1 instead).
+
+    Columns: ``hole_id``, ``depth_m`` (interval centre), ``pr_m_per_min``.
+    """
+    from mwd_sim.engine.quasi_static import run_scenario
+    from mwd_sim.measurement.logger import RecordGroups
+
+    result = run_scenario(cfg, keep_steps=True)
+    interval = {rig.config_id: rig.logger.depth_interval_m for rig in result.rig_configs}
+    frames = []
+    for hole in result.holes:
+        steps = result.steps[hole.hole_id]
+        per_record = round(interval[hole.config_id] / cfg.engine.dz_m)
+        groups = RecordGroups.build(len(steps.md_m), per_record)
+        frames.append(
+            pd.DataFrame(
+                {
+                    "hole_id": hole.hole_id,
+                    "depth_m": groups.mean(steps.md_m).round(9),
+                    "pr_m_per_min": groups.mean(steps.rop_m_s) * 60.0,
+                }
+            )
+        )
+    order = {rig.config_id: i for i, rig in enumerate(result.rig_configs)}
+    by_config = sorted(
+        zip(result.holes, frames, strict=True), key=lambda x: (order[x[0].config_id], x[0].order)
+    )
+    return pd.concat([frame for _, frame in by_config], ignore_index=True)
 
 
 def load_raw(name: str) -> dict[str, Any]:
-    return yaml.safe_load((SCENARIO_DIR / name).read_text(encoding="utf-8"))
+    """Schema 1 example scenario as a mapping (the Phase 1 tests edit schema 1 fields)."""
+    return yaml.safe_load((V0_SCENARIO_DIR / name).read_text(encoding="utf-8"))
 
 
 @pytest.fixture
 def bench_raw() -> dict[str, Any]:
+    """Schema 1 bench scenario: two rotary rigs with ``simple_v0``."""
     return copy.deepcopy(load_raw("bench_rotary.yaml"))
 
 
 @pytest.fixture
 def drift_raw() -> dict[str, Any]:
+    """Schema 1 drift scenario: two top-hammer rigs with ``simple_v0``."""
     return copy.deepcopy(load_raw("drift_percussive.yaml"))
 
 
@@ -98,3 +137,86 @@ def uniform_raw(**updates: Any) -> dict[str, Any]:
         "output": {"plots": False},
     }
     return deep_update(raw, copy.deepcopy(updates))
+
+
+KIT_ROTARY: dict[str, Any] = {
+    "config_id": "R1-A",
+    "profile": "DR410i_MRH10",
+    "method": "ROTARY",
+    "tool": {"id": "RR_200-229_X30S30", "bit_d_mm": 229},
+    "control": {"feed_force_kn": 140, "rpm": 90},
+    "limits": {"torque_max_nm": 12000},
+}
+KIT_TOP_HAMMER: dict[str, Any] = {
+    "config_id": "J1-A",
+    "profile": "DD422i_RD525_OMS125",
+    "method": "TH",
+    "tool": {"bit_d_mm": 45},
+    "control": {"percussion_pressure_bar": 180, "feed_pressure_bar": 60, "rpm": 180},
+}
+
+
+def kit_raw(**updates: Any) -> dict[str, Any]:
+    """Small schema 2 scenario: uniform 100 MPa rock, one vertical rotary hole on a
+    profile, ``kit_v1``, all effects off."""
+    v1 = uniform_raw()
+    raw: dict[str, Any] = {
+        "schema_version": 2,
+        "name": "kit_uniform",
+        "seeds": {"geology": 1},
+        "geology": v1["geology"],
+        "equipment": [copy.deepcopy(KIT_ROTARY)],
+        "pattern": {
+            "type": "hole_list",
+            "holes": [{"collar_m": [10.5, 10.5, 20.0], "theta_deg": 0, "length_m": 15.0}],
+        },
+        "engine": {"kind": "quasi_static", "dz_m": 0.01},
+        "interaction": {"model": "kit_v1"},
+        "effects": copy.deepcopy(v1["effects"]),
+        "logging": {"depth_interval_m": 0.05},
+        "output": {"plots": False},
+    }
+    return deep_update(raw, copy.deepcopy(updates))
+
+
+def field_view(result: Any) -> pd.DataFrame:
+    """Depth log and truth of a run side by side in the field units and names of Phase 1.
+
+    Measured: ``pr_m_per_min``, pressures in bar, derived ``feed_force_kn`` (``wob_N``)
+    and ``torque_nm`` (``torque_bit_Nm``). Truth: ``pr_true_m_per_min``, ``ucs_mpa``,
+    ``is_void``, ``wear_factor``, ``se_mpa``.
+    """
+    log, truth = result.interval, result.interval_truth
+    view = pd.DataFrame(
+        {
+            "hole_id": log["hole_id"],
+            "config_id": log["config_id"],
+            "run_id": log["run_id"],
+            "depth_m": (log["from_md_m"] + log["to_md_m"]) / 2.0,
+            "pr_m_per_min": log["rop_m_s"] * 60.0,
+            "feed_force_kn": log["wob_N"] / 1e3,
+            "torque_nm": log["torque_bit_Nm"],
+            "quality": log["quality"],
+            "pr_true_m_per_min": truth["rop_true_m_s"] * 60.0,
+            "ucs_mpa": truth["ucs_MPa"],
+            "unit_name": truth["unit_name"],
+            "fracture_index": truth["fracture_index"],
+            "is_void": truth["void_frac"] >= 0.5,
+            "wear_factor": truth["eta_wear"],
+            "se_mpa": truth["se_true_MPa"],
+        }
+    )
+    bar = {
+        "p_perc": "percussion_pressure_bar",
+        "p_feed_A": "feed_pressure_bar",
+        "p_rot_in": "rotation_pressure_bar",
+        "p_damp": "damping_pressure_bar",
+    }
+    for channel, name in bar.items():
+        if channel in log.columns:
+            view[name] = log[channel] / 1e5
+    if "rpm" in log.columns:
+        view["rpm"] = log["rpm"]
+    if "air_p" in log.columns:
+        view["air_pressure_bar"] = (log["air_p"] - 101325.0) / 1e5
+    return view

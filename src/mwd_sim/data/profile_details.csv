@@ -1,0 +1,27 @@
+﻿profile,method,item,value,unit,source,notes
+DD422i_RD525_OMS125,TH,ream_hole_min,76,mm,A01_p5,확공 공경
+DD422i_RD525_OMS125,TH,ream_hole_max,127,mm,A01_p5,확공 공경
+DD422i_RD525_OMS125,TH,water_p_min,10,bar,A01_p5,수세압
+DD422i_RD525_OMS125,TH,water_p_max,15,bar,A01_p5,수세압
+DD422i_RD525_OMS125,TH,impact_unit_p_min,100,bar,A02_p1-2,RD525 단품 제원. 탑재 제원의 하한과 같은 뜻인지 확인 필요
+DD422i_RD525_OMS125,TH,impact_unit_p_max,235,bar,A02_p1-2,RD525 단품 제원. 탑재 상한 220 bar를 적용한다
+DL421_HL1560ST_ST68,TH,hole_total_min,64,mm,A03_p2,리그 전체 공경 범위
+DL421_HL1560ST_ST68,TH,hole_total_max,115,mm,A03_p2,리그 전체 공경 범위
+DL421_HL1560ST_ST68,TH,hole_depth_max,54,m,A03_p2,
+DL421_HL1560ST_ST68,TH,water_p_min,10,bar,A03_p5,수세압
+DL421_HL1560ST_ST68,TH,water_p_max,20,bar,A03_p5,수세압
+DP1500i_S5,TH,impact_p_min,90,bar,A04_p1-2,타격압 범위의 하한
+DP1500i_S5,TH,impact_freq_min,35,Hz,A04_p1-2,
+DP1500i_S5,TH,impact_freq_max,40,Hz,A04_p1-2,
+DI650i_T3_MRH6,DTH,pipe_length,6,m,A05_p1-2,
+DI650i_T3_MRH6,DTH,head_hydraulic_p,180,bar,A05_p1-2,
+DI650i_T3_HTRH6,DTH,pipe_length,6,m,A05_p1-2,
+DI650i_T3_HTRH6,DTH,head_hydraulic_p,180,bar,A05_p1-2,
+DR410i_MRH10,ROTARY,first_pass_depth,10,m,A06_p2,표준 마스트. 연장 마스트는 14 m
+DR410i_MRH10,ROTARY,total_depth,46.6,m,A06_p2,표준 마스트. 연장 마스트는 32.3 m
+DR410i_MRH10,ROTARY,bit_load_rating,26308,kg,A06_p2,풀다운 222 kN과 다른 제한이며 더하지 않는다
+DR410i_MRH10,ROTARY,rot_power,112,kW,A06_p2,회전 동력
+DR410i_MRH10,DTH,first_pass_depth,10,m,A06_p2,표준 마스트. 연장 마스트는 14 m
+DR410i_MRH10,DTH,total_depth,46.6,m,A06_p2,표준 마스트. 연장 마스트는 32.3 m
+DR410i_MRH10,DTH,bit_load_rating,26308,kg,A06_p2,풀다운 222 kN과 다른 제한이며 더하지 않는다
+DR410i_MRH10,DTH,rot_power,112,kW,A06_p2,회전 동력

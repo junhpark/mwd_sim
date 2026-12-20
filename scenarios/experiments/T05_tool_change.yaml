@@ -1,0 +1,63 @@
+# 가상 실험 T05 (docs/SCENARIOS.md): 같은 지질에서 마모가 늘어난 뒤 공구를 바꾼다.
+# 세 자리(P1~P3)를 순서대로 뚫고, 비트를 바꾼 뒤 같은 자리를 거꾸로 다시 뚫는다.
+# 가상 암반은 천공으로 바뀌지 않으므로 같은 좌표의 정답 암반 물성은 교체 전후에 같다.
+# 마모가 한 공 안에서 보이도록 마모 기준 에너지를 작게 잡았다. 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T05_tool_change
+seeds: {geology: 5}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [12, 6, 12]
+    cell_m: [0.5, 0.5, 0.25]
+  units:
+    upper: {class: medium, ucs_mean_mpa: 90, ucs_cv: 0.15, abrasivity: 0.3, fracture_index: 0.0}
+    lower: {class: hard, ucs_mean_mpa: 150, ucs_cv: 0.15, abrasivity: 0.7, fracture_index: 0.0}
+  layering:
+    ref_point_m: [6, 3]
+    dip_deg: 10
+    dip_dir_deg: 90
+    sequence:
+      - {unit: upper, thickness_m: 5}
+      - {unit: lower}
+  ucs_field:
+    corr_len_m: [3, 3, 1]
+
+equipment:
+  - config_id: T05-A
+    method: TH
+    tool: {bit_d_mm: 64}
+    control: {percussion_pressure_bar: 200, feed_pressure_bar: 80, rpm: 120}
+    limits: {torque_max_nm: 2000}
+    assumed:
+      impact: {energy_rated_j: 300, freq_rated_hz: 60, pressure_rated_bar: 200}
+      wear: {k_w: 1.0, e_ref_mj: 60.0, k_eta: 1.0}
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: P1a, collar_m: [3.25, 3.25, 12.0], theta_deg: 0, length_m: 10.0}
+    - {hole_id: P2a, collar_m: [6.25, 3.25, 12.0], theta_deg: 0, length_m: 10.0}
+    - {hole_id: P3a, collar_m: [9.25, 3.25, 12.0], theta_deg: 0, length_m: 10.0}
+    - {hole_id: P3b, collar_m: [9.25, 3.25, 12.0], theta_deg: 0, length_m: 10.0}
+    - {hole_id: P2b, collar_m: [6.25, 3.25, 12.0], theta_deg: 0, length_m: 10.0}
+    - {hole_id: P1b, collar_m: [3.25, 3.25, 12.0], theta_deg: 0, length_m: 10.0}
+
+engine: {kind: quasi_static, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: true, bit_life_m: 25, bit_life_spread: 0.0}   # 세 공(30 m) 뒤에 교체
+  limits: {enabled: false}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: false}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

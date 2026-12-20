@@ -13,9 +13,9 @@
 3. `docs/PHYSICS.md` — 식, 단위, 기준 계산값, 가정 목록
 4. `docs/DATA_CONTRACT.md` — 표, 채널 사전, 품질 비트
 5. `docs/EQUIPMENT.md`, `docs/SCENARIOS.md` — 장비 프로파일, 가상 실험
-6. 현재 단계의 작업 지시서 (`docs/PHASE2.md`)
+6. 현재 단계의 작업 지시서. Phase 2(`docs/PHASE2.md`)까지 끝났고, Phase 3 지시서는 `docs/ROADMAP.md`의 범위에 따라 새로 쓴다.
 
-Phase 1 코드의 구현 기준은 `docs/v0/`에 있다.
+`simple_v0` 모형과 스키마 1판(`scenarios/v0/`)의 기준은 `docs/v0/`에 있다.
 
 "Phase N을 실행해"라는 요청을 받으면 해당 작업 지시서를 처음부터 끝까지 읽고, 적힌 순서대로 구현한다.
 
@@ -55,7 +55,7 @@ mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary
 
 ## 작업 방식
 
-- 단계마다 브랜치를 만든다 (`phase2`). 작업 단위별로 작게 커밋한다.
+- 단계마다 브랜치를 만든다 (예: `phase3`). 작업 단위별로 작게 커밋한다.
 - 작업 하나를 끝낼 때마다 `pytest`와 `ruff check .`를 통과시킨다.
 - 작업 지시서와 다르게 구현해야 할 이유가 생기면, 구현하고 나서 해당 문서를 같은 커밋에서 고친다.
 - 단계가 끝나면 `docs/ROADMAP.md`의 상태와 `README.md`의 상태 표를 갱신한다.

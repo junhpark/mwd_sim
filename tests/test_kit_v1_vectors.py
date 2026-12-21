@@ -2,13 +2,14 @@
 
 The formulas are written inline with the standard library on purpose: this file
 pins the numbers before the package implements them. Phase 2 (docs/PHASE2.md,
-T5 to T7) adds tests that reproduce the same numbers through package functions.
+T5 to T7) adds tests that reproduce the same numbers through package functions. The
+time-domain values (eqs. A6, H7, C2 and C3) are for Phase 3 (docs/PHASE3.md).
 """
 
 from __future__ import annotations
 
 import csv
-from math import cos, exp, isclose, pi, radians, tan
+from math import cos, exp, isclose, pi, radians, sqrt, tan
 from pathlib import Path
 
 GOLDEN_T03 = Path(__file__).parent / "data" / "kit_v1" / "synthetic_T03.csv"
@@ -105,6 +106,30 @@ def test_depth_binning_and_delay() -> None:
     assert isclose((0.05 / 1 + 0.05 / 4) / 2, 0.03125)  # the wrong way: mean of speeds
     assert isclose((0.05 + 0.05) / (1 + 4 + 5), 0.01)  # including a 5 s stop
     assert isclose(0.05 * 0.4, 0.02)  # a 0.4 s delay at 0.05 m/s shifts the log by 2 cm
+
+
+def test_time_domain_reference_values() -> None:
+    # Eq. A6: contact force of one step, with an advance law that is linear in the force
+    # so that the root has a closed form. At steady state the root is the driving force.
+    k, zeta, m_move, dt, slope, f_drive = 1e7, 1.0, 250.0, 0.005, 1e-6, 10_080.0
+    big_k = k * dt + 2 * zeta * sqrt(k * m_move)
+    assert isclose(big_k, 150_000)
+    delta, v = f_drive / k, slope * f_drive  # steady state: spring carries the force
+    rhs = k * delta + big_k * (v + dt * f_drive / m_move)
+    assert isclose(rhs / (1 + big_k * dt / m_move + big_k * slope), f_drive)
+    # Eq. H7: speed droop of the rotation drive under load.
+    t_ref, eta_v, omega_ref = 12_000.0, 0.95, 90 * 2 * pi / 60
+    k_h = t_ref / ((1 - eta_v) * omega_ref)
+    droop_rpm = 6_000.0 / k_h * 60 / (2 * pi)
+    assert isclose(droop_rpm, 2.25)
+    assert isclose(90 - droop_rpm, 87.75)
+    # Eqs. C2, C3: residual cuttings at steady state when the capacity is not reached.
+    m_in, tau, m_ref = 1.2, 2.0, 48.0
+    m_cut = 0.0
+    for _ in range(4000):  # 20 s in steps of 0.005 s with the exact update of docs/PHYSICS.md §6
+        m_cut = m_cut * exp(-0.005 / tau) + m_in * tau * (1 - exp(-0.005 / tau))
+    assert isclose(m_cut, m_in * tau, rel_tol=1e-4)  # 2.4 kg
+    assert isclose(1 / (1 + m_in * tau / m_ref), 0.952, abs_tol=5e-4)
 
 
 def test_trajectory_offset() -> None:

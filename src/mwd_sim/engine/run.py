@@ -19,6 +19,7 @@ from mwd_sim.engine.controls import draw_operator_factors
 from mwd_sim.equipment.rig_config import RigConfig
 from mwd_sim.geology.build import build_grid
 from mwd_sim.geology.grid import RockGrid
+from mwd_sim.geology.joints import joints_table, planes_from_config
 from mwd_sim.geology.labels import make_labels
 from mwd_sim.interaction import make_model
 from mwd_sim.measurement import channels as ch
@@ -414,6 +415,9 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
     if samples:
         log["sample"] = pd.concat(samples, ignore_index=True)
         truth["sample_truth"] = pd.concat(sample_truths, ignore_index=True)
+    planes = planes_from_config(cfg.geology.features)
+    if planes:
+        truth["joints"] = joints_table(planes)
     return RunResult(
         scenario=cfg,
         grid=grid,

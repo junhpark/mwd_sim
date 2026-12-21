@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from mwd_sim.config import FractureZoneConfig, GeologyConfig
+from mwd_sim.config import FractureZoneConfig, GeologyConfig, VoidConfig
 from mwd_sim.geology.features import fracture_zone_mask, void_mask
 from mwd_sim.geology.fields import boundary_surface, gaussian_field
 from mwd_sim.geology.grid import RockGrid
@@ -91,8 +91,9 @@ def build_grid(cfg: GeologyConfig, rng: np.random.Generator) -> RockGrid:
             fracture_index = np.where(
                 mask, np.maximum(fracture_index, feature.fracture_index), fracture_index
             )
-        else:
+        elif isinstance(feature, VoidConfig):
             is_void = is_void | void_mask(xx, yy, zz, feature)
+        # Joints and thin layers are placed analytically (geology/joints.py).
 
     return RockGrid(
         origin_m=grid.origin_m,

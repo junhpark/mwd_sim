@@ -46,6 +46,7 @@ from mwd_sim.engine.controls import control_names, generate_controls
 from mwd_sim.engine.quasi_static import _geology_events, _injected_efficiency, _runs
 from mwd_sim.engine.run import PASS_ID, ConfigState, HoleOutput, HoleRngs
 from mwd_sim.equipment.rig_config import TIME_DOMAIN_CHANNELS, RigConfig
+from mwd_sim.geology import joints as jt
 from mwd_sim.geology.grid import RockGrid, RockSamples
 from mwd_sim.interaction import InteractionModel
 from mwd_sim.interaction.energy import se_bin_pa
@@ -127,6 +128,23 @@ TRUTH_SUMS = ("t_true_s", "rock_length_m", "energy_J")
 
 
 @dataclass(frozen=True)
+class Overlay:
+    """A depth range in which a filled joint or a thin layer replaces the rock of the
+    grid. The ranges of a hole do not overlap."""
+
+    start_m: float
+    end_m: float
+    factor: float = 1.0  # strength multiplier of a filled joint
+    row: list[float] | None = None  # rock of a thin layer (``step.R_*``)
+    truth: dict[str, float] | None = None  # truth values of the layer rock
+
+
+# Rock values that a filled joint weakens, and those that a thin layer replaces.
+_STRENGTH = (st.R_F0, st.R_F_REF, st.R_K_CUT, st.R_S_BREAK, st.R_E_THRESHOLD)
+_LAYER = (*_STRENGTH, st.R_ABRASIVITY, st.R_FRACTURE, st.R_DENSITY)
+
+
+@dataclass(frozen=True)
 class HolePlan:
     """What is known about a hole before the first step.
 
@@ -156,6 +174,9 @@ class HolePlan:
     supply_factor: list[float]  # injected share of the compressor flow by piece
     clearing_factor: list[float]  # injected share of the clearing capacity by piece
     water_head_m: list[float]  # injected head of water in the hole by piece
+    # Joints and thin layers, placed analytically (geology/joints.py).
+    crossings: list[jt.Crossing] = field(default_factory=list)
+    overlays: list[Overlay] = field(default_factory=list)
 
     @property
     def n(self) -> int:
@@ -248,6 +269,19 @@ def build_plan(
     gaps: list[tuple[float, float, str]] = []
     if eff.void.enabled:
         gaps = [(a * dz, b * dz, "void") for a, b in _runs(rock.is_void.astype(bool))]
+    planes = jt.planes_from_config(cfg.geology.features)
+    crossings: list[jt.Crossing] = []
+    overlays: list[Overlay] = []
+    if planes:
+        ends = np.array([0.0, n * dz])
+        crossings = jt.hole_crossings(planes, ends, hole.points(ends))
+        opened = [
+            (c.md_start_m, c.md_end_m, "joint")
+            for c in crossings
+            if c.plane.effect == jt.OPEN and c.length_m > 0.0
+        ]
+        gaps = _merge_gaps(gaps + opened)
+        overlays = _overlays(crossings, cfg, rig, model)
     return HolePlan(
         hole=hole,
         length_m=n * dz,
@@ -270,7 +304,99 @@ def build_plan(
         clearing_factor=_injected(
             cfg, rig, hole, md, "clearing_capacity", "factor", 1.0, product=True
         ),
+        crossings=crossings,
+        overlays=overlays,
     )
+
+
+def _merge_gaps(gaps: list[tuple[float, float, str]]) -> list[tuple[float, float, str]]:
+    """Openings by depth; openings that touch or overlap become one."""
+    merged: list[tuple[float, float, str]] = []
+    for start, end, cause in sorted(gaps):
+        if merged and start <= merged[-1][1]:
+            first, last, kept = merged[-1]
+            merged[-1] = (first, max(last, end), kept)
+        else:
+            merged.append((start, end, cause))
+    return merged
+
+
+def _overlays(
+    crossings: list[jt.Crossing], cfg: Scenario, rig: RigConfig, model: InteractionModel
+) -> list[Overlay]:
+    """Depth ranges of the filled joints and thin layers that a hole crosses. Where
+    two overlap, the one defined later in the scenario holds."""
+    active = [
+        c for c in crossings if c.plane.effect in (jt.FILLED, jt.THIN_LAYER) and c.length_m > 0.0
+    ]
+    if not active:
+        return []
+    layers: dict[str, tuple[list[float], dict[str, float]]] = {}
+    bounds = sorted({b for c in active for b in (c.md_start_m, c.md_end_m)})
+    out: list[Overlay] = []
+    for start, end in zip(bounds, bounds[1:], strict=False):
+        covering = [c for c in active if c.md_start_m <= start and end <= c.md_end_m]
+        if not covering:
+            continue
+        plane = max(covering, key=lambda c: c.plane.joint_id).plane
+        if plane.effect == jt.FILLED:
+            out.append(Overlay(start, end, factor=plane.strength_factor))
+        else:
+            assert plane.unit is not None
+            if plane.unit not in layers:
+                layers[plane.unit] = _layer_rock(plane.unit, cfg, rig, model)
+            row, truth = layers[plane.unit]
+            out.append(Overlay(start, end, row=row, truth=truth))
+    return out
+
+
+def _layer_rock(
+    unit_name: str, cfg: Scenario, rig: RigConfig, model: InteractionModel
+) -> tuple[list[float], dict[str, float]]:
+    """Rock row and truth values of a rock unit at its mean strength (a thin layer)."""
+    unit_id = list(cfg.geology.units).index(unit_name)
+    unit = cfg.geology.units[unit_name]
+    rock = RockSamples(
+        md_m=np.zeros(1),
+        unit_id=np.array([unit_id]),
+        ucs_pa=np.array([float(units.mpa_to_pa(unit.ucs_mean_mpa))]),
+        abrasivity=np.array([unit.abrasivity]),
+        fracture_index=np.array([unit.fracture_index]),
+        is_void=np.zeros(1, dtype=bool),
+    )
+    coef = map_coefficients(
+        rock,
+        rig.bit_d_m,
+        model.rock_map,  # type: ignore[attr-defined]
+        model.unit_coefficients,  # type: ignore[attr-defined]
+    )
+    eff = cfg.effects
+    fracture = (
+        float(fx.fracture_pr_factor(rock.fracture_index, eff.fracture.pr_gain)[0])
+        if eff.fracture.enabled
+        else 1.0
+    )
+    row = [0.0] * st.N_ROCK
+    row[st.R_F0] = float(coef.f0_n[0])
+    row[st.R_F_REF] = float(coef.f_ref_n[0])
+    row[st.R_K_CUT] = float(coef.k_cut_pa[0])
+    row[st.R_S_BREAK] = float(coef.s_break_pa[0])
+    row[st.R_E_THRESHOLD] = float(coef.e_threshold_j[0])
+    row[st.R_ABRASIVITY] = float(coef.i_abr[0])
+    row[st.R_FRACTURE] = fracture
+    row[st.R_EFFICIENCY] = 1.0  # the injected tool efficiency stays that of the depth
+    row[st.R_DENSITY] = unit.density_kg_m3
+    truth = {
+        "unit_id": float(unit_id),
+        "ucs_pa": float(rock.ucs_pa[0]),
+        "abrasivity": unit.abrasivity,
+        "fracture_index": unit.fracture_index,
+        "f0_n": row[st.R_F0],
+        "k_cut_pa": row[st.R_K_CUT],
+        "s_break_pa": row[st.R_S_BREAK],
+        "e_threshold_j": row[st.R_E_THRESHOLD],
+    }
+    return row, truth
 
 
 def _injected(
@@ -445,6 +571,7 @@ class HoleRun:
         self._acc = [0.0] * N_ACC
         self._piece = 0
         self._gap = 0
+        self._overlay = 0  # the overlay that holds the bottom, or the next one
         self._in_flight: tuple[float, float, str] | None = None
         self.rod_count = 1
         self._v_feed_max = rig.limits.feed_speed_max_m_s
@@ -637,7 +764,22 @@ class HoleRun:
     def _load_piece(self) -> None:
         """Rock, string and stop depth for the piece that holds the hole bottom."""
         plan, k = self.plan, self._piece
-        self._r = plan.rows[k]
+        row = plan.rows[k]
+        bound = float("inf")
+        if self._overlay < len(plan.overlays):
+            overlay = plan.overlays[self._overlay]
+            if self._s[st.S_H] >= overlay.start_m - _DEPTH_TOL_M:
+                row = list(row)
+                if overlay.row is not None:  # a thin layer: the rock of its unit
+                    for j in _LAYER:
+                        row[j] = overlay.row[j]
+                else:  # a filled joint: weaker rock
+                    for j in _STRENGTH:
+                        row[j] *= overlay.factor
+                bound = overlay.end_m
+            else:
+                bound = overlay.start_m
+        self._r = row
         by_count = plan.string_by_count
         if by_count is None:
             self._u[st.U_M_EFF] = plan.m_eff_kg[k]
@@ -646,10 +788,13 @@ class HoleRun:
             self._u[st.U_M_EFF], self._u[st.U_ETA_TRANSFER] = by_count[
                 min(self.rod_count, len(by_count)) - 1
             ]
-        self._edge_m = plan.edges_m[k + 1] if k + 1 < plan.n else float("inf")
+        edge = plan.edges_m[k + 1] if k + 1 < plan.n else float("inf")
+        self._edge_m = min(edge, bound)
         gaps = plan.gaps
         self._gap_m = gaps[self._gap][0] if self._gap < len(gaps) else float("inf")
-        self._u[st.U_H_STOP] = min(self._gap_m, plan.length_m)
+        # The bottom stops at an opening and at the edge of a joint or thin layer for
+        # the rest of the step, so that these depths do not depend on the step.
+        self._u[st.U_H_STOP] = min(self._gap_m, plan.length_m, bound)
 
     def _move_bottom(self) -> None:
         """Bring the piece pointer up to the hole bottom; at the start of an opening
@@ -664,6 +809,9 @@ class HoleRun:
                 {"md_start_m": start, "md_end_m": end, "type": "contact_loss", "cause": cause}
             )
         h = s[st.S_H]
+        overlays = plan.overlays
+        while self._overlay < len(overlays) and h >= overlays[self._overlay].end_m - _DEPTH_TOL_M:
+            self._overlay += 1
         k = self._piece
         edges, last = plan.edges_m, plan.n - 1
         while k < last and h >= edges[k + 1] - _DEPTH_TOL_M:
@@ -1323,6 +1471,27 @@ class HoleRun:
         t_true, rock_length, energy = sums[:, 0], sums[:, 1], sums[:, 2]
         with np.errstate(divide="ignore", invalid="ignore"):
             rop_true = np.where(t_true > 0, rock_length / t_true, 0.0)
+        rock_truth = {
+            "unit_id": unit_id,
+            "ucs_MPa": units.pa_to_mpa(groups.mean(rock.ucs_pa))[index],
+            "abrasivity": groups.mean(rock.abrasivity)[index],
+            "fracture_index": groups.mean(rock.fracture_index)[index],
+            "void_frac": groups.mean(rock.is_void)[index],
+            **{name: groups.mean(values)[index] for name, values in params.items()},
+        }
+        if plan.crossings:
+            # Only the intervals that a joint or a thin layer touches change.
+            touched = np.zeros(len(rows), dtype=bool)
+            for crossing in plan.crossings:
+                touched |= (to_md > crossing.md_start_m) & (from_md < crossing.md_end_m)
+            with_planes = _rock_truth_with_planes(
+                plan, self.percussive, len(plan_unit_names(cfg)), from_md, to_md
+            )
+            rock_truth = {
+                name: np.where(touched, with_planes[name], values)
+                for name, values in rock_truth.items()
+            }
+        unit_id = rock_truth.pop("unit_id")
         truth: dict[str, Any] = {
             "hole_id": hole.hole_id,
             "pass_id": [row.pass_id for row in rows],
@@ -1330,11 +1499,7 @@ class HoleRun:
             "to_md_m": to_md,
             "unit_id": unit_id,
             "unit_name": np.asarray(plan_unit_names(cfg), dtype=object)[unit_id],
-            "ucs_MPa": units.pa_to_mpa(groups.mean(rock.ucs_pa))[index],
-            "abrasivity": groups.mean(rock.abrasivity)[index],
-            "fracture_index": groups.mean(rock.fracture_index)[index],
-            "void_frac": groups.mean(rock.is_void)[index],
-            **{name: groups.mean(values)[index] for name, values in params.items()},
+            **rock_truth,
             "wob_true_N": truth_mean["wob_true_N"],
             "torque_bit_true_Nm": truth_mean["torque_bit_true_Nm"],
         }
@@ -1362,7 +1527,7 @@ class HoleRun:
         model = SimpleNamespace(method="top_hammer" if rig.method == "TH" else "other")
         truth_events = _geology_events(geology, plan_grid_names(cfg), plan.dz_m, model)  # type: ignore[arg-type]
         truth_events = sorted(
-            truth_events + self._truth_events + _flush_events(plan),
+            truth_events + self._truth_events + _flush_events(plan) + _joint_events(plan),
             key=lambda event: event["md_start_m"],
         )
         for event in truth_events:
@@ -1455,6 +1620,93 @@ def hammer_table(rig: RigConfig) -> tuple[tuple[float, ...], tuple[float, ...]]:
         return (0.0, 1.0), (0.0, 0.0)
     p, flow = spec.pressure_rated_pa, dyn.air_hammer_flow_m3_s
     return (0.0, p, 2.0 * p), (0.0, flow, 2.0 * flow)
+
+
+def _joint_events(plan: HolePlan) -> list[dict[str, Any]]:
+    """Crossings of the hole with joints and thin layers as truth events. The depths
+    bound the apparent length (eq. G4); ``magnitude`` is the thickness along the normal."""
+    return [
+        {
+            "md_start_m": crossing.md_start_m,
+            "md_end_m": crossing.md_end_m,
+            "type": "joint_cross",
+            "cause": crossing.plane.joint_id,
+            "magnitude": crossing.plane.thickness_m,
+        }
+        for crossing in plan.crossings
+    ]
+
+
+def _rock_truth_with_planes(
+    plan: HolePlan, percussive: bool, n_units: int, from_md: np.ndarray, to_md: np.ndarray
+) -> dict[str, np.ndarray]:
+    """Rock columns of the truth intervals of a hole that crosses joints or thin
+    layers: means weighted by length over the pieces of the grid cut at the edges of
+    the crossings. A thin layer brings the rock of its unit, a filled joint weakens the
+    rock, an open joint counts as void."""
+    dz, n, rock, coef = plan.dz_m, plan.n, plan.rock, plan.coefficients
+    cuts = {k * dz for k in range(n + 1)}
+    for crossing in plan.crossings:
+        cuts |= {crossing.md_start_m, crossing.md_end_m}
+    edges = np.array(sorted(cuts))
+    start, end = edges[:-1], edges[1:]
+    keep = end > start
+    start, end = start[keep], end[keep]
+    mid = 0.5 * (start + end)
+    piece = np.minimum((mid / dz).astype(int), n - 1)
+    names = ("s_break_pa", "e_threshold_j") if percussive else ("f0_n", "k_cut_pa")
+    values = {
+        "ucs_pa": rock.ucs_pa[piece].astype(float),
+        "abrasivity": rock.abrasivity[piece].astype(float),
+        "fracture_index": rock.fracture_index[piece].astype(float),
+        "void": rock.is_void[piece].astype(float),
+        **{name: getattr(coef, name)[piece].astype(float) for name in names},
+    }
+    unit = rock.unit_id[piece].astype(int)
+    for overlay in plan.overlays:
+        inside = (mid >= overlay.start_m) & (mid < overlay.end_m)
+        if overlay.truth is not None:
+            unit[inside] = int(overlay.truth["unit_id"])
+            for name in ("ucs_pa", "abrasivity", "fracture_index", *names):
+                values[name][inside] = overlay.truth[name]
+        else:
+            for name in ("ucs_pa", *names):
+                values[name][inside] *= overlay.factor
+    for a, b, cause in plan.gaps:
+        if cause == "joint":
+            values["void"][(mid >= a) & (mid < b)] = 1.0
+    # Length-weighted means by interval.
+    weight = end - start
+    rows = np.searchsorted(from_md, mid, side="right") - 1
+    inside = (rows >= 0) & (mid < to_md[np.clip(rows, 0, len(to_md) - 1)])
+    rows, weight = rows[inside], weight[inside]
+    total = np.bincount(rows, weight, minlength=len(from_md))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mean = {
+            name: np.bincount(rows, weight * column[inside], minlength=len(from_md)) / total
+            for name, column in values.items()
+        }
+    share = np.stack(
+        [
+            np.bincount(rows, weight * (unit[inside] == u), minlength=len(from_md))
+            for u in range(n_units)
+        ]
+    )
+    out = {
+        "unit_id": share.argmax(axis=0),
+        "ucs_MPa": units.pa_to_mpa(mean["ucs_pa"]),
+        "abrasivity": mean["abrasivity"],
+        "fracture_index": mean["fracture_index"],
+        "void_frac": mean["void"],
+    }
+    if percussive:
+        out |= {
+            "s_break_MPa": units.pa_to_mpa(mean["s_break_pa"]),
+            "e_threshold_J": mean["e_threshold_j"],
+        }
+    else:
+        out |= {"f0_N": mean["f0_n"], "k_cut_MPa": units.pa_to_mpa(mean["k_cut_pa"])}
+    return out
 
 
 def _flush_events(plan: HolePlan) -> list[dict[str, Any]]:

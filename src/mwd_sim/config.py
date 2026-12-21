@@ -174,7 +174,37 @@ class VoidConfig(_Model):
         return self
 
 
-FeatureConfig = Annotated[FractureZoneConfig | VoidConfig, Field(discriminator="type")]
+class JointConfig(_Model):
+    """A finite joint plane: a disc placed analytically (eqs. G3, G4). Open without a
+    filling, the hole crosses an opening of the aperture; filled, the rock strength is
+    multiplied by ``strength_factor`` over the aperture. Time-domain engine only."""
+
+    type: Literal["joint"]
+    center_m: Vec3
+    strike_deg: float
+    dip_deg: Annotated[float, Field(ge=0, le=90)]
+    radius_m: PositiveFloat
+    aperture_m: NonNegativeFloat = 0.0
+    filling: str | None = None
+    strength_factor: PositiveFloat = 1.0
+
+
+class ThinLayerConfig(_Model):
+    """A layer thinner than the grid, placed analytically: the hole drills the named
+    rock unit over the apparent thickness. Time-domain engine only."""
+
+    type: Literal["thin_layer"]
+    point_m: Vec3
+    strike_deg: float
+    dip_deg: Annotated[float, Field(ge=0, le=90)]
+    thickness_m: PositiveFloat
+    unit: str
+
+
+ANALYTIC_FEATURES = ("joint", "thin_layer")
+FeatureConfig = Annotated[
+    FractureZoneConfig | VoidConfig | JointConfig | ThinLayerConfig, Field(discriminator="type")
+]
 
 
 class GeologyConfig(_Model):
@@ -191,6 +221,12 @@ class GeologyConfig(_Model):
             if layer.unit not in self.units:
                 raise ValueError(
                     f"layering.sequence[{i}].unit '{layer.unit}' is not defined in units "
+                    f"{sorted(self.units)}"
+                )
+        for i, feature in enumerate(self.features):
+            if isinstance(feature, ThinLayerConfig) and feature.unit not in self.units:
+                raise ValueError(
+                    f"features[{i}].unit '{feature.unit}' is not defined in units "
                     f"{sorted(self.units)}"
                 )
         for i, layer in enumerate(sequence[:-1]):
@@ -1250,6 +1286,9 @@ class Scenario(_Model):
                 found.append(f"effects.injections[{i}] (type {injection.type})")
         for i, action in enumerate(self.operation.actions):
             found.append(f"operation.actions[{i}] (type {action.type})")
+        for i, feature in enumerate(self.geology.features):
+            if feature.type in ANALYTIC_FEATURES:
+                found.append(f"geology.features[{i}] (type {feature.type})")
         return found
 
     def _check_equipment(self, index: int, entry: EquipmentEntry) -> None:

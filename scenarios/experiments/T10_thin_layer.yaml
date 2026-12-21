@@ -1,0 +1,71 @@
+# 가상 실험 T10 (docs/SCENARIOS.md), 시간 영역: 얇은 경암층을 2, 5, 10 cm 간격으로 기록한다.
+# 두께 3 cm, 경사 30°인 경암층이 세 공의 같은 심도(1.03 m)를 지난다. 겉보기 길이는
+# 0.03 / cos 30° = 0.0346 m다(식 G4). 세 설정판은 기록 간격만 다르다. 간격이 클수록 층에서의
+# 천공속도 저하가 평균에 묻혀 작아진다. 층은 격자에 넣지 않고 해석적으로 넣으므로 격자 간격을
+# 바꿔도 정답 자료의 위치와 겉보기 길이가 같다. 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T10_thin_layer
+seeds: {geology: 10}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [10, 10, 6]
+    cell_m: [1, 1, 0.5]
+  units:
+    rock: {class: medium, ucs_mean_mpa: 80, ucs_cv: 0.0, abrasivity: 0.4, fracture_index: 0.0}
+    hard: {class: hard, ucs_mean_mpa: 240, ucs_cv: 0.0, abrasivity: 0.6, fracture_index: 0.0}
+  layering:
+    ref_point_m: [5, 5]
+    sequence:
+      - {unit: rock}
+  features:
+    - type: thin_layer
+      point_m: [5.5, 5.0, 4.97]
+      strike_deg: 0
+      dip_deg: 30
+      thickness_m: 0.03
+      unit: hard
+
+equipment:
+  - &rig
+    config_id: T10-2CM
+    method: TH
+    tool: {bit_d_mm: 64}
+    control: {percussion_pressure_bar: 200, feed_pressure_bar: 80, rpm: 120}
+    limits: {torque_max_nm: 2000}
+    logger: {log_mode: time+depth, depth_interval_m: 0.02}
+    assumed:
+      impact: {energy_rated_j: 300, freq_rated_hz: 60, pressure_rated_bar: 200}
+  - <<: *rig
+    config_id: T10-5CM
+    logger: {log_mode: time+depth, depth_interval_m: 0.05}
+  - <<: *rig
+    config_id: T10-10CM
+    logger: {log_mode: time+depth, depth_interval_m: 0.10}
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: L02, collar_m: [5.5, 3.5, 6.0], theta_deg: 0, length_m: 2.0, config_id: T10-2CM}
+    - {hole_id: L05, collar_m: [5.5, 5.5, 6.0], theta_deg: 0, length_m: 2.0, config_id: T10-5CM}
+    - {hole_id: L10, collar_m: [5.5, 7.5, 6.0], theta_deg: 0, length_m: 2.0, config_id: T10-10CM}
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: false}
+  limits: {enabled: false}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: false}
+  cuttings: {enabled: false}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

@@ -256,7 +256,9 @@
 - `sample_truth.csv`의 열: `hole_id`, `pass_id`, `t_s`, `seq`, `x_bit_m`(실제 비트 위치), `h_bottom_m`(실제 공저), `wob_true_N`, `torque_bit_true_Nm`, `torque_head_true_Nm`, `rot_speed_true_rad_s`, `rop_true_m_s`, `e_abs_J`, `eta_contact`, `eta_clear`, `m_cut_kg`, `wear_w`, `dp_hammer_Pa`, `state_true`. 값은 표본 시각의 순간값이다. `sample.csv`를 쓰는 설정판에만 쓴다.
 - `survey_truth.csv`: 궤적 편차를 켰을 때의 실제 궤적. 열은 `survey`와 같고 `version`이 없다.
 - `joints.csv`의 열: `joint_id`, `kind`(`joint`, `thin_layer`), `center_e_m`, `center_n_m`, `center_u_m`, `normal_e`, `normal_n`, `normal_u`, `radius_m`, `thickness_m`(개구 또는 층 두께), `filling`, `unit_name`.
-- 공과 절리면의 교차는 `event_truth.csv`에 `joint_cross`로 적는다. `md_start_m`과 `md_end_m`의 차이가 겉보기 길이(식 G4)다. 접촉이 끊긴 구간은 `contact_loss`와 `contact_regain`으로 적는다.
+- 공과 절리면의 교차는 `event_truth.csv`에 `joint_cross`로 적는다. `md_start_m`과 `md_end_m`의 차이가 겉보기 길이(식 G4)다. `cause`는 `joint_id`, `magnitude`는 법선 방향 두께(m)다. 접촉이 끊긴 구간은 `contact_loss`와 `contact_regain`으로 적는다(`cause`는 `void` 또는 `joint`).
+- 절리면이나 얇은 층이 지나는 구간의 `interval_truth.csv` 암반 열(`unit_id`, `ucs_MPa`, `abrasivity`, `fracture_index`, 모형 계수)은 길이로 가중한 평균이다. 충전된 절리면 구간의 `ucs_MPa`에는 `strength_factor`를 곱한다. 개구 구간은 `void_frac`에 들어간다.
+- `joints.csv`의 `joint_id`는 시나리오에 적은 순서대로 `J001`, `J002`, …다. 얇은 층의 `radius_m`은 비운다.
 
 `event_truth.csv`의 열: `event_id`, `hole_id`, `pass_id`, `md_start_m`, `md_end_m`, `type`, `cause`, `channel`, `magnitude`. `cause`에는 사건의 내용(예: `soft>hard`, `dropout`, `spike`), `channel`에는 영향을 받은 채널, `magnitude`에는 크기(예: 연결부를 지난 뒤의 전달률)를 적는다.
 

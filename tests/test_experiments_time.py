@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mwd_sim.config import load_scenario
+from mwd_sim.config import Scenario, load_scenario
 from mwd_sim.contract.check import check_log
 from mwd_sim.engine import RunResult, run_scenario
 
@@ -21,9 +21,11 @@ EXPERIMENT_DIR = SCENARIO_DIR / "experiments"
 TIME_EXPERIMENTS = (
     "T02_rod_joints_time",
     "T03_control",
+    "T04_open_joint",
     "T06_air_supply",
     "T07_flush_only",
     "T09_modes",
+    "T10_thin_layer",
 )
 GOLDEN_T03 = Path(__file__).parent / "data" / "kit_v1" / "synthetic_T03.csv"
 KEY = ["hole_id", "pass_id", "from_md_m", "to_md_m"]
@@ -34,6 +36,10 @@ BIT_CONTROL = 32
 @cache
 def experiment(name: str) -> RunResult:
     return run_scenario(load_scenario(EXPERIMENT_DIR / f"{name}.yaml"))
+
+
+def load_scenario_dict(raw: dict) -> Scenario:
+    return Scenario.model_validate(raw)
 
 
 def view(result: RunResult) -> pd.DataFrame:
@@ -404,3 +410,137 @@ def test_t07_mass_balance() -> None:
         2700.0 * rig.bit_area_m2 * totals.rock_length_m, rel=1e-9
     )
     assert (result.truth["sample_truth"]["m_cut_kg"] >= 0.0).all()
+
+
+# ----------------------------------------------------------------------------- T04
+
+T04_APPARENT_M = 0.10 / np.cos(np.radians(60.0))  # b / |N·t| (eq. G4)
+
+
+def test_t04_the_opening_has_its_apparent_length() -> None:
+    result = experiment("T04_open_joint")
+    events = result.truth["event_truth"]
+    assert set(events["hole_id"]) == {"A"}  # the hole outside the radius has no event
+    assert list(events["type"]) == ["contact_loss", "joint_cross", "contact_regain"]
+    loss = events[events["type"] == "contact_loss"].iloc[0]
+    regain = events[events["type"] == "contact_regain"].iloc[0]
+    assert loss["cause"] == "joint"
+    assert loss["md_end_m"] - loss["md_start_m"] == pytest.approx(T04_APPARENT_M, rel=1e-9)
+    assert (loss["md_start_m"], loss["md_end_m"]) == pytest.approx((1.4, 1.6), abs=1e-9)
+    assert regain["md_start_m"] - loss["md_start_m"] == pytest.approx(T04_APPARENT_M, abs=2e-3)
+    cross = events[events["type"] == "joint_cross"].iloc[0]
+    assert (cross["md_start_m"], cross["md_end_m"]) == pytest.approx((1.4, 1.6), abs=1e-9)
+    joints = result.truth["joints"]
+    assert len(joints) == 1
+    assert (joints["radius_m"].iloc[0], joints["thickness_m"].iloc[0]) == (1.0, 0.10)
+
+
+def test_t04_no_force_in_the_opening_and_a_peak_after_it() -> None:
+    result = experiment("T04_open_joint")
+    key = ["hole_id", "pass_id", "t_s", "seq"]
+    table = result.log["sample"].merge(result.truth["sample_truth"], on=key)
+    hole = table[table["hole_id"] == "A"]
+    steady = hole[hole["h_bottom_m"].between(0.8, 1.3)]
+    flight = hole[(hole["h_bottom_m"] == 1.6) & (hole["x_bit_m"] < 1.59)]
+    assert len(flight) > 10
+    assert (flight["wob_true_N"] == 0.0).all()
+    assert (flight["torque_bit_true_Nm"] == 0.0).all()
+    # The rotation only turns against the idle and wall torque: less load.
+    load = flight["p_rot_in"] - flight["p_rot_out"]
+    assert load.iloc[3:].max() < 0.2 * (steady["p_rot_in"] - steady["p_rot_out"]).mean()
+    assert flight["p_feed_A"].iloc[3:].max() < 0.2 * steady["p_feed_A"].mean()
+    # The free advance runs at the speed limit of the feed, and the bit lands harder
+    # than it drills.
+    rig = result.rig_configs[0]
+    assert flight["rop_m_s"].iloc[3:].to_numpy() == pytest.approx(
+        rig.limits.feed_speed_max_m_s, rel=1e-3
+    )
+    after = hole[hole["h_bottom_m"] > 1.6]
+    assert after["wob_true_N"].max() > 1.02 * steady["wob_true_N"].mean()
+    assert after["wob_true_N"].iloc[20:].mean() == pytest.approx(
+        steady["wob_true_N"].mean(), rel=0.01
+    )
+    # The other hole never loses contact.
+    other = table[(table["hole_id"] == "B") & (table["state"] == "DRILL")]
+    assert (other["wob_true_N"].iloc[20:] > 0.9 * steady["wob_true_N"].mean()).all()
+
+
+def test_t04_the_opening_is_not_rock() -> None:
+    both = view(experiment("T04_open_joint"))
+    crossed, missed = by_hole(both, "A"), by_hole(both, "B")
+    assert missed["rock_length_m"].sum() - crossed["rock_length_m"].sum() == pytest.approx(
+        T04_APPARENT_M, abs=1e-3
+    )
+    assert crossed["rock_length_m"].sum() == pytest.approx(3.0 - T04_APPARENT_M, abs=2e-3)
+    # The logger cannot tell the free advance from drilling: its new length is whole.
+    assert crossed["new_length_m"].sum() == pytest.approx(3.0)
+    inside = crossed[crossed["from_md_m"].between(1.4, 1.55)]
+    assert inside["void_frac"].to_numpy() == pytest.approx(1.0)
+    assert inside["rock_length_m"].iloc[1:-1].to_numpy() == pytest.approx(0.0, abs=1e-12)
+    assert (missed["void_frac"] == 0.0).all()
+
+
+# ----------------------------------------------------------------------------- T10
+
+T10_HOLES = ("L02", "L05", "L10")
+T10_LAYER_M = (1.03 - 0.015 / np.cos(np.radians(30.0)), 1.03 + 0.015 / np.cos(np.radians(30.0)))
+
+
+def t10_dip(result: RunResult, hole_id: str) -> float:
+    """Lowest rate near the layer as a share of the rate away from it."""
+    frame = by_hole(result.interval, hole_id)
+    base = frame[(frame["from_md_m"] >= 0.5) & (frame["to_md_m"] <= 0.9)]["rop_m_s"].mean()
+    near = frame[(frame["from_md_m"] >= 0.9) & (frame["to_md_m"] <= 1.2)]["rop_m_s"].min()
+    return float(near / base)
+
+
+def test_t10_a_coarser_log_shows_a_smaller_drop() -> None:
+    result = experiment("T10_thin_layer")
+    assert [
+        round(float(by_hole(result.interval, h)["to_md_m"].diff().median()), 3) for h in T10_HOLES
+    ] == [0.02, 0.05, 0.10]
+    dips = [t10_dip(result, hole_id) for hole_id in T10_HOLES]
+    assert dips[0] < dips[1] < dips[2] < 0.7
+    assert dips[2] - dips[0] > 0.15
+    # The holes drill the same rock in the same time: only the record differs.
+    times = result.log["hole"].set_index("hole_id")
+    lengths = (times["t_end_s"] - times["t_start_s"]).to_numpy()
+    assert lengths == pytest.approx(lengths[0], rel=1e-9)
+
+
+def test_t10_the_truth_side_has_the_layer() -> None:
+    result = experiment("T10_thin_layer")
+    events = result.truth["event_truth"]
+    assert list(events["type"]) == ["joint_cross"] * 3
+    assert events["md_start_m"].to_numpy() == pytest.approx(T10_LAYER_M[0], abs=1e-9)
+    assert events["md_end_m"].to_numpy() == pytest.approx(T10_LAYER_M[1], abs=1e-9)
+    assert events["magnitude"].to_numpy() == pytest.approx(0.03)
+    joints = result.truth["joints"]
+    assert (joints["kind"].iloc[0], joints["unit_name"].iloc[0]) == ("thin_layer", "hard")
+    assert joints["thickness_m"].iloc[0] == 0.03
+    # The 2 cm interval inside the layer is all hard rock; coarser ones are a blend.
+    truth = result.interval_truth
+    fine = by_hole(truth, "L02")
+    inside = fine[np.isclose(fine["from_md_m"], 1.02)].iloc[0]
+    assert (inside["unit_name"], inside["ucs_MPa"]) == ("hard", pytest.approx(240.0))
+    coarse = by_hole(truth, "L10")
+    blend = coarse[np.isclose(coarse["from_md_m"], 1.0)].iloc[0]
+    share = (T10_LAYER_M[1] - T10_LAYER_M[0]) / 0.10
+    assert blend["ucs_MPa"] == pytest.approx(80.0 + share * 160.0)
+    assert blend["unit_name"] == "rock"
+
+
+def test_t10_the_layer_does_not_move_with_the_grid() -> None:
+    cfg = load_scenario(EXPERIMENT_DIR / "T10_thin_layer.yaml")
+    raw = cfg.model_dump(mode="json", by_alias=True)
+    raw["geology"]["grid"]["cell_m"] = [0.5, 0.5, 0.25]
+    raw["engine"]["dz_m"] = 0.005
+    raw["pattern"]["holes"] = raw["pattern"]["holes"][:1]
+    raw["equipment"] = raw["equipment"][:1]
+    fine = run_scenario(load_scenario_dict(raw))
+    base = experiment("T10_thin_layer")
+    columns = ["md_start_m", "md_end_m", "type", "cause", "magnitude"]
+    a = base.truth["event_truth"].query("hole_id == 'L02'")[columns].reset_index(drop=True)
+    b = fine.truth["event_truth"][columns].reset_index(drop=True)
+    assert a.equals(b)
+    assert t10_dip(fine, "L02") == pytest.approx(t10_dip(base, "L02"), rel=0.01)

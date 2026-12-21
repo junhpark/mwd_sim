@@ -118,6 +118,10 @@ result.log.get("sample") # 시간 로그 (시간 영역 엔진에서만)
 
 ![벤치 시나리오 공 H001 시간 로그](docs/images/bench_rotary_time_H001.png)
 
+같은 공의 깊이 로그입니다. 로거가 시간 로그의 표본에서 만든 것이고, 공동 구간(심도 5.5~6.5 m)에서는 접촉이 끊겨 축력과 토크가 0에 가깝습니다.
+
+![벤치 시나리오(시간 영역) 공 H001 깊이 로그](docs/images/bench_rotary_time_hole_H001.png)
+
 갱내 막장 공 H003의 시간 로그입니다. 공구부(`COLLAR`)를 지나 정상 굴진으로 넘어가고, 파쇄대(약 707~713초)에서 천공속도가 오르며 회전 압력의 잡음이 커집니다.
 
 ![갱내 시나리오 공 H003 시간 로그](docs/images/drift_percussive_time_H003.png)

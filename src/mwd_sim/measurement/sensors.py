@@ -88,7 +88,19 @@ class SensorChain:
     sample mean grow. :meth:`close` returns the means of the sample period.
     """
 
-    __slots__ = ("n", "gain", "offset", "factor", "lagged", "rings", "position", "out", "_sum")
+    __slots__ = (
+        "n",
+        "gain",
+        "offset",
+        "factor",
+        "lagged",
+        "rings",
+        "position",
+        "out",
+        "_sum",
+        "frozen",
+        "frozen_value",
+    )
 
     def __init__(
         self,
@@ -110,6 +122,9 @@ class SensorChain:
         self.position = [0] * self.n
         self.out = [0.0] * self.n
         self._sum = [0.0] * self.n
+        # An injected fault: this channel shows ``frozen_value`` whatever the true value.
+        self.frozen = -1
+        self.frozen_value = 0.0
 
     def prime(self, true: Sequence[float]) -> None:
         """Start as if the true values had been constant for a long time."""
@@ -139,6 +154,10 @@ class SensorChain:
                 value = delayed
             out[i] = value
             total[i] += value
+        i = self.frozen
+        if i >= 0:
+            total[i] += self.frozen_value - out[i]
+            out[i] = self.frozen_value
 
     def close(self, n_steps: int, means: list[float]) -> None:
         """Write the means over the last ``n_steps`` steps and start a new sample."""
@@ -206,6 +225,7 @@ class SampleStage:
         self.fault = [FAULT_NONE] * self.n
         self.factor = [1.0] * self.n
         self.saturated = [False] * self.n
+        self.hold = -1  # a frozen channel: its value stays what the last sample showed
 
     def apply(self, means: Sequence[float], scale: Sequence[float] | None = None) -> bool:
         """Finish one sample. ``scale`` multiplies the noise spread per channel.
@@ -214,7 +234,13 @@ class SampleStage:
         low, high, resolution = self.low, self.high, self.resolution
         row = self.noise.row() if self.noise is not None else None
         any_saturated = False
+        hold = self.hold
         for i in range(self.n):
+            if i == hold:
+                fault[i] = FAULT_NONE
+                factors[i] = 1.0
+                any_saturated = any_saturated or saturated[i]
+                continue
             value = means[i]
             kind = FAULT_NONE
             factor = 1.0

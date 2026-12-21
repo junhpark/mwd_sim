@@ -557,8 +557,70 @@ class ClearingCapacityInjection(_TimeInjection):
     factor: NonNegativeFloat
 
 
+# Channels with a sensor chain in the time-domain engine (the depth has its own fault).
+FREEZABLE_CHANNELS = (
+    "p_feed_A",
+    "p_feed_B",
+    "p_rot_in",
+    "p_rot_out",
+    "rpm",
+    "p_perc",
+    "freq_hz",
+    "water_p",
+    "water_q",
+    "air_p",
+    "air_q_ref",
+)
+
+
+class _FaultInjection(_Model):
+    """A fault of the measurement that starts when the bit reaches a depth and lasts a
+    time (virtual experiment T08). Time-domain engine only."""
+
+    at_md_m: NonNegativeFloat
+    duration_s: PositiveFloat
+    config_id: str | None = None
+    hole_id: str | None = None
+
+    def applies(self, config_id: str, hole_id: str) -> bool:
+        return self.config_id in (None, config_id) and self.hole_id in (None, hole_id)
+
+
+class SensorFrozenInjection(_FaultInjection):
+    """A channel keeps the value it had when the fault started."""
+
+    type: Literal["sensor_frozen"]
+    channel: str
+
+    @field_validator("channel")
+    @classmethod
+    def _known_channel(cls, value: str) -> str:
+        if value not in FREEZABLE_CHANNELS:
+            raise ValueError(f"must be one of {list(FREEZABLE_CHANNELS)}")
+        return value
+
+
+class DepthJumpInjection(_FaultInjection):
+    """The depth sensor reads ``size_m`` more (or less) than the bit position."""
+
+    type: Literal["depth_jump"]
+    size_m: float
+
+    @field_validator("size_m")
+    @classmethod
+    def _not_zero(cls, value: float) -> float:
+        if value == 0.0:
+            raise ValueError("must not be zero")
+        return value
+
+
 InjectionConfig = Annotated[
-    ToolEfficiencyInjection | SupplyDropInjection | WaterHeadInjection | ClearingCapacityInjection,
+    ToolEfficiencyInjection
+    | SupplyDropInjection
+    | WaterHeadInjection
+    | ClearingCapacityInjection
+    | SensorFrozenInjection
+    | DepthJumpInjection,
     Field(discriminator="type"),
 ]
 # Injections that the quasi-static engine applies as well.
@@ -591,7 +653,7 @@ class ActionConfig(_Model):
     """One step of the operating script: what the operator does when the hole reaches
     a depth (docs/PHASE3.md, design 6). Time-domain engine only."""
 
-    type: Literal["flush_only", "stop", "abort"]
+    type: Literal["flush_only", "stop", "abort", "reenter"]
     hole_id: str | None = None
     config_id: str | None = None
     at_md_m: NonNegativeFloat

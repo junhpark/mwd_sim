@@ -20,6 +20,10 @@ bottom and the rock are not read.
 - DRILL, LIMIT, COLLAR -> FLUSH_ONLY / STOP -> DRILL: a command of the operator
   (:meth:`StateMachine.request`), for its duration, back through a ramp. The command
   ``abort`` ends the hole.
+- DRILL, LIMIT, COLLAR -> POSITION -> REENTRY -> DRILL: the command ``reenter``. The
+  bit is pulled back until the depth sensor reads the collar, the pass number goes up,
+  and the bit runs in again; measured feed pressure above the contact threshold ends
+  the re-entry.
 
 The thresholds and durations are generic simulation coefficients
 (``equipment/assumed_defaults.yaml``, section ``control``), not the protection settings
@@ -140,6 +144,8 @@ class StateMachine:
         self._attempts = 0
         self._jam_bottom_m = -inf
         self._pause = ""  # kind of the pause that the operator asked for
+        self.retracting = False  # the bit is being pulled back to the collar
+        self.pass_id = 1
         self.fault_cause = "anti_jam_failed"
 
     # ------------------------------------------------------------------ outputs
@@ -147,12 +153,20 @@ class StateMachine:
     @property
     def driving(self) -> bool:
         """The feed drives (the physics solves the contact)."""
-        return self.state in (APPROACH, COLLAR, DRILL, LIMIT)
+        return self.state in (APPROACH, COLLAR, DRILL, LIMIT, REENTRY)
 
     @property
     def rotating(self) -> bool:
         """The rotation is on."""
-        return self.state in (APPROACH, COLLAR, DRILL, LIMIT, ANTI_JAM, FLUSH_ONLY, REENTRY)
+        return self.retracting or self.state in (
+            APPROACH,
+            COLLAR,
+            DRILL,
+            LIMIT,
+            ANTI_JAM,
+            FLUSH_ONLY,
+            REENTRY,
+        )
 
     @property
     def regulating(self) -> bool:
@@ -175,8 +189,9 @@ class StateMachine:
         if self.ended:
             return
         self._on_close("limit", self.limit_cause)
-        for kind in ("collar", "anti_jam", "rod_change", "flush_only", "stop"):
+        for kind in ("collar", "anti_jam", "rod_change", "flush_only", "stop", "reentry"):
             self._on_close(kind, "")
+        self.retracting = False
         self.state = END_STATE[reason]
         self.ended = True
         self.end_reason = reason
@@ -187,8 +202,9 @@ class StateMachine:
 
         ``flush_only`` keeps rotation and flushing on with feed and percussion off;
         ``stop`` switches everything off; both last ``duration_s`` and return through a
-        ramp. ``abort`` ends the hole with ``reason``. Returns False if the hole is not
-        drilling and the command is not taken.
+        ramp. ``reenter`` pulls the bit back to the collar and runs it in again as the
+        next pass. ``abort`` ends the hole with ``reason``. Returns False if the hole
+        is not drilling and the command is not taken.
         """
         if self.ended or self.state not in (COLLAR, DRILL, LIMIT):
             return False
@@ -196,10 +212,15 @@ class StateMachine:
             self.fault_cause = "operator" if reason == "fault" else reason
             self.finish(reason)
             return True
-        if kind not in ("flush_only", "stop"):
+        if kind not in ("flush_only", "stop", "reenter"):
             raise ValueError(f"unknown command '{kind}'")
         self._on_close("limit", self.limit_cause)
         self._on_close("collar", "")
+        if kind == "reenter":
+            self.state = POSITION
+            self.retracting = True
+            self._on_open("reentry")
+            return True
         self.state = FLUSH_ONLY if kind == "flush_only" else STOP
         self._pause = kind
         self._timer = _periods(duration_s, self.dt_s)
@@ -222,8 +243,9 @@ class StateMachine:
         omega_cmd_rad_s: float,
         rop_m_s: float,
         output_saturated: bool,
+        bit_md_m: float = 0.0,
     ) -> None:
-        """One controller period."""
+        """One controller period. ``bit_md_m`` is the reading of the depth sensor."""
         if self.ended:
             return
         state = self.state
@@ -234,6 +256,19 @@ class StateMachine:
                     self._on_open("collar")
                 else:
                     state = self.state = DRILL
+            else:
+                return
+        elif state == POSITION:
+            if self.retracting and bit_md_m <= 0.0:  # at the collar: the next pass starts
+                self.retracting = False
+                self.pass_id += 1
+                self.state = REENTRY
+            return
+        elif state == REENTRY:
+            if p_feed_cmd_pa > 0.0 and p_feed_pa > self.contact_fraction * p_feed_cmd_pa:
+                state = self.state = DRILL
+                self._count = 0
+                self._on_close("reentry", "done")
             else:
                 return
         if state == COLLAR and bottom_m >= self.collar_m:

@@ -36,6 +36,7 @@ from mwd_sim.control.state_machine import (
     LIMIT,
     NEW_DEPTH,
     POSITION,
+    REENTRY,
     STATES,
     StateMachine,
 )
@@ -59,6 +60,7 @@ from mwd_sim.measurement.logger import (
     DepthTracker,
     IntervalRow,
     RecordGroups,
+    RepeatDetector,
     depth_step_limit_m,
 )
 from mwd_sim.measurement.sensors import (
@@ -122,7 +124,11 @@ TRUTH_MEANS = (
     "m_cut_kg",
 )
 # Events that the operator starts.
-_OPERATOR_EVENTS = frozenset({"flush_only", "stop"})
+_OPERATOR_EVENTS = frozenset({"flush_only", "stop", "reentry"})
+# ... and events that the logger finds in its own samples.
+_LOGGER_EVENTS = frozenset({"depth_jump", "value_frozen"})
+# A re-entry sample stays this far inside the depth that the last pass reached.
+_REENTRY_TOL_M = 1.0e-6
 # ... and sums.
 TRUTH_SUMS = ("t_true_s", "rock_length_m", "energy_J")
 
@@ -504,7 +510,7 @@ def measured_channels(rig: RigConfig) -> tuple[str, ...]:
 
 @dataclass
 class _Event:
-    """An event of the controller that is still open."""
+    """An event of the controller or the logger that is still open."""
 
     kind: str
     t_start_s: float
@@ -601,6 +607,26 @@ class HoleRun:
             key=lambda action: action.at_md_m,
         )
         self._action_i = 0
+        self._v_retract = dyn.retract_speed_m_s
+        self._top_hammer = rig.method == "TH"
+        self._hold_move = False  # a retract starts with the next sample
+        self._md_last = 0.0  # bit depth at the end of the last re-entry sample
+        self._pass_bottom = 0.0  # bottom_m when the pass started
+        # Injected faults of the measurement, by depth; one of a kind at a time.
+        injections = [
+            injection
+            for injection in eff.injections
+            if injection.type in ("sensor_frozen", "depth_jump")
+            and injection.applies(rig.config_id, plan.hole.hole_id)  # type: ignore[union-attr]
+        ]
+        injections.sort(key=lambda injection: injection.at_md_m)  # type: ignore[union-attr]
+        self._freezes = [i for i in injections if i.type == "sensor_frozen"]
+        self._jumps = [i for i in injections if i.type == "depth_jump"]
+        self._freeze_i = self._jump_i = 0
+        self._freeze_end = self._jump_end = -1  # step at which the open fault ends
+        self._fault_md = [0.0, 0.0]  # hole bottom at which the open faults started
+        self._md_jump = 0.0
+        self._depth_error = False
         tuning, limits, nominal = rig.tuning, rig.limits, rig.nominal
         control_dt = self.n_control * self.dt
         limited = eff.limits.enabled
@@ -681,6 +707,13 @@ class HoleRun:
         self._means = [0.0] * n_chain
         self._scale = [1.0] * n_chain
         self._ix = {name: i for i, name in enumerate(self.chain_names)}
+        for injection in self._freezes:
+            if injection.channel not in self._ix:  # type: ignore[union-attr]
+                raise ValueError(
+                    f"effects.injections: channel '{injection.channel}' of a sensor_frozen "  # type: ignore[union-attr]
+                    f"injection is not a channel of configuration '{rig.config_id}' "
+                    f"({', '.join(self.chain_names)})"
+                )
         # Torque noise grows in fractured rock, as in the quasi-static engine.
         self._rot_noise_gain = eff.fracture.noise_gain if eff.fracture.enabled else 0.0
         self._fracture_index = plan.rock.fracture_index.tolist()
@@ -717,6 +750,17 @@ class HoleRun:
         self.channels = rig.installed
         self._logged = [self._ix[name] for name in self.channels]
         self._derive = _Deriver(rig, plan.hole.theta_deg)
+        # The logger's rule for a frozen channel only looks at channels with noise.
+        self._repeat = RepeatDetector(
+            [
+                (noise_cfg.noise_cv if specs[i].noise_cv is None else specs[i].noise_cv)
+                if noise_cfg.enabled
+                else 0.0
+                for i in self._logged
+            ],
+            [specs[i].resolution for i in self._logged],
+            round(tuning["frozen_samples"]),
+        )
         resolution = rig.sensors["md_m"].resolution
         self._md_resolution = resolution
         self.tracker = DepthTracker(
@@ -917,15 +961,26 @@ class HoleRun:
         """Time on the clock of the configuration."""
         return self.t0 + self._i * self.dt
 
-    def _open_event(self, kind: str) -> None:
-        self._open[kind] = _Event(kind, self.t_s, self._bottom_now())
+    def _open_event(
+        self,
+        kind: str,
+        key: str | None = None,
+        t_s: float | None = None,
+        md_m: float | None = None,
+    ) -> None:
+        """Open an event. ``key`` tells events of one kind apart (one per channel)."""
+        self._open[key or kind] = _Event(
+            kind,
+            self.t_s if t_s is None else t_s,
+            self._bottom_now() if md_m is None else md_m,
+        )
 
-    def _close_event(self, kind: str, result: str = "") -> None:
-        event = self._open.pop(kind, None)
+    def _close_event(self, key: str, result: str = "") -> None:
+        event = self._open.pop(key, None)
         if event is None:
             return
         self._add_event(
-            kind, event.t_start_s, self.t_s, event.md_start_m, self._bottom_now(), result
+            event.kind, event.t_start_s, self.t_s, event.md_start_m, self._bottom_now(), result
         )
 
     def _add_event(
@@ -940,16 +995,25 @@ class HoleRun:
                 "md_start_m": md_start,
                 "md_end_m": md_end,
                 "type": kind,
-                "source": "operator" if kind in _OPERATOR_EVENTS else "controller",
+                "source": "operator"
+                if kind in _OPERATOR_EVENTS
+                else "logger"
+                if kind in _LOGGER_EVENTS
+                else "controller",
                 "result": result,
             }
         )
 
     def command(self, kind: str, duration_s: float = 0.0, reason: str = "") -> bool:
-        """A command of the operator (``flush_only``, ``stop``, ``abort``): what the
-        operating script calls, and what manual control will call. Returns False if
-        the hole is not in a state that takes it."""
+        """A command of the operator (``flush_only``, ``stop``, ``reenter``, ``abort``):
+        what the operating script calls, and what manual control will call. Returns
+        False if the hole is not in a state that takes it."""
         return self.sm.request(kind, duration_s, reason)
+
+    def _md_read(self) -> float:
+        """Reading of the depth sensor: the bit position on the grid of its resolution,
+        plus an injected jump."""
+        return quantize(self._s[st.S_X] + self._md_jump, self._md_resolution)
 
     def _bottom_now(self) -> float:
         """Depth that the controller reads between two samples: the depth sensor now,
@@ -959,7 +1023,7 @@ class HoleRun:
         bottom = tracker.bottom_m
         if not _NEW_DEPTH[self.state]:
             return bottom
-        depth = quantize(self._s[st.S_X], self._md_resolution) - tracker.offset_m
+        depth = self._md_read() - tracker.offset_m
         if depth <= bottom:
             return bottom
         return min(depth, bottom + tracker.step_limit_m)
@@ -968,6 +1032,8 @@ class HoleRun:
         """One controller period: the state machine, then the control loops, then the
         commands. Everything is read from the sensor chains and the logger."""
         plan, u, sm, modes = self.plan, self._u, self.sm, self.modes
+        if self._freezes or self._jumps:
+            self._inject()
         bottom = self._bottom_now()
         k = min(int(bottom / plan.dz_m + 1e-9), plan.n - 1)
         self._cmd = k
@@ -988,9 +1054,25 @@ class HoleRun:
             pass
         else:
             sm.update(
-                bottom, measured[0], u[st.U_P_FEED], dp_rot, omega, omega_ff, rop, modes.saturated
+                bottom,
+                measured[0],
+                u[st.U_P_FEED],
+                dp_rot,
+                omega,
+                omega_ff,
+                rop,
+                modes.saturated,
+                self._md_read() - self.tracker.offset_m,
             )
+        if sm.retracting and self.state != POSITION:
+            self._hold_move = True  # the open sample ends at the depth that was reached
         self.state = sm.state
+        reentering = sm.pass_id != self.pass_id
+        if reentering:  # at the collar: the next pass runs in at the approach speed
+            self.pass_id = sm.pass_id
+            self._md_last = 0.0
+            self._pass_bottom = self.tracker.bottom_m
+            self._s[st.S_V] = self._v_approach
         if _NEW_DEPTH[self.state]:
             self._made_depth = True
         if sm.rod_count != self.rod_count:
@@ -1007,12 +1089,16 @@ class HoleRun:
             u[st.U_P_FEED] = modes.feed_pa * ramp * sm.feed_scale
             u[st.U_P_PERC] = modes.perc_pa * ramp
             u[st.U_OMEGA] = modes.omega_rad_s
-        else:  # a pause: the bottom stays
+            if self.state == REENTRY and self._top_hammer:
+                u[st.U_P_PERC] = 0.0  # no percussion on the way back to the bottom
+            if reentering:  # a prescribed move: the feed starts at its command
+                self._s[st.S_P_FEED] = u[st.U_P_FEED]
+        else:  # a pause or a retract: the bottom stays
             self.mode = MODE_HOLD
             u[st.U_P_FEED] = u[st.U_P_PERC] = 0.0
             u[st.U_OMEGA] = modes.omega_rad_s if sm.rotating and not sm.ended else 0.0
-            u[st.U_V_MOVE] = 0.0
-            if self.state == FLUSH_ONLY and self._flush_kind == FLUSH_HAMMER_AIR:
+            u[st.U_V_MOVE] = -self._v_retract if sm.retracting and not self._hold_move else 0.0
+            if (self.state == FLUSH_ONLY or sm.retracting) and self._flush_kind == FLUSH_HAMMER_AIR:
                 u[st.U_P_PERC] = modes.perc_pa  # the air stays on; no blow reaches the bit
         piece = self._piece
         flushing = (sm.driving or sm.rotating) and not sm.ended
@@ -1026,13 +1112,70 @@ class HoleRun:
         rig = self.rig
         self._p_feed_b = rig.actual.feed.return_pressure_pa if u[st.U_P_FEED] > 0.0 else 0.0
         self._p_rot_out = rig.actual.rotation.return_pressure_pa if u[st.U_OMEGA] > 0.0 else 0.0
-        if self.state == APPROACH:
+        if self.state in (APPROACH, REENTRY):
             u[st.U_V_CAP] = u[st.U_V_FREE] = self._v_approach
         else:
             # A free advance runs at the speed limit of the feed even when the drive
             # limits are switched off: an unlimited feed would have no speed at all.
             u[st.U_V_FREE] = self._v_feed_max
             u[st.U_V_CAP] = self._v_feed_max if self._limits else float("inf")
+
+    def _inject(self) -> None:
+        """Start and end the injected faults of the measurement: a frozen channel and
+        a jump of the depth sensor. A fault starts when the hole bottom reaches its
+        depth and lasts its time; its truth event is written when it ends."""
+        i, h = self._i, self._s[st.S_H]
+        if self._freeze_end >= 0:
+            if i >= self._freeze_end:
+                self._end_freeze()
+        elif self._freeze_i < len(self._freezes):
+            fault = self._freezes[self._freeze_i]
+            if h >= fault.at_md_m:
+                k = self._ix[fault.channel]  # type: ignore[union-attr]
+                self.chain.frozen, self.chain.frozen_value = k, self.chain.out[k]
+                self.stage.hold = k
+                self._freeze_end = i + max(1, round(fault.duration_s / self.dt))
+                self._fault_md[0] = h
+        if self._jump_end >= 0:
+            if i >= self._jump_end:
+                self._end_jump()
+        elif self._jump_i < len(self._jumps):
+            fault = self._jumps[self._jump_i]
+            if h >= fault.at_md_m:
+                self._md_jump = fault.size_m  # type: ignore[union-attr]
+                self._jump_end = i + max(1, round(fault.duration_s / self.dt))
+                self._fault_md[1] = h
+
+    def _end_freeze(self) -> None:
+        fault = self._freezes[self._freeze_i]
+        self.chain.frozen = self.stage.hold = -1
+        self._freeze_end = -1
+        self._freeze_i += 1
+        self._truth_events.append(
+            {
+                "md_start_m": self._fault_md[0],
+                "md_end_m": self._s[st.S_H],
+                "type": "sensor_fault",
+                "cause": "frozen",
+                "channel": fault.channel,  # type: ignore[union-attr]
+            }
+        )
+
+    def _end_jump(self) -> None:
+        fault = self._jumps[self._jump_i]
+        self._md_jump = 0.0
+        self._jump_end = -1
+        self._jump_i += 1
+        self._truth_events.append(
+            {
+                "md_start_m": self._fault_md[1],
+                "md_end_m": self._s[st.S_H],
+                "type": "sensor_fault",
+                "cause": "depth_jump",
+                "channel": "md_m",
+                "magnitude": fault.size_m,  # type: ignore[union-attr]
+            }
+        )
 
     def _run_action(self) -> bool:
         """Hand the next step of the operating script to the state machine."""
@@ -1207,7 +1350,7 @@ class HoleRun:
             n, acc, period_s = ended, self._acc_end, ended * self.dt
         state = self.state
         t = self.t_s
-        md = quantize(s[st.S_X], self._md_resolution)  # depth sensor: quantization only
+        md = self._md_read()  # depth sensor: quantization only
         tracker = self.tracker
         length = self.plan.length_m
         before = min(tracker.bottom_m, length)
@@ -1215,6 +1358,12 @@ class HoleRun:
         self._made_depth = False
         depth_error = tracker.update(md, made_depth)
         bottom = min(tracker.bottom_m, length)  # the depth log ends with the plan
+        if depth_error != self._depth_error:  # the logger's own finding
+            self._depth_error = depth_error
+            if depth_error:
+                self._open_event("depth_jump")
+            else:
+                self._close_event("depth_jump")
         new_m = bottom - before
         if new_m > 0.0:
             self._last_advance_i = self._i
@@ -1234,8 +1383,20 @@ class HoleRun:
             self._track_faults(bottom)
         chain_values = stage.values
         values = [chain_values[i] for i in self._logged]
-        nan = float("nan")
         cut = stage.saturated
+        # A value cut at an end of its range repeats without being frozen.
+        repeat = self._repeat
+        repeat.update(
+            [float("nan") if cut[i] else chain_values[i] for i in self._logged], t, bottom
+        )
+        for j, name in enumerate(self.channels):
+            key = "value_frozen:" + name
+            if repeat.frozen(j):
+                if key not in self._open:
+                    self._open_event("value_frozen", key, repeat.t_start_s[j], repeat.md_start_m[j])
+            elif key in self._open:
+                self._close_event(key, name)
+        nan = float("nan")
         usable = {
             name: nan if cut[self._ix[name]] else chain_values[self._ix[name]]
             for name in self.channels
@@ -1248,6 +1409,9 @@ class HoleRun:
             bits |= int(q.QualityBit.SATURATED)
         if state in (LIMIT, ANTI_JAM):
             bits |= int(q.QualityBit.CONTROL_INTERVENTION)
+        if state == REENTRY or (self.pass_id > PASS_ID and tracker.bottom_m <= self._pass_bottom):
+            # Inside the depth of the last pass: until this pass makes new depth.
+            bits |= int(q.QualityBit.REENTRY)
 
         # Truth means over the steps in which the feed drove: a pause that starts or
         # ends inside the sample is not blended in.
@@ -1273,7 +1437,26 @@ class HoleRun:
         totals.cuttings_out_kg += acc[A_M_OUT]
         if o[st.O_FORCE] > totals.force_max_n:
             totals.force_max_n = o[st.O_FORCE]
-        if state not in _OUT_OF_HOLE or new_m > 0.0:
+        if state == REENTRY:
+            # Through the depth that the last pass drilled: the sample lies where the
+            # bit is, and none of it is new depth.
+            end = min(max(tracker.corrected_md_m, 0.0), max(bottom - _REENTRY_TOL_M, 0.0))
+            start = min(self._md_last, end)
+            self._md_last = end
+            self.aggregator.add(
+                self.pass_id,
+                period_s,
+                start,
+                end,
+                False,
+                (*values, wob, torque, *truth_means),
+                works,
+                bits & ~int(q.QualityBit.NON_DRILLING),
+                state,
+                self.rod_count,
+                truth_sums,
+            )
+        elif state not in _OUT_OF_HOLE or new_m > 0.0:
             self.aggregator.add(
                 self.pass_id,
                 period_s,
@@ -1347,6 +1530,7 @@ class HoleRun:
         acc = self._acc
         for j in range(N_ACC):
             acc[j] = 0.0
+        self._hold_move = False
 
     def _finish(self, i: int) -> None:
         if not self._ending:  # out of time between two controller periods
@@ -1354,7 +1538,13 @@ class HoleRun:
             self.sm.finish("stopped")
             self.state = self.sm.state
         self._track_supply(False)
-        # Faults that are still open end with the hole.
+        # Faults and logger events that are still open end with the hole.
+        if self._freeze_end >= 0:
+            self._end_freeze()
+        if self._jump_end >= 0:
+            self._end_jump()
+        for key in list(self._open):
+            self._close_event(key, key.partition(":")[2])
         self.stage.fault[:] = [FAULT_NONE] * len(self.stage.fault)
         self._track_faults(self.tracker.bottom_m)
         self.aggregator.close()
@@ -1484,11 +1674,13 @@ class HoleRun:
             touched = np.zeros(len(rows), dtype=bool)
             for crossing in plan.crossings:
                 touched |= (to_md > crossing.md_start_m) & (from_md < crossing.md_end_m)
+            # A later pass repeats intervals: the rock is found once per interval.
+            first, inverse = np.unique(index, return_index=True, return_inverse=True)[1:]
             with_planes = _rock_truth_with_planes(
-                plan, self.percussive, len(plan_unit_names(cfg)), from_md, to_md
+                plan, self.percussive, len(plan_unit_names(cfg)), from_md[first], to_md[first]
             )
             rock_truth = {
-                name: np.where(touched, with_planes[name], values)
+                name: np.where(touched, with_planes[name][inverse], values)
                 for name, values in rock_truth.items()
             }
         unit_id = rock_truth.pop("unit_id")
@@ -1550,7 +1742,8 @@ class HoleRun:
         return HoleOutput(
             interval=interval,
             interval_truth=pd.DataFrame(truth),
-            events=self._events,
+            # In the order in which they started (an event is written when it ends).
+            events=sorted(self._events, key=lambda event: event["t_start_s"]),
             truth_events=truth_events,
             t_start_s=self.t0,
             t_end_s=t_end,

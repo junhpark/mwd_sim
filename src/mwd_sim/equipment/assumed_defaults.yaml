@@ -76,6 +76,8 @@ TH:
     approach_distance_m: 0.10    # the bit starts this far above the collar
     valid_hold_s: 1.0            # a sample without advance still counts as drilling time
                                  # this long after the last advance (depth resolution)
+    frozen_samples: 20           # logger: a noisy channel that repeats one value this
+                                 # many samples in a row is frozen (event value_frozen)
     # State machine (control/state_machine.py).
     contact_pressure_fraction: 0.5   # APPROACH ends when the measured feed pressure is
                                      # above this share of its command

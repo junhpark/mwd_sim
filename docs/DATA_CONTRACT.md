@@ -140,11 +140,15 @@
 | `anti_jam` | `released`(회전이 돌아옴), `no_recovery`(정한 시간 안에 돌아오지 않음), `failed`(전진 없이 되풀이됨) |
 | `rod_change` | `rod_added` |
 | `flush_only`, `stop` | `done`. 운전 스크립트가 낸 사건이고 `source`는 `operator`다 |
+| `reentry` | `done`. 비트를 빼기 시작한 때부터 다시 공저에 닿을 때까지다. `source`는 `operator`, `pass_id`는 새 통과 번호다 |
+| `value_frozen` | 고정된 채널 이름. `source`는 `logger`다. 같은 값이 시작된 표본부터 값이 다시 바뀐 표본까지다 |
+| `depth_jump` | 빈칸. `source`는 `logger`다. 로거가 점프를 본 표본부터 영점 차이가 없어진 표본까지다 |
 | `fault` | `anti_jam_failed`, 운전 스크립트의 `abort`이면 `operator` 또는 `data_loss` |
 | `end` | 공의 `end_reason` |
 
 - 사건의 심도는 제어기가 읽는 깊이(깊이 센서의 지금 값, 설계상 `bottom_m`보다 한 표본 거리 이상 앞서지 않음)다.
 - `LIMIT`과 `ANTI_JAM` 표본에는 품질 비트 32가 선다.
+- 사건은 시작한 시각의 순서로 적는다.
 
 ### 3.7 `interval` — 키 `(hole_id, pass_id, from_md_m, to_md_m)`
 
@@ -194,7 +198,8 @@
 - 로거의 심도는 비트 위치다. 비트는 접촉 변형(축력 / 접촉 강성, 수 mm)만큼 실제 공저보다 앞서 있으므로, 공이 계획 심도에서 끝났을 때 정답 자료의 `rock_length_m` 합은 그만큼 짧다. `from_md_m`, `to_md_m`은 준정적 엔진과 같은 값이다.
 - 채널 평균은 신규 굴진 길이로 가중한다. 신규 굴진이 없는 구간(재진입 통과 등)은 시간으로 가중한다.
 - 구간 일은 표본마다의 일(환산 축력 × 신규 길이, 환산 토크 × 회전 각, 착암기 쪽 타격 에너지 × 타격 수)을 더한 값이다. 신규 굴진이 없는 표본의 일은 `work_lost_J`에 더한다.
-- 재진입 통과는 `pass_id`를 올린 새 행으로 쓴다. 이미 뚫은 깊이의 행은 `new_length_m`이 0이고 품질 비트 8이 선다.
+- 재진입 통과는 `pass_id`를 올린 새 행으로 쓴다. 이미 뚫은 깊이의 행은 `new_length_m`이 0이고 품질 비트 8이 선다. 그 행에는 비트가 그 깊이를 지나는 동안의 시간(`t_total_s`)과 일(`work_lost_J`)이 들어간다. 비트를 빼는 동안(`POSITION`)의 표본은 앞 통과의 `sample`에만 있고 깊이 로그에 넣지 않는다.
+- 제어기는 제어 주기마다 움직이므로 앞 통과는 명령한 깊이를 깊이 센서의 한두 눈금만큼 지나서 끝난다. 그 깊이가 든 구간에는 두 통과의 행이 모두 있고, 뒤 통과의 행은 새 깊이를 만들기 전까지의 시간만큼 품질 비트 8을 갖는다.
 - `qfrac_<name>`은 신규 굴진 길이로 가중한다. 비트 4(비굴진)만 시간으로 본다: `t_total_s`가 있으면 `1 − t_valid_s / t_total_s`이고, 없으면 준정적 엔진의 규칙(구간 길이 가운데 신규 굴진이 없는 비율)을 쓴다. 로거와 검사기가 같은 함수를 쓴다.
 - 환산 채널(`wob_N`, `torque_bit_Nm`)은 표본마다 계산해 측정 채널과 같은 방법으로 평균한다. 포화한 채널을 쓰는 환산 채널과 구간 일은 그 표본에서 비운다. 필요한 채널을 기록하지 않는 설정판에서는 환산 채널과 그 일, `se_MPa`가 빈다.
 - 표본의 `quality`에는 비트 2, 4(굴진 중이 아닌 표본), 8, 16, 32를 쓴다. `missing_frac`은 기록하는 측정 채널 가운데 빈 값의 비율이다.
@@ -267,6 +272,8 @@
 측정 표와 정답 표가 함께 쓰는 열 이름은 식별자, 위치, 종류뿐이다: `hole_id`, `pass_id`, `from_md_m`, `to_md_m`, `config_id`, `run_id`, `event_id`, `md_start_m`, `md_end_m`, `type`, 그리고 시간 로그의 키 `t_s`, `seq`. 그 밖의 열 이름은 한쪽에만 둔다.
 
 시간 영역 엔진이 만드는 채널은 방식마다 정해져 있다: 공통(`p_feed_A`, `p_feed_B`, `p_rot_in`, `p_rot_out`, `rpm`)에 탑해머는 `p_perc`, `freq_hz`, `water_p`, `water_q`, DTH와 회전식은 `air_p`, `air_q_ref`를 더한다. 설정판의 `sensors.installed`가 그 가운데 기록할 채널을 고른다.
+
+`sensor_fault`의 `cause`는 `dropout`, `spike`(무작위 고장), `frozen`(주입한 고정값, `magnitude`는 빈칸), `depth_jump`(주입한 깊이 점프, `channel`은 `md_m`, `magnitude`는 점프 크기 m)다. 주입한 고장의 심도는 시작과 끝의 실제 공저다.
 
 `supply_drop`의 `cause`는 `injected`(주입한 공급 감소, `magnitude`는 유량 배율) 또는 `demand`(압축기가 설정 압력을 지키지 못함)이고, `backpressure_rise`의 `cause`는 `water_head`(`magnitude`는 배압 Pa)다.
 

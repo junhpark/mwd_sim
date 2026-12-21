@@ -24,8 +24,10 @@ TIME_EXPERIMENTS = (
     "T04_open_joint",
     "T06_air_supply",
     "T07_flush_only",
+    "T08_sensor_faults",
     "T09_modes",
     "T10_thin_layer",
+    "T11_reentry",
 )
 GOLDEN_T03 = Path(__file__).parent / "data" / "kit_v1" / "synthetic_T03.csv"
 KEY = ["hole_id", "pass_id", "from_md_m", "to_md_m"]
@@ -544,3 +546,194 @@ def test_t10_the_layer_does_not_move_with_the_grid() -> None:
     b = fine.truth["event_truth"][columns].reset_index(drop=True)
     assert a.equals(b)
     assert t10_dip(fine, "L02") == pytest.approx(t10_dip(base, "L02"), rel=0.01)
+
+
+# ----------------------------------------------------------------------------- T08
+
+BIT_DEPTH_ERROR, BIT_NON_DRILLING, BIT_REENTRY, BIT_SATURATED = 2, 4, 8, 16
+
+
+def test_t08_a_frozen_channel_is_found_by_the_logger() -> None:
+    result = experiment("T08_sensor_faults")
+    events = result.log["event"]
+    frozen = events[events["type"] == "value_frozen"]
+    assert list(frozen["result"]) == ["rpm"]  # the saturated channel is not frozen
+    event = frozen.iloc[0]
+    assert event["source"] == "logger"
+    assert event["md_start_m"] == pytest.approx(0.5, abs=5e-3)
+    assert event["t_end_s"] - event["t_start_s"] == pytest.approx(5.0, abs=0.25)
+    sample = result.log["sample"]
+    during = sample[sample["t_s"].between(event["t_start_s"], event["t_end_s"] - 0.05)]
+    assert during["rpm"].nunique() == 1
+    # Everywhere else the noise moves it: no other long run of one value.
+    other = sample[~sample["t_s"].between(event["t_start_s"], event["t_end_s"])]["rpm"]
+    runs = other.groupby((other != other.shift()).cumsum()).size()
+    assert runs.max() <= 4
+    # The cause is on the truth side only.
+    truth = result.truth["event_truth"]
+    fault = truth[(truth["type"] == "sensor_fault") & (truth["cause"] == "frozen")].iloc[0]
+    assert fault["channel"] == "rpm"
+    assert fault["md_start_m"] == pytest.approx(0.5, abs=1e-3)
+    # The true head speed kept moving while the channel stood still.
+    key = ["hole_id", "pass_id", "t_s", "seq"]
+    true = during.merge(result.truth["sample_truth"], on=key)["rot_speed_true_rad_s"]
+    assert true.nunique() > 1
+
+
+def test_t08_a_saturated_pressure_blanks_the_derived_values() -> None:
+    result = experiment("T08_sensor_faults")
+    both = view(result)
+    top = result.rig_configs[0].sensors["p_rot_in"].range[1]
+    assert top == 6.9e6
+    cut = both[(both["quality"] & BIT_SATURATED) > 0]
+    assert cut["from_md_m"].min() >= 1.2
+    assert cut["to_md_m"].max() <= 1.8 + 1e-9
+    assert len(cut) >= 6
+    assert (cut["qfrac_saturated"] > 0).all()
+    full = cut[cut["qfrac_saturated"] == 1.0]
+    assert len(full) >= 4
+    assert (full["p_rot_in"] == top).all()
+    assert full["torque_bit_Nm"].isna().all()
+    assert cut["se_MPa"].isna().all()
+    # The true torque is above what the cut pressure would give.
+    free = both[both["from_md_m"].between(0.6, 1.0)]
+    assert full["torque_bit_true_Nm"].min() > free["torque_bit_true_Nm"].max()
+    # Specific energy is finite or blank everywhere, never infinite.
+    se = both["se_MPa"].to_numpy()
+    assert np.all(np.isfinite(se) | np.isnan(se))
+    assert np.isfinite(both[(both["quality"] & BIT_SATURATED) == 0]["se_MPa"]).all()
+
+
+def test_t08_a_depth_jump_does_not_move_the_trusted_bottom() -> None:
+    result = experiment("T08_sensor_faults")
+    key = ["hole_id", "pass_id", "t_s", "seq"]
+    table = result.log["sample"].merge(result.truth["sample_truth"], on=key)
+    events = result.log["event"]
+    jump = events[events["type"] == "depth_jump"].iloc[0]
+    assert jump["source"] == "logger"
+    assert jump["md_start_m"] == pytest.approx(2.4, abs=5e-3)
+    assert jump["t_end_s"] - jump["t_start_s"] == pytest.approx(5.0, abs=0.15)
+    flagged = table[(table["quality"] & BIT_DEPTH_ERROR) > 0]
+    assert len(flagged) == pytest.approx(50, abs=1)
+    # The sensor reads half a metre more; the trusted bottom follows the bit.
+    assert (flagged["md_m"] - flagged["x_bit_m"]).to_numpy() == pytest.approx(0.5, abs=1e-3)
+    drilling = table[table["state"] == "DRILL"]
+    assert (drilling["bottom_m"] - drilling["x_bit_m"]).abs().max() < 2e-3
+    steps = table["bottom_m"].diff().dropna()
+    assert steps.min() >= 0.0
+    assert steps.max() < 0.01
+    assert table["bottom_m"].max() == pytest.approx(3.0, abs=1e-3)
+    assert table["md_m"].max() > 2.9  # the jump is in the time log as it was read
+    # Quality bit 2 on the depth intervals of the jump, and nowhere else.
+    interval = result.interval
+    marked = interval[(interval["quality"] & BIT_DEPTH_ERROR) > 0]
+    assert marked["from_md_m"].min() == pytest.approx(2.4)
+    assert marked["to_md_m"].max() <= 2.55 + 1e-9
+    assert interval["new_length_m"].sum() == pytest.approx(3.0, abs=1e-3)
+    truth = result.truth["event_truth"]
+    fault = truth[(truth["type"] == "sensor_fault") & (truth["cause"] == "depth_jump")].iloc[0]
+    assert (fault["channel"], fault["magnitude"]) == ("md_m", 0.5)
+
+
+def test_t08_the_checker_finds_the_jump_as_a_warning(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from mwd_sim.cli import app
+
+    runner = CliRunner()
+    scenario = str(EXPERIMENT_DIR / "T08_sensor_faults.yaml")
+    out = tmp_path / "t08"
+    made = runner.invoke(app, ["run", scenario, "--out", str(out), "--no-plots"])
+    assert made.exit_code == 0, made.output
+    checked = runner.invoke(app, ["check", str(out)])
+    assert checked.exit_code == 0, checked.output
+    assert "depth_jump warning" in " ".join(checked.output.split())
+    assert "0 error(s)" in checked.output
+    assert "quality column: 0 rows differ" in checked.output
+
+
+# ----------------------------------------------------------------------------- T11
+
+
+def test_t11_the_second_pass_only_adds_the_last_decimetre() -> None:
+    result = experiment("T11_reentry")
+    interval = result.interval
+    first = interval[interval["pass_id"] == 1]
+    second = interval[interval["pass_id"] == 2]
+    resolution = result.rig_configs[0].sensors["md_m"].resolution
+    # The controller acts once per period: the first pass ends within two counts of
+    # the depth sensor of the depth that was asked for.
+    assert first["new_length_m"].sum() == pytest.approx(2.0, abs=2 * resolution)
+    assert second["new_length_m"].sum() == pytest.approx(0.1, abs=2 * resolution)
+    assert interval["new_length_m"].sum() == pytest.approx(2.1, abs=1e-9)
+    again = second[second["to_md_m"] <= 2.0 + 1e-9]
+    assert list(np.round(again["from_md_m"], 6)) == list(np.round(np.arange(20) * 0.1, 6))
+    assert (again["new_length_m"] == 0.0).all()
+    assert ((again["quality"] & BIT_REENTRY) > 0).all()
+    assert ((again["quality"] & BIT_NON_DRILLING) > 0).all()
+    assert (again["qfrac_reentry"] == 1.0).all()
+    assert (again["t_valid_s"] == 0.0).all()
+    assert (again["rop_m_s"] == 0.0).all()
+    assert again["se_MPa"].isna().all()
+    assert (again["state_main"] == "REENTRY").all()
+    assert ((first["quality"] & BIT_REENTRY) == 0).all()
+    last = second[second["from_md_m"] >= 2.0 - 1e-9].iloc[0]
+    assert last["new_length_m"] > 0.099
+    assert np.isfinite(last["se_MPa"])
+    # The truth side: no rock was broken on the way back in.
+    truth = result.interval_truth
+    assert truth[truth["pass_id"] == 2]["rock_length_m"].iloc[:20].sum() == 0.0
+    assert truth["rock_length_m"].sum() == pytest.approx(2.1, abs=2e-3)
+    assert result.log["hole"]["end_reason"].iloc[0] == "planned_depth"
+
+
+def test_t11_the_work_of_the_reentry_is_kept_apart() -> None:
+    result = experiment("T11_reentry")
+    rig = result.rig_configs[0]
+    interval, sample = result.interval, result.log["sample"]
+    again = interval[(interval["pass_id"] == 2) & (interval["to_md_m"] <= 2.0 + 1e-9)]
+    assert (again[["work_axial_J", "work_rot_J", "work_impact_J"]] == 0.0).all().all()
+    # The work of every re-entry sample from the measured channels (eqs. H1, W5).
+    moving = sample[sample["state"] == "REENTRY"]
+    period_s = 1.0 / rig.logger.time_rate_hz
+    torque = (moving["p_rot_in"] - moving["p_rot_out"]) * rig.nominal.rotation.torque_per_pa
+    torque -= rig.nominal_dyn.idle_torque_nm
+    work_rot = (torque * moving["rpm"] * 2.0 * np.pi / 60.0 * period_s).sum()
+    assert (moving["p_perc"] == 0.0).all()  # no percussion on the way in
+    assert work_rot > 0.0
+    assert again["work_lost_J"].sum() == pytest.approx(work_rot, rel=1e-9)
+    # No lost work in the first pass.
+    assert (interval[interval["pass_id"] == 1]["work_lost_J"] == 0.0).all()
+    # The time of the re-entry is total time, not valid time.
+    assert again["t_total_s"].sum() == pytest.approx(len(moving) * period_s, abs=1e-9)
+
+
+def test_t11_states_and_passes_in_the_time_log() -> None:
+    result = experiment("T11_reentry")
+    key = ["hole_id", "pass_id", "t_s", "seq"]
+    table = result.log["sample"].merge(result.truth["sample_truth"], on=key)
+    order = table["state"].loc[table["state"].shift() != table["state"]].tolist()
+    assert order == ["APPROACH", "DRILL", "POSITION", "REENTRY", "DRILL", "END"]
+    assert list(table.groupby("state", sort=False)["pass_id"].first()) == [1, 1, 1, 2, 2]
+    assert table["pass_id"].is_monotonic_increasing
+    rig = result.rig_configs[0]
+    back = table[table["state"] == "POSITION"].iloc[2:-1]
+    speed = -np.diff(back["x_bit_m"]) * rig.logger.time_rate_hz
+    assert speed == pytest.approx(rig.actual_dyn.retract_speed_m_s, rel=1e-6)
+    moving = table[table["state"] == "REENTRY"].iloc[1:-1]
+    speed = np.diff(moving["x_bit_m"]) * rig.logger.time_rate_hz
+    assert speed == pytest.approx(rig.actual_dyn.approach_speed_m_s, rel=1e-6)
+    # Nothing touches the bit and the bottom stays until the bit is back on it.
+    away = table[table["state"].isin(["POSITION", "REENTRY"])].iloc[1:-1]
+    assert (away["wob_true_N"] == 0.0).all()
+    assert away["h_bottom_m"].nunique() == 1
+    assert away["bottom_m"].nunique() == 1
+    assert (away["rpm"] > 100).all()  # rotation and flushing stay on
+    assert (away["water_q"] > 0).all()
+    assert ((moving["quality"] & BIT_REENTRY) > 0).all()
+    assert ((back["quality"] & BIT_REENTRY) == 0).all()
+    event = result.log["event"]
+    event = event[event["type"] == "reentry"].iloc[0]
+    assert (event["source"], event["result"], event["pass_id"]) == ("operator", "done", 2)
+    assert event["md_start_m"] == pytest.approx(2.0, abs=1e-3)
+    assert event["t_end_s"] - event["t_start_s"] == pytest.approx(len(away) / 10, abs=0.5)

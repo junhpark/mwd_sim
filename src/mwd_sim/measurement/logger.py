@@ -161,6 +161,44 @@ def depth_jump_flags(md_m: np.ndarray, step_limit_m: float, resolution_m: float)
     return np.array([tracker.update(float(md), False) for md in md_m], dtype=bool)
 
 
+class RepeatDetector:
+    """Logger rule for a frozen channel (docs/DATA_CONTRACT.md §3.6, ``value_frozen``):
+    a channel with noise shows the same value ``n_samples`` samples in a row.
+
+    A channel counts as noisy at a value if its noise spread there is larger than its
+    resolution; a value that the quantization alone would repeat (zero, a coarse
+    resolution) is never frozen. Blank values end a run.
+    """
+
+    __slots__ = ("noise_cv", "resolution", "n_repeats", "last", "count", "t_start_s", "md_start_m")
+
+    def __init__(
+        self, noise_cv: Sequence[float], resolution: Sequence[float], n_samples: int
+    ) -> None:
+        n = len(noise_cv)
+        self.noise_cv, self.resolution = list(noise_cv), list(resolution)
+        self.n_repeats = max(1, n_samples - 1)
+        self.last = [float("nan")] * n
+        self.count = [0] * n
+        self.t_start_s = [0.0] * n
+        self.md_start_m = [0.0] * n
+
+    def update(self, values: Sequence[float], t_s: float, md_m: float) -> None:
+        """Take the values of one sample, written at ``t_s`` with the bottom at ``md_m``."""
+        last, count = self.last, self.count
+        for i, value in enumerate(values):
+            if value == last[i] and self.noise_cv[i] * abs(value) > self.resolution[i]:
+                count[i] += 1
+            else:
+                count[i] = 0
+                last[i] = value
+                self.t_start_s[i] = t_s
+                self.md_start_m[i] = md_m
+
+    def frozen(self, i: int) -> bool:
+        return self.count[i] >= self.n_repeats
+
+
 class IntervalRow:
     """Sums of one depth interval while samples are added to it."""
 

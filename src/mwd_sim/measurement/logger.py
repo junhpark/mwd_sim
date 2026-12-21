@@ -227,10 +227,13 @@ class IntervalRow:
         return float("nan") if self.work_missing[j] else self.work_j[j]
 
     def bit_fraction(self, bit: int) -> float:
-        """Share of the interval under a quality bit: by new length, by time where
-        nothing was drilled."""
+        """Share of the interval under a quality bit: by new length; by time where the
+        bit only showed while nothing was drilled, so that a bit of the quality word
+        always has a share above zero."""
         if self.new_length_m > 0.0:
-            return min(1.0, self.bit_length_m.get(bit, 0.0) / self.new_length_m)
+            share = self.bit_length_m.get(bit, 0.0) / self.new_length_m
+            if share > 0.0:
+                return min(1.0, share)
         if self.t_total_s > 0.0:
             return min(1.0, self.bit_time_s.get(bit, 0.0) / self.t_total_s)
         return 0.0
@@ -267,9 +270,13 @@ class DepthAggregator:
         n_truth: int = 0,
         bits: tuple[int, ...] = (),
         on_interval: Callable[[IntervalRow], None] | None = None,
+        n_counted: int | None = None,
     ) -> None:
+        """``n_counted``: how many of the first values of a sample are measured
+        channels, counted for the share of blank values (all of them by default)."""
         self.interval_m = interval_m
         self.length_m = length_m
+        self.n_counted = n_channels if n_counted is None else n_counted
         self.last_index = max(0, math.ceil(length_m / interval_m - 1e-9) - 1)
         self._shape = (n_channels, n_work, n_states, n_truth)
         self.bits = bits
@@ -368,8 +375,10 @@ class DepthAggregator:
                 row.truth[j] += share * value
             if final:
                 row.n_samples += 1
-                row.n_values += len(values)
-                row.n_missing += sum(1 for value in values if value != value)
+                row.n_values += self.n_counted
+                for i in range(self.n_counted):
+                    if values[i] != values[i]:
+                        row.n_missing += 1
                 return
             position = edge
             k += 1

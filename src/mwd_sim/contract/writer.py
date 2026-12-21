@@ -88,6 +88,8 @@ def rig_config_document(rig: RigConfig, installed: list[str]) -> dict[str, Any]:
     if rig.method == "DTH":
         # The hammer performance of a DTH configuration is an assumed table: truth only.
         nominal["impact"] = None
+    if rig.nominal_dyn is not None:
+        nominal["time_domain"] = asdict(rig.nominal_dyn)
     return _plain(
         {
             "config_id": rig.config_id,
@@ -127,6 +129,11 @@ def rig_truth_document(rigs: list[RigConfig]) -> dict[str, Any]:
             if entry is None or entry.simple_v0 is None
             else entry.simple_v0.model_dump(mode="json"),
         }
+        if rig.actual_dyn is not None:
+            # Time-domain engine only: actual dynamics and the generic coefficients of the
+            # controller and the logger (assumed, docs/PHYSICS.md section 14).
+            out[rig.config_id]["actual"]["time_domain"] = asdict(rig.actual_dyn)
+            out[rig.config_id]["control"] = dict(rig.tuning)
     return _plain(out)
 
 

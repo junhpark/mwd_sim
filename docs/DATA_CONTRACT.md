@@ -173,7 +173,9 @@
 
 - 깊이 로그는 로거가 시간 표본에서 만든다. 구간 경계를 가로지르는 표본은 `bottom_m`의 선형 이동을 가정해 나눈다([PHYSICS.md](PHYSICS.md) §11.3).
 - `new_length_m`은 `bottom_m`이 늘어난 길이다. 로거는 개구나 공동을 건너는 자유 전진을 굴진과 구분하지 못하므로 그 길이도 여기에 들어간다. 그 구간은 천공속도가 이송 속도 상한까지 오르고 피드 압력이 떨어진 것으로 기록된다. 실제로 암반을 깬 길이는 정답 자료의 `rock_length_m`에 있다.
-- `t_valid_s`는 신규 심도가 느는 상태(`COLLAR`, `DRILL`, `LIMIT`)에서 공저가 전진한 시간, `t_total_s`는 그 구간에 머문 전체 시간이다.
+- `t_valid_s`는 신규 심도가 느는 상태(`COLLAR`, `DRILL`, `LIMIT`)에서 공저가 전진한 시간, `t_total_s`는 그 구간에 머문 전체 시간이다. 표본은 그 상태에 있고 `bottom_m`이 마지막으로 늘어난 뒤 1 s(설정판의 `valid_hold_s`, 가정값)가 지나지 않았으면 굴진 중으로 본다. 심도 분해능보다 느린 굴진에서 표본마다 유효와 비유효가 번갈아 나오지 않게 하려는 규칙이다.
+- 접근(`APPROACH`)과 종료(`END`) 표본은 `sample`에만 있고 깊이 로그에 넣지 않는다.
+- 로거의 심도는 비트 위치다. 비트는 접촉 변형(축력 / 접촉 강성, 수 mm)만큼 실제 공저보다 앞서 있으므로, 공이 계획 심도에서 끝났을 때 정답 자료의 `rock_length_m` 합은 그만큼 짧다. `from_md_m`, `to_md_m`은 준정적 엔진과 같은 값이다.
 - 채널 평균은 신규 굴진 길이로 가중한다. 신규 굴진이 없는 구간(재진입 통과 등)은 시간으로 가중한다.
 - 구간 일은 표본마다의 일(환산 축력 × 신규 길이, 환산 토크 × 회전 각, 착암기 쪽 타격 에너지 × 타격 수)을 더한 값이다. 신규 굴진이 없는 표본의 일은 `work_lost_J`에 더한다.
 - 재진입 통과는 `pass_id`를 올린 새 행으로 쓴다. 이미 뚫은 깊이의 행은 `new_length_m`이 0이고 품질 비트 8이 선다.
@@ -230,6 +232,8 @@
 
 시간 영역 엔진이 더하는 정답 자료(Phase 3):
 
+- `rig_truth.yaml`의 `actual.time_domain`에 실제 동특성 값(이동 질량, 접촉 강성과 감쇠비, 피드 시상수, 접근·후퇴 속도)을, `control`에 제어기와 로거의 계수를 적는다. 공칭 동특성 값은 `rig_config`의 `nominal.time_domain`에 출처와 함께 있다. 준정적 엔진의 문서에는 이 항목이 없다.
+- `interval_truth.csv`의 구간 평균은 표본마다 로거의 신규 길이로 가중한다(신규 길이가 없으면 시간). 접촉이 끊긴 구간의 `wob_true_N`은 0이다.
 - `interval_truth.csv`에 `rock_length_m`(구간에서 실제로 암반을 깬 길이), `dp_hammer_Pa`(DTH 해머의 유효 차압), `u_return_m_s`(귀환 유속)를 더한다. 해당하지 않는 방식의 열은 쓰지 않는다. `rop_true_m_s`와 `se_true_MPa`는 `rock_length_m`과 그 체적으로 계산한다.
 - `sample_truth.csv`의 열: `hole_id`, `pass_id`, `t_s`, `seq`, `x_bit_m`(실제 비트 위치), `h_bottom_m`(실제 공저), `wob_true_N`, `torque_bit_true_Nm`, `torque_head_true_Nm`, `rot_speed_true_rad_s`, `rop_true_m_s`, `e_abs_J`, `eta_contact`, `eta_clear`, `m_cut_kg`, `wear_w`, `dp_hammer_Pa`, `state_true`. 값은 표본 시각의 순간값이다. `sample.csv`를 쓰는 설정판에만 쓴다.
 - `survey_truth.csv`: 궤적 편차를 켰을 때의 실제 궤적. 열은 `survey`와 같고 `version`이 없다.

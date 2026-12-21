@@ -38,6 +38,24 @@ TH:
     k_w: 1.0                     # eq. C4
     e_ref_mj: 150.0
     k_eta: 1.0                   # eq. C5
+  time_domain:                   # used by the time-domain engine only (docs/PHASE3.md)
+    feed:
+      moving_mass_kg: 250.0       # carriage, drifter or rotary head, rods (eq. A6)
+      tau_s: 0.1                  # lag of the feed supply pressure (eq. H6)
+      approach_speed_m_per_min: 3.0
+      retract_speed_m_per_min: 6.0
+    contact:
+      stiffness_kn_per_mm: 10.0     # bit on the hole bottom (eq. A5)
+      damping_ratio: 1.0
+    sensors:                     # channels that only the time-domain engine records
+      md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+  # Coefficients of the simulated controller and logger (time-domain engine): generic
+  # simulation coefficients, not the settings of any real rig. A scenario replaces them
+  # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
+  control:
+    approach_distance_m: 0.10    # the bit starts this far above the collar
+    valid_hold_s: 1.0            # a sample without advance still counts as drilling time
+                                 # this long after the last advance (depth resolution)
 
 DTH:
   assumed: true
@@ -76,6 +94,24 @@ DTH:
     k_w: 1.0
     e_ref_mj: 600.0
     k_eta: 1.0
+  time_domain:                   # used by the time-domain engine only (docs/PHASE3.md)
+    feed:
+      moving_mass_kg: 1500.0       # carriage, drifter or rotary head, rods (eq. A6)
+      tau_s: 0.15                  # lag of the feed supply pressure (eq. H6)
+      approach_speed_m_per_min: 2.0
+      retract_speed_m_per_min: 5.0
+    contact:
+      stiffness_kn_per_mm: 30.0     # bit on the hole bottom (eq. A5)
+      damping_ratio: 1.0
+    sensors:                     # channels that only the time-domain engine records
+      md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+  # Coefficients of the simulated controller and logger (time-domain engine): generic
+  # simulation coefficients, not the settings of any real rig. A scenario replaces them
+  # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
+  control:
+    approach_distance_m: 0.10    # the bit starts this far above the collar
+    valid_hold_s: 1.0            # a sample without advance still counts as drilling time
+                                 # this long after the last advance (depth resolution)
 
 ROTARY:
   assumed: true
@@ -106,6 +142,24 @@ ROTARY:
     k_w: 1.0
     e_ref_mj: 5000.0
     k_eta: 1.0
+  time_domain:                   # used by the time-domain engine only (docs/PHASE3.md)
+    feed:
+      moving_mass_kg: 4000.0       # carriage, drifter or rotary head, rods (eq. A6)
+      tau_s: 0.15                  # lag of the feed supply pressure (eq. H6)
+      approach_speed_m_per_min: 2.0
+      retract_speed_m_per_min: 5.0
+    contact:
+      stiffness_kn_per_mm: 50.0     # bit on the hole bottom (eq. A5)
+      damping_ratio: 1.0
+    sensors:                     # channels that only the time-domain engine records
+      md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+  # Coefficients of the simulated controller and logger (time-domain engine): generic
+  # simulation coefficients, not the settings of any real rig. A scenario replaces them
+  # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
+  control:
+    approach_distance_m: 0.10    # the bit starts this far above the collar
+    valid_hold_s: 1.0            # a sample without advance still counts as drilling time
+                                 # this long after the last advance (depth resolution)
 
 # Sensor ranges and resolutions by channel, in the unit of data/channels.csv.
 sensors:

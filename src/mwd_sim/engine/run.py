@@ -70,6 +70,7 @@ class ConfigState:
     run_t_start_s: float = 0.0
     run_hole_first: str | None = None
     run_hole_last: str | None = None
+    seq: int = 0  # last sequence number of the time log
 
     @property
     def run_id(self) -> str:
@@ -230,12 +231,17 @@ def rig_config_table(rigs: list[RigConfig]) -> pd.DataFrame:
 
 
 def apply_quality(
-    interval: pd.DataFrame, rigs: list[RigConfig], surveyed_holes: set[str]
+    interval: pd.DataFrame,
+    rigs: list[RigConfig],
+    surveyed_holes: set[str],
+    from_samples: bool = False,
 ) -> pd.DataFrame:
     """Fill ``quality`` and the ``qfrac_*`` columns of a depth log.
 
     Bits 4, 16, 256 and 1024 follow from the measured columns (the checker uses the
     same rules); bits 32 and 128 come from the engine and are already in the frame.
+    With ``from_samples`` the saturation (bit 16) was judged sample by sample by the
+    logger of the time-domain engine and is in the frame as well.
     """
     frame = interval.copy()
     measured = [name for name in ch.MEASURED_ORDER if name in frame.columns]
@@ -249,6 +255,8 @@ def apply_quality(
         int(bit.LONG_GAP): q.long_gap(frame, measured).astype(float),
         int(bit.POSITION_UNCERTAIN): q.position_uncertain(frame, surveyed_holes).astype(float),
     }
+    if from_samples:
+        del fractions[int(bit.SATURATED)]
     for value in q.LOGGER_BITS:
         column = q.qfrac_column(value)
         if value in fractions:
@@ -268,9 +276,9 @@ def _hole_engine(kind: str) -> Any:
         from mwd_sim.engine.quasi_static import simulate_hole
 
         return simulate_hole
-    raise NotImplementedError(
-        f"engine.kind '{kind}' is not implemented yet (docs/PHASE3.md, work item 3)"
-    )
+    from mwd_sim.engine import time_domain
+
+    return time_domain.simulate_hole
 
 
 def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
@@ -305,6 +313,8 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
     times: dict[str, tuple[float, float]] = {}
     reasons: dict[str, str] = {}
     all_steps: dict[str, Any] = {}
+    samples: list[pd.DataFrame] = []
+    sample_truths: list[pd.DataFrame] = []
     wear = cfg.effects.bit_wear
     for rig_index, rig in enumerate(rigs):
         model = make_model(rig, cfg)
@@ -327,6 +337,9 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
             truth_events.extend(out.truth_events)
             times[hole.hole_id] = (out.t_start_s, out.t_end_s)
             reasons[hole.hole_id] = out.end_reason
+            if out.sample is not None and out.sample_truth is not None:
+                samples.append(out.sample)
+                sample_truths.append(out.sample_truth)
             if keep_steps:
                 all_steps[hole.hole_id] = out.steps
             # A worn bit is replaced before the next hole (docs/v0/PHYSICS.md §5.2).
@@ -354,7 +367,9 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
     survey = plan_survey(holes)
     interval = pd.concat(intervals, ignore_index=True) if intervals else pd.DataFrame()
     if len(interval):
-        interval = apply_quality(interval, rigs, set(survey["hole_id"]))
+        interval = apply_quality(
+            interval, rigs, set(survey["hole_id"]), from_samples=cfg.engine.time_domain
+        )
     event = pd.DataFrame(events)
     event.insert(0, "event_id", np.arange(1, len(event) + 1))
     event_truth = pd.DataFrame(truth_events)
@@ -381,6 +396,9 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
         "event_truth": event_truth,
         "tool_truth": pd.DataFrame(run_truths),
     }
+    if samples:
+        log["sample"] = pd.concat(samples, ignore_index=True)
+        truth["sample_truth"] = pd.concat(sample_truths, ignore_index=True)
     return RunResult(
         scenario=cfg,
         grid=grid,

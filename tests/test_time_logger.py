@@ -130,7 +130,9 @@ def test_non_drilling_time_work_and_blank_values() -> None:
     assert row.channel_mean(0) == pytest.approx(1.0)
     assert row.n_missing == 1
     assert row.quality == 16
-    assert row.bit_fraction(16) == 0.0  # no new length under the bit
+    # No new length under the bit: its share is the share of the time, so that a bit
+    # of the quality word never has a share of zero.
+    assert row.bit_fraction(16) == pytest.approx(0.5)
     # A work that cannot be derived in a drilling sample blanks the interval work.
     (row,) = aggregate([{**samples[0], "work_j": (NAN,)}, samples[2]])
     assert np.isnan(row.work(0))

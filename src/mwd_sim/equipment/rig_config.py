@@ -120,6 +120,19 @@ class Mechanism:
     wear: WearSpec
 
 
+@dataclass(frozen=True)
+class Dynamics:
+    """Values that only the time-domain engine uses (docs/PHASE3.md, design 7). All of
+    them are assumptions of a configuration."""
+
+    moving_mass_kg: float  # eq. A6
+    feed_tau_s: float  # eq. H6
+    approach_speed_m_s: float
+    retract_speed_m_s: float
+    contact_stiffness_n_per_m: float  # eq. A5
+    contact_damping_ratio: float
+
+
 # --------------------------------------------------------------------------- limits
 
 
@@ -200,6 +213,14 @@ class RigConfig:
     logger: LoggerSpec
     provenance: dict[str, dict[str, Any]] = field(default_factory=dict)  # value -> source, assumed
     entry: EquipmentEntry | None = None
+    # Time-domain engine only: None in a quasi-static run.
+    nominal_dyn: Dynamics | None = None
+    actual_dyn: Dynamics | None = None
+    tuning: dict[str, float] = field(default_factory=dict)  # controller and logger coefficients
+
+    @property
+    def time_domain(self) -> bool:
+        return self.nominal_dyn is not None
 
     @property
     def kind(self) -> Literal["rotary", "percussive"]:
@@ -225,14 +246,16 @@ def assumed_defaults() -> dict[str, Any]:
 
 
 def _merged_values(
-    method: Method, entry: EquipmentEntry, profile: EquipmentProfile | None
+    method: Method, entry: EquipmentEntry, profile: EquipmentProfile | None, time_domain: bool
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Nominal values, actual values and provenance by ``group.name``."""
+    """Nominal values, actual values and provenance by ``group.name``. The values of
+    the time-domain engine are merged in only for that engine."""
     defaults = assumed_defaults()[method]
+    time_defaults = defaults.get("time_domain", {}) if time_domain else {}
     nominal: dict[str, dict[str, Any]] = {}
     provenance: dict[str, dict[str, Any]] = {}
     for group in MechanismValues.model_fields:
-        nominal[group] = dict(defaults.get(group, {}))
+        nominal[group] = {**defaults.get(group, {}), **time_defaults.get(group, {})}
         for name in nominal[group]:
             provenance[f"{group}.{name}"] = {"source": ASSUMED_SOURCE, "assumed": True}
     if profile is not None and method != "ROTARY":
@@ -327,6 +350,18 @@ def _mechanism(
         ),
         impact=impact_spec,
         wear=WearSpec(k_w=wear["k_w"], e_ref_j=wear["e_ref_mj"] * 1.0e6, k_eta=wear["k_eta"]),
+    )
+
+
+def _dynamics(values: dict[str, dict[str, Any]]) -> Dynamics:
+    feed, contact = values["feed"], values["contact"]
+    return Dynamics(
+        moving_mass_kg=feed["moving_mass_kg"],
+        feed_tau_s=feed["tau_s"],
+        approach_speed_m_s=float(units.m_per_min_to_m_per_s(feed["approach_speed_m_per_min"])),
+        retract_speed_m_s=float(units.m_per_min_to_m_per_s(feed["retract_speed_m_per_min"])),
+        contact_stiffness_n_per_m=float(units.kn_to_n(contact["stiffness_kn_per_mm"])) * 1.0e3,
+        contact_damping_ratio=contact["damping_ratio"],
     )
 
 
@@ -434,7 +469,8 @@ def resolve_rig_config(
     bit_d_m = float(units.mm_to_m(entry.tool.bit_d_mm))
     _check_hole_diameter(bit_d_m, profile, tool)
 
-    nominal_values, actual_values, provenance = _merged_values(method, entry, profile)
+    time_domain = time_rate_hz is not None
+    nominal_values, actual_values, provenance = _merged_values(method, entry, profile, time_domain)
     # simple_v0 carries its own hammer coefficients (eq. P1) and needs no rated point.
     nominal = _mechanism(nominal_values, entry, require_impact=model == "kit_v1")
     actual = _mechanism(actual_values, entry, require_impact=model == "kit_v1")
@@ -544,7 +580,20 @@ def resolve_rig_config(
         feed_speed_max_m_s=feed_speed_max,
     )
 
-    sensor_defaults = assumed_defaults()["sensors"]
+    sensor_defaults = dict(assumed_defaults()["sensors"])
+    nominal_dyn = actual_dyn = None
+    tuning: dict[str, float] = {}
+    if time_domain:
+        sensor_defaults |= assumed_defaults()[method]["time_domain"]["sensors"]
+        nominal_dyn, actual_dyn = _dynamics(nominal_values), _dynamics(actual_values)
+        for name in ("approach_speed_m_s", "retract_speed_m_s"):
+            if getattr(nominal_dyn, name) > feed_speed_max * (1 + _REL_TOL):
+                raise EquipmentError(
+                    f"assumed.feed.{name.replace('_m_s', '_m_per_min')} "
+                    f"({getattr(nominal_dyn, name) * 60:g} m/min) is above the feed speed "
+                    f"limit ({feed_speed_max * 60:g} m/min)"
+                )
+        tuning = {k: float(v) for k, v in assumed_defaults()[method]["control"].items()}
     unknown = sorted(set(entry.sensors.gain) - set(sensor_defaults))
     if unknown:
         valid = sorted(k for k in sensor_defaults if k != "assumed")
@@ -584,4 +633,7 @@ def resolve_rig_config(
         ),
         provenance=provenance,
         entry=entry,
+        nominal_dyn=nominal_dyn,
+        actual_dyn=actual_dyn,
+        tuning=tuning,
     )

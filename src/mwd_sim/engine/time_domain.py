@@ -1,0 +1,1030 @@
+"""Time-domain engine (L1): one hole as a loop over time (docs/ARCHITECTURE.md §5,
+docs/PHASE3.md).
+
+- :class:`HolePlan` holds everything that is known before the first step: the rock
+  along the hole axis as lists indexed by depth, the openings, the commands by depth.
+- :class:`HoleRun` owns the state of a hole and advances it with
+  :meth:`HoleRun.advance`. A batch run calls it until the hole is done.
+- The physics of one step is :func:`mwd_sim.engine.step.step`; this module adds the
+  controller, the logger and the tables of the data contract.
+
+The controller and the logger read measured values only. The engine writes what only
+the simulator knows into the truth tables.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from math import cos, pi, radians
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from mwd_sim import units
+from mwd_sim.config import Scenario
+from mwd_sim.data import load_table
+from mwd_sim.drilling.pattern import Hole
+from mwd_sim.engine import effects as fx
+from mwd_sim.engine import step as st
+from mwd_sim.engine.controls import control_names, generate_controls
+from mwd_sim.engine.quasi_static import _geology_events, _injected_efficiency, _runs
+from mwd_sim.engine.run import PASS_ID, ConfigState, HoleOutput, HoleRngs
+from mwd_sim.equipment.rig_config import RigConfig
+from mwd_sim.geology.grid import RockGrid, RockSamples
+from mwd_sim.interaction import InteractionModel
+from mwd_sim.interaction.energy import se_bin_pa
+from mwd_sim.interaction.kernel import PERCUSSIVE, ROTARY
+from mwd_sim.interaction.rock_map import RockCoefficients, map_coefficients
+from mwd_sim.measurement import channels as ch
+from mwd_sim.measurement import quality as q
+from mwd_sim.measurement.logger import (
+    DepthAggregator,
+    DepthTracker,
+    IntervalRow,
+    RecordGroups,
+    depth_step_limit_m,
+)
+from mwd_sim.mechanics import axial, impact
+
+# Operating states (data/states.csv). The index is what the loop and the tables use.
+STATES: tuple[str, ...] = tuple(row["state"] for row in load_table("states"))
+NEW_DEPTH_STATES: frozenset[str] = frozenset(
+    row["state"] for row in load_table("states") if row["new_depth"] == "yes"
+)
+(
+    POSITION,
+    APPROACH,
+    COLLAR,
+    DRILL,
+    LIMIT,
+    ANTI_JAM,
+    ROD_CHANGE,
+    REENTRY,
+    REAM,
+    FLUSH_ONLY,
+    STOP,
+    FAULT,
+    END,
+) = range(len(STATES))
+_NEW_DEPTH = tuple(name in NEW_DEPTH_STATES for name in STATES)
+# States whose samples are not part of the depth log: the bit is not at work in the hole.
+_OUT_OF_HOLE = (POSITION, APPROACH, END)
+
+# What the feed does in a step.
+MODE_DRIVE, MODE_HOLD = 0, 1
+
+_DEPTH_TOL_M = 1.0e-12
+_BITS = (int(q.QualityBit.DEPTH_ERROR), int(q.QualityBit.SATURATED),
+         int(q.QualityBit.CONTROL_INTERVENTION), int(q.QualityBit.REENTRY))  # fmt: skip
+
+# Accumulators over one sample period.
+(
+    A_FORCE,
+    A_TORQUE,
+    A_E_ABS,
+    A_ETA_CONTACT,
+    A_P_FEED,
+    A_OMEGA,
+    A_P_PERC,
+    A_FREQ,
+    A_ENERGY,  # energy at the bit while the bottom advances (J)
+    A_ROCK,  # rock broken (m)
+    A_TIME,  # time in which the bottom advanced (s)
+) = range(11)
+N_ACC = 11
+
+# Truth values of a sample that the depth aggregation averages (after the channels) ...
+TRUTH_MEANS = (
+    "wob_true_N",
+    "torque_bit_true_Nm",
+    "e_abs_J",
+    "eta_contact",
+    "eta_transfer",
+    "eta_wear",
+    "wear_w",
+)
+# ... and sums.
+TRUTH_SUMS = ("t_true_s", "rock_length_m", "energy_J")
+
+
+@dataclass(frozen=True)
+class HolePlan:
+    """What is known about a hole before the first step.
+
+    The hole axis is sampled every ``engine.dz_m`` like in the quasi-static engine
+    (same rock samples, same commands for the same seed). The loop reads the lists by
+    the index of the hole bottom.
+    """
+
+    hole: Hole
+    length_m: float
+    dz_m: float
+    rock: RockSamples
+    coefficients: RockCoefficients
+    edges_m: list[float]  # n + 1 depths that bound the n pieces
+    rows: list[list[float]]  # rock and tool values of each piece (step.R_*)
+    p_feed_cmd_pa: list[float]  # feed supply pressure command by piece
+    omega_cmd_rad_s: list[float]
+    p_perc_cmd_pa: list[float]
+    m_eff_kg: list[float]  # mass below the force boundary with the bit in each piece
+    eta_transfer: list[float]
+    joints: np.ndarray  # rod connections made before each piece
+    gaps: list[tuple[float, float, str]]  # openings: start, end, cause
+    injected: np.ndarray  # injected tool efficiency by piece
+
+    @property
+    def n(self) -> int:
+        return len(self.rows)
+
+
+def build_plan(
+    hole: Hole,
+    grid: RockGrid,
+    rig: RigConfig,
+    model: InteractionModel,
+    cfg: Scenario,
+    rngs: HoleRngs,
+    operator_factors: dict[str, float] | None = None,
+) -> HolePlan:
+    """Sample the rock and the commands along a hole (array code shared with L0)."""
+    eff = cfg.effects
+    dz = cfg.engine.dz_m
+    n = max(1, round(hole.length_m / dz))
+    md = (np.arange(n) + 0.5) * dz
+    rock = grid.sample(hole.points(md), md)
+    coefficients = map_coefficients(
+        rock,
+        rig.bit_d_m,
+        model.rock_map,  # type: ignore[attr-defined]
+        model.unit_coefficients,  # type: ignore[attr-defined]
+    )
+    fracture = (
+        fx.fracture_pr_factor(rock.fracture_index, eff.fracture.pr_gain)
+        if eff.fracture.enabled
+        else np.ones(n)
+    )
+    injected = _injected_efficiency(cfg, rig.config_id, md)
+    rows = np.column_stack(
+        [
+            coefficients.f0_n,
+            coefficients.f_ref_n,
+            coefficients.k_cut_pa,
+            coefficients.s_break_pa,
+            coefficients.e_threshold_j,
+            coefficients.i_abr,
+            fracture,
+            injected,
+        ]
+    )
+
+    # Commands by depth: the same arrays, in the same random order, as L0.
+    setpoints = {name: rig.control[name] for name in control_names(rig.method, rig.control)}
+    commands = generate_controls(setpoints, md, dz, eff, rngs.controls, operator_factors)
+    if "feed_force_n" in commands:
+        nominal = rig.nominal.feed
+        f_cyl = axial.cylinder_force_for_feed_n(
+            commands["feed_force_n"], nominal.ratio, nominal.efficiency, nominal.loss_n
+        )
+        p_feed = axial.supply_pressure_pa(
+            f_cyl, nominal.return_pressure_pa, nominal.area_a_m2, nominal.area_b_m2
+        )
+    else:
+        p_feed = commands["feed_pressure_pa"]
+    p_perc = commands.get("percussion_pressure_pa", np.zeros(n))
+
+    mech = rig.actual
+    string = mech.string
+    joints = axial.rod_joints(md, string.first_rod_length_m, string.rod_length_m)
+    m_eff = ch.string_mass_kg(mech, 1 + joints, md)
+    rod_length = axial.string_length_m(
+        1 + joints, string.first_rod_length_m, string.rod_length_m, md
+    )
+    eta_transfer = (
+        np.ones(n)
+        if rig.method == "ROTARY"
+        else impact.transfer_efficiency(
+            rig.method, rod_length, joints, string.attenuation_per_m, string.joint_efficiency
+        )
+    )
+    gaps: list[tuple[float, float, str]] = []
+    if eff.void.enabled:
+        gaps = [(a * dz, b * dz, "void") for a, b in _runs(rock.is_void.astype(bool))]
+    return HolePlan(
+        hole=hole,
+        length_m=n * dz,
+        dz_m=dz,
+        rock=rock,
+        coefficients=coefficients,
+        edges_m=[float(k * dz) for k in range(n + 1)],
+        rows=rows.tolist(),
+        p_feed_cmd_pa=np.asarray(p_feed, dtype=float).tolist(),
+        omega_cmd_rad_s=commands["rot_speed_rad_s"].tolist(),
+        p_perc_cmd_pa=np.asarray(p_perc, dtype=float).tolist(),
+        m_eff_kg=np.asarray(m_eff, dtype=float).tolist(),
+        eta_transfer=np.asarray(eta_transfer, dtype=float).tolist(),
+        joints=joints,
+        gaps=gaps,
+        injected=injected,
+    )
+
+
+def hole_constants(
+    rig: RigConfig, model: InteractionModel, cfg: Scenario, hole: Hole
+) -> list[float]:
+    """Constants of :func:`mwd_sim.engine.step.step` for one hole (``step.C_*``)."""
+    mech, dyn = rig.actual, rig.actual_dyn
+    assert dyn is not None
+    feed = mech.feed
+    c = [0.0] * st.N_CONST
+    c[st.C_DT] = cfg.engine.dt_s
+    c[st.C_MASS] = dyn.moving_mass_kg
+    c[st.C_STIFFNESS] = dyn.contact_stiffness_n_per_m
+    c[st.C_DAMPING] = axial.contact_damping_n_s_per_m(
+        dyn.contact_stiffness_n_per_m, dyn.contact_damping_ratio, dyn.moving_mass_kg
+    )
+    c[st.C_AREA] = rig.bit_area_m2
+    c[st.C_BIT_D] = rig.bit_d_m
+    c[st.C_GRAVITY] = 0.0 if feed.includes_weight else units.G_M_S2 * cos(radians(hole.theta_deg))
+    c[st.C_DRAG] = mech.string.drag_n
+    c[st.C_AREA_A] = feed.area_a_m2
+    c[st.C_AREA_B] = feed.area_b_m2
+    c[st.C_RATIO_EFF] = feed.ratio * feed.efficiency
+    c[st.C_LOSS] = feed.loss_n
+    c[st.C_P_RETURN] = feed.return_pressure_pa
+    config = model.config  # type: ignore[attr-defined]
+    if rig.method == "ROTARY":
+        c[st.C_KIND] = ROTARY
+        c[st.C_D0] = config.d0_m
+        c[st.C_EXP_A] = config.a
+        c[st.C_SAT_B] = config.b
+        c[st.C_MU] = config.mu_roll
+    else:
+        spec = mech.impact
+        assert spec is not None
+        c[st.C_KIND] = PERCUSSIVE
+        c[st.C_MU] = config.mu_perc
+        c[st.C_E_RATED] = spec.energy_rated_j
+        c[st.C_F_RATED] = spec.freq_rated_hz
+        c[st.C_P_RATED] = spec.pressure_rated_pa
+        c[st.C_ETA_MAX] = spec.contact_eta_max
+        c[st.C_F_CONTACT_REF] = spec.contact_force_ref_n
+        c[st.C_S_OPT] = config.s_opt_frac * rig.bit_d_m if config.g_index else 0.0
+        c[st.C_SIGMA_S] = config.sigma_s_frac * rig.bit_d_m
+    wear = mech.wear
+    c[st.C_WEAR_RATE] = wear.k_w / wear.e_ref_j if cfg.effects.bit_wear.enabled else 0.0
+    c[st.C_K_ETA] = wear.k_eta
+    return c
+
+
+def measured_channels(rig: RigConfig) -> tuple[str, ...]:
+    """Measured channels of a method in the time-domain engine, in contract order."""
+    names = {"p_feed_A", "p_feed_B", "p_rot_in", "p_rot_out", "rpm"}
+    if rig.method == "TH":
+        names |= {"p_perc", "freq_hz"}
+    elif rig.method == "DTH":
+        names |= {"air_p"}
+    return tuple(name for name in ch.MEASURED_ORDER if name in names)
+
+
+@dataclass
+class _Event:
+    """An event of the controller that is still open."""
+
+    kind: str
+    t_start_s: float
+    md_start_m: float
+    result: str = ""
+
+
+@dataclass
+class HoleTotals:
+    """What a finished hole keeps for tests and reports."""
+
+    steps: int = 0
+    time_s: float = 0.0
+    energy_j: float = 0.0  # energy at the bit while the bottom advanced
+    rock_length_m: float = 0.0
+    bottom_true_m: float = 0.0
+    force_max_n: float = 0.0
+    extra: dict[str, float] = field(default_factory=dict)
+
+
+class HoleRun:
+    """One hole in the time domain. Call :meth:`advance` until :attr:`done`."""
+
+    def __init__(
+        self,
+        plan: HolePlan,
+        rig: RigConfig,
+        model: InteractionModel,
+        state: ConfigState,
+        cfg: Scenario,
+        rngs: HoleRngs,
+        on_sample: Callable[[dict[str, Any]], None] | None = None,
+        on_interval: Callable[[IntervalRow], None] | None = None,
+    ) -> None:
+        dyn = rig.actual_dyn
+        if dyn is None or rig.logger.time_rate_hz is None:
+            raise ValueError(f"equipment '{rig.config_id}' is not resolved for the time domain")
+        self.plan, self.rig, self.cfg, self.config_state = plan, rig, cfg, state
+        self.hole = plan.hole
+        self.rngs = rngs
+        self.on_sample = on_sample
+        eng, eff = cfg.engine, cfg.effects
+        self.dt = eng.dt_s
+        self.t0 = state.clock_s
+        self.n_control = round(eng.control_dt_s / eng.dt_s)
+        self.n_sample = round(1.0 / (rig.logger.time_rate_hz * eng.dt_s))
+        self.period_s = self.n_sample * self.dt
+        self.max_steps = int(eng.max_hole_time_s / eng.dt_s)
+        self.percussive = rig.method != "ROTARY"
+
+        # Physics.
+        self._c = hole_constants(rig, model, cfg, plan.hole)
+        self._s = [0.0] * st.N_STATE
+        self._s[st.S_X] = -rig.tuning["approach_distance_m"]
+        self._s[st.S_V] = dyn.approach_speed_m_s
+        self._s[st.S_WEAR] = state.wear_w
+        self._u = [0.0] * st.N_INPUT
+        self._u[st.U_ETA_CLEAR] = 1.0
+        self._o = [0.0] * st.N_OUTPUT
+        self._o[st.O_ETA_WEAR] = float(np.exp(-rig.actual.wear.k_eta * state.wear_w))
+        self._acc = [0.0] * N_ACC
+        self._piece = 0
+        self._gap = 0
+        self._in_flight: tuple[float, float, str] | None = None
+        self._v_feed_max = rig.limits.feed_speed_max_m_s
+        self._v_approach = dyn.approach_speed_m_s
+        self._limits = eff.limits.enabled
+        self._load_piece()
+
+        # Controller.
+        self.state = APPROACH
+        self.mode = MODE_DRIVE
+        self.pass_id = PASS_ID
+        self.rod_count = 1
+        self.done = False
+        self.end_reason = "planned_depth"
+        self._collar_m = eff.collar.length_m if eff.collar.enabled else 0.0
+        self._open: dict[str, _Event] = {}
+        self._events: list[dict[str, Any]] = []
+        self._truth_events: list[dict[str, Any]] = []
+        self._cmd = 0  # piece that the commands are read from
+        self._ending = False
+
+        # Logger.
+        self.channels = measured_channels(rig)
+        self._feed_nominal = rig.nominal.feed
+        resolution = rig.sensors["md_m"].resolution
+        self._md_resolution = resolution
+        self.tracker = DepthTracker(
+            depth_step_limit_m(self._v_feed_max, self.period_s, resolution), resolution
+        )
+        self.aggregator = DepthAggregator(
+            rig.logger.depth_interval_m,
+            plan.length_m,
+            n_channels=len(self.channels) + len(TRUTH_MEANS),
+            n_work=len(ch.WORK_COLUMNS),
+            n_states=len(STATES),
+            n_truth=len(TRUTH_SUMS),
+            bits=_BITS,
+            on_interval=on_interval,
+            n_counted=len(self.channels),
+        )
+        self._i = 0
+        self._last_advance_i = -(10**9)
+        self._hold_steps = round(rig.tuning["valid_hold_s"] / self.dt)
+        self._samples: list[tuple[Any, ...]] = []
+        self._sample_truth: list[tuple[Any, ...]] = []
+        self.totals = HoleTotals()
+        self._control()
+
+    # ------------------------------------------------------------------ physics
+
+    def _load_piece(self) -> None:
+        """Rock, string and stop depth for the piece that holds the hole bottom."""
+        plan, k = self.plan, self._piece
+        self._r = plan.rows[k]
+        self._u[st.U_M_EFF] = plan.m_eff_kg[k]
+        self._u[st.U_ETA_TRANSFER] = plan.eta_transfer[k]
+        self._edge_m = plan.edges_m[k + 1] if k + 1 < plan.n else float("inf")
+        gaps = plan.gaps
+        self._gap_m = gaps[self._gap][0] if self._gap < len(gaps) else float("inf")
+        self._u[st.U_H_STOP] = min(self._gap_m, plan.length_m)
+
+    def _move_bottom(self) -> None:
+        """Bring the piece pointer up to the hole bottom; at the start of an opening
+        the bottom moves to its end (docs/PHASE3.md, design 3, step 3)."""
+        plan, s = self.plan, self._s
+        if s[st.S_H] >= self._gap_m - _DEPTH_TOL_M:
+            start, end, cause = plan.gaps[self._gap]
+            s[st.S_H] = min(end, plan.length_m)
+            self._gap += 1
+            self._in_flight = (start, end, cause)
+            self._truth_events.append(
+                {"md_start_m": start, "md_end_m": end, "type": "contact_loss", "cause": cause}
+            )
+        h = s[st.S_H]
+        k = self._piece
+        edges, last = plan.edges_m, plan.n - 1
+        while k < last and h >= edges[k + 1] - _DEPTH_TOL_M:
+            k += 1
+        self._piece = k
+        self._load_piece()
+
+    def advance(self, until_t_s: float) -> bool:
+        """Run the hole up to a time on the clock of its configuration. Returns True
+        when the hole is done."""
+        if self.done:
+            return True
+        dt = self.dt
+        n_until = int((until_t_s - self.t0) / dt + 1e-9)
+        s, u, c, o, acc = self._s, self._u, self._c, self._o, self._acc
+        n_control, n_sample = self.n_control, self.n_sample
+        step = st.step
+        i = self._i
+        mode = self.mode
+        while i < n_until:
+            if i % n_control == 0:
+                self._i = i
+                self._control()
+                mode = self.mode
+            if mode == MODE_DRIVE:
+                if s[2] >= self._edge_m or s[2] >= self._gap_m - _DEPTH_TOL_M:
+                    self._move_bottom()
+                step(s, u, self._r, c, o)
+                force = o[0]
+                rate = o[1]
+                acc[A_FORCE] += force
+                acc[A_TORQUE] += o[2]
+                acc[A_E_ABS] += o[3]
+                acc[A_ETA_CONTACT] += o[4]
+                acc[A_P_FEED] += o[6]
+                acc[A_OMEGA] += u[1]
+                acc[A_P_PERC] += u[2]
+                acc[A_FREQ] += o[5]
+                if rate > 0.0:
+                    acc[A_ENERGY] += o[8] * dt
+                    acc[A_ROCK] += rate * dt
+                    acc[A_TIME] += dt
+                if self._in_flight is not None and force > 0.0:
+                    self._regain()
+            else:  # hold: nothing moves and every drive is off
+                s[1] = 0.0
+                s[4] = 0.0
+                o[0] = o[1] = o[2] = o[3] = o[4] = o[5] = o[6] = o[7] = o[8] = 0.0
+            i += 1
+            if i % n_sample == 0:
+                self._i = i
+                self._close_sample()
+                if self._ending or i >= self.max_steps:
+                    self._finish(i)
+                    break
+        self._i = i
+        return self.done
+
+    def run(self) -> None:
+        """Run until the hole is done."""
+        while not self.done:
+            self.advance(self.t0 + (self._i + 200_000) * self.dt)
+
+    def _regain(self) -> None:
+        start, end, cause = self._in_flight  # type: ignore[misc]
+        h = self._s[st.S_H]
+        self._truth_events.append(
+            {"md_start_m": h, "md_end_m": h, "type": "contact_regain", "cause": cause}
+        )
+        self._in_flight = None
+
+    # --------------------------------------------------------------- controller
+
+    @property
+    def t_s(self) -> float:
+        """Time on the clock of the configuration."""
+        return self.t0 + self._i * self.dt
+
+    def _set_state(self, new: int) -> None:
+        self.state = new
+        self.mode = MODE_HOLD if new in (END, STOP, FAULT) else MODE_DRIVE
+
+    def _open_event(self, kind: str, md_m: float) -> None:
+        self._open[kind] = _Event(kind, self.t_s, md_m)
+
+    def _close_event(self, kind: str, md_m: float, result: str = "") -> None:
+        event = self._open.pop(kind, None)
+        if event is None:
+            return
+        self._add_event(kind, event.t_start_s, self.t_s, event.md_start_m, md_m, result)
+
+    def _add_event(
+        self, kind: str, t_start: float, t_end: float, md_start: float, md_end: float, result: str
+    ) -> None:
+        self._events.append(
+            {
+                "hole_id": self.hole.hole_id,
+                "pass_id": self.pass_id,
+                "t_start_s": t_start,
+                "t_end_s": t_end,
+                "md_start_m": md_start,
+                "md_end_m": md_end,
+                "type": kind,
+                "source": "controller",
+                "result": result,
+            }
+        )
+
+    def _control(self) -> None:
+        """One controller period: state transitions, then the commands."""
+        plan, u = self.plan, self._u
+        bottom = self.tracker.bottom_m
+        state = self.state
+        if state == APPROACH and self._o[st.O_FORCE] > 0.0:
+            if self._collar_m > 0.0:
+                self._set_state(COLLAR)
+                self._open_event("collar", bottom)
+            else:
+                self._set_state(DRILL)
+        elif state == COLLAR and bottom >= self._collar_m:
+            self._set_state(DRILL)
+            self._close_event("collar", bottom)
+        state = self.state
+        if _NEW_DEPTH[state] and bottom >= plan.length_m - 0.5 * self._md_resolution:
+            self._end("planned_depth")
+        elif self._i >= self.max_steps and state != END:
+            self._end("stopped")
+
+        # Commands by the depth that the logger knows.
+        k = min(int(bottom / plan.dz_m + 1e-9), plan.n - 1)
+        self._cmd = k
+        u[st.U_P_FEED] = plan.p_feed_cmd_pa[k]
+        u[st.U_OMEGA] = plan.omega_cmd_rad_s[k]
+        u[st.U_P_PERC] = plan.p_perc_cmd_pa[k]
+        if self.state == APPROACH:
+            u[st.U_V_CAP] = u[st.U_V_FREE] = self._v_approach
+        else:
+            # A free advance runs at the speed limit of the feed even when the drive
+            # limits are switched off: an unlimited feed would have no speed at all.
+            u[st.U_V_FREE] = self._v_feed_max
+            u[st.U_V_CAP] = self._v_feed_max if self._limits else float("inf")
+
+    def _end(self, reason: str) -> None:
+        bottom = self.tracker.bottom_m
+        for kind in list(self._open):
+            self._close_event(kind, bottom)
+        self._set_state(END if reason == "planned_depth" else STOP)
+        self.end_reason = reason
+        self._add_event("end", self.t_s, self.t_s, bottom, bottom, reason)
+        self._ending = True
+
+    # ------------------------------------------------------------------- logger
+
+    def _channel_values(self, n: int) -> dict[str, float]:
+        """True value of every channel of this method, averaged over the sample."""
+        acc, rig = self._acc, self.rig
+        feed, drive = rig.actual.feed, rig.actual.rotation
+        driving = self.mode == MODE_DRIVE
+        p_perc = acc[A_P_PERC] / n
+        return {
+            "p_feed_A": acc[A_P_FEED] / n,
+            "p_feed_B": feed.return_pressure_pa if driving else 0.0,
+            "p_rot_in": (drive.return_pressure_pa if driving else 0.0)
+            + acc[A_TORQUE] / n / drive.torque_per_pa,
+            "p_rot_out": drive.return_pressure_pa if driving else 0.0,
+            "rpm": acc[A_OMEGA] / n * 60.0 / (2.0 * pi),
+            "p_perc": p_perc,
+            "freq_hz": acc[A_FREQ] / n,
+            # The supply air drives the hammer: stored as an absolute pressure.
+            "air_p": p_perc + units.ATM_PA,
+        }
+
+    def _sample_works(self, values: dict[str, float], new_m: float, bottom_m: float) -> list[float]:
+        """Axial, rotary and impact work of one sample from its measured values with
+        the nominal mechanism (docs/DATA_CONTRACT.md §3.7). NaN where the channel or
+        the calibration is missing."""
+        rig, nan = self.rig, float("nan")
+        nominal = rig.nominal
+        period = self.period_s
+        work_axial = work_rot = work_impact = nan
+        if rig.logger.calib_wob and "p_feed_A" in values and "p_feed_B" in values:
+            wob = float(
+                ch.derive_wob_n(
+                    values["p_feed_A"],
+                    values["p_feed_B"],
+                    nominal,
+                    self.hole.theta_deg,
+                    self.rod_count,
+                    bottom_m,
+                )
+            )
+            work_axial = wob * new_m
+        if rig.logger.calib_torque and {"p_rot_in", "p_rot_out", "rpm"} <= values.keys():
+            torque = (values["p_rot_in"] - values["p_rot_out"]) * nominal.rotation.torque_per_pa
+            work_rot = torque * values["rpm"] * 2.0 * pi / 60.0 * period
+        spec = nominal.impact
+        if rig.method == "TH" and spec is not None and "p_perc" in values:
+            p = values["p_perc"]
+            energy = impact.blow_energy_float_j(p, spec.energy_rated_j, spec.pressure_rated_pa)
+            freq = (
+                values["freq_hz"]
+                if "freq_hz" in values
+                else impact.blow_freq_float_hz(p, spec.freq_rated_hz, spec.pressure_rated_pa)
+            )
+            work_impact = energy * freq * period
+        return [work_axial, work_rot, work_impact]
+
+    def _close_sample(self) -> None:
+        """Write one sample of the time log and pass it on to the depth log."""
+        n, acc, s, o = self.n_sample, self._acc, self._s, self._o
+        state = self.state
+        t = self.t_s
+        resolution = self._md_resolution
+        md = round(s[st.S_X] / resolution) * resolution  # depth sensor: quantization only
+        tracker = self.tracker
+        length = self.plan.length_m
+        before = min(tracker.bottom_m, length)
+        depth_error = tracker.update(md, _NEW_DEPTH[state])
+        bottom = min(tracker.bottom_m, length)  # the depth log ends with the plan
+        new_m = bottom - before
+        if new_m > 0.0:
+            self._last_advance_i = self._i
+        drilling = _NEW_DEPTH[state] and self._i - self._last_advance_i <= self._hold_steps
+
+        true_values = self._channel_values(n)
+        values = {name: true_values[name] for name in self.channels}
+        works = self._sample_works(values, new_m, bottom)
+        bits = int(q.QualityBit.DEPTH_ERROR) if depth_error else 0
+        if state in (LIMIT, ANTI_JAM):
+            bits |= int(q.QualityBit.CONTROL_INTERVENTION)
+
+        k = self._piece
+        plan = self.plan
+        truth_means = (
+            acc[A_FORCE] / n,
+            acc[A_TORQUE] / n,
+            acc[A_E_ABS] / n,
+            acc[A_ETA_CONTACT] / n,
+            plan.eta_transfer[k],
+            o[st.O_ETA_WEAR],
+            s[st.S_WEAR],
+        )
+        truth_sums = (acc[A_TIME], acc[A_ROCK], acc[A_ENERGY])
+        totals = self.totals
+        totals.energy_j += acc[A_ENERGY]
+        totals.rock_length_m += acc[A_ROCK]
+        if o[st.O_FORCE] > totals.force_max_n:
+            totals.force_max_n = o[st.O_FORCE]
+        if state not in _OUT_OF_HOLE or new_m > 0.0:
+            self.aggregator.add(
+                self.pass_id,
+                self.period_s,
+                before,
+                bottom,
+                drilling,
+                (*values.values(), *truth_means),
+                works,
+                bits,
+                state,
+                self.rod_count,
+                truth_sums,
+            )
+        self.rod_count = 1 + int(plan.joints[self._cmd])
+
+        seq = self.config_state.seq = self.config_state.seq + 1
+        u = self._u
+        rop = new_m / self.period_s
+        self._samples.append(
+            (
+                self.pass_id,
+                t,
+                seq,
+                md,
+                tracker.bottom_m,
+                self.rod_count,
+                state,
+                u[st.U_P_FEED],
+                u[st.U_OMEGA] * 60.0 / (2.0 * pi),
+                *values.values(),
+                rop,
+                bits,
+            )
+        )
+        self._sample_truth.append(
+            (
+                s[st.S_X],
+                s[st.S_H],
+                o[st.O_FORCE],
+                o[st.O_TORQUE],
+                o[st.O_TORQUE],
+                u[st.U_OMEGA],
+                o[st.O_RATE],
+                o[st.O_E_ABS],
+                o[st.O_ETA_CONTACT],
+                u[st.U_ETA_CLEAR],
+                float("nan"),
+                s[st.S_WEAR],
+            )
+        )
+        if self.on_sample is not None:
+            self.on_sample(
+                {
+                    "hole_id": self.hole.hole_id,
+                    "pass_id": self.pass_id,
+                    "t_s": t,
+                    "seq": seq,
+                    "md_m": md,
+                    "bottom_m": tracker.bottom_m,
+                    "state": STATES[state],
+                    **values,
+                    "rop_m_s": rop,
+                    "quality": bits,
+                }
+            )
+        for j in range(N_ACC):
+            acc[j] = 0.0
+
+    def _finish(self, i: int) -> None:
+        if not self._ending:  # out of time between two controller periods
+            self._i = i
+            self._end("stopped")
+        self.aggregator.close()
+        self.done = True
+        totals = self.totals
+        totals.steps = i
+        totals.time_s = i * self.dt
+        totals.bottom_true_m = self._s[st.S_H]
+
+    # ------------------------------------------------------------------- tables
+
+    def output(self) -> HoleOutput:
+        """Tables of the finished hole. Updates the state of the configuration."""
+        if not self.done:
+            raise RuntimeError("the hole is not finished")
+        rig, plan, hole, cfg = self.rig, self.plan, self.hole, self.cfg
+        state = self.config_state
+        rows = self.aggregator.rows
+        agg = self.aggregator
+        index = np.array([row.index for row in rows], dtype=int)
+        # The same depth keys as the quasi-static engine: whole pieces times their length.
+        per = round(agg.interval_m / plan.dz_m)
+        from_md = index * per * plan.dz_m
+        to_md = np.minimum((index + 1) * per, plan.n) * plan.dz_m
+        mid_md = 0.5 * (from_md + to_md)
+        xyz = hole.points(mid_md)
+        new_length = np.array([row.new_length_m for row in rows])
+        t_valid = np.array([row.t_valid_s for row in rows])
+        t_total = np.array([row.t_total_s for row in rows])
+        rod_count = np.array([row.rod_count for row in rows], dtype=int)
+        n_ch = len(self.channels)
+        means = np.array(
+            [[row.channel_mean(i) for i in range(n_ch + len(TRUTH_MEANS))] for row in rows]
+        ).reshape(len(rows), n_ch + len(TRUTH_MEANS))
+        measured = {name: means[:, i] for i, name in enumerate(self.channels)}
+        truth_mean = {name: means[:, n_ch + i] for i, name in enumerate(TRUTH_MEANS)}
+        sums = np.array([row.truth for row in rows]).reshape(len(rows), len(TRUTH_SUMS))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            rop = np.where(t_valid > 0, new_length / t_valid, 0.0)
+        derived = interval_derived(rig, measured, hole.theta_deg, rod_count, mid_md)
+        works = {
+            name: np.array([row.work(j) for row in rows]) for j, name in enumerate(ch.WORK_COLUMNS)
+        }
+        volume = rig.bit_area_m2 * new_length
+        timed = rig.logger.log_mode != "depth"
+        blank = np.full(len(rows), np.nan)
+        n_samples = np.array([row.n_samples for row in rows], dtype=int)
+        n_missing = np.array([row.n_missing for row in rows], dtype=float)
+        n_values = np.array([row.n_values for row in rows], dtype=float) + n_samples
+        state_main = np.asarray(STATES, dtype=object)[[row.state_main() for row in rows]]
+        bit = q.QualityBit
+        calibration_missing = not (rig.logger.calib_wob and rig.logger.calib_torque)
+        interval = pd.DataFrame(
+            {
+                "hole_id": hole.hole_id,
+                "pass_id": [row.pass_id for row in rows],
+                "from_md_m": from_md,
+                "to_md_m": to_md,
+                "config_id": rig.config_id,
+                "run_id": state.run_id,
+                "rod_count": rod_count,
+                "e_m": xyz[:, 0],
+                "n_m": xyz[:, 1],
+                "u_m": xyz[:, 2],
+                "t_valid_s": t_valid if timed else blank,
+                "t_total_s": t_total if timed else blank,
+                "new_length_m": new_length,
+                **measured,
+                "rop_m_s": rop,
+                **derived,
+                **works,
+                "work_lost_J": [row.work_lost_j for row in rows],
+                "volume_new_m3": volume,
+                "se_MPa": units.pa_to_mpa(specific_energy_pa(rig, works, volume)),
+                "n_samples": n_samples,
+                "missing_frac": np.divide(
+                    n_missing, n_values, out=np.zeros(len(rows)), where=n_values > 0
+                ),
+                **({"state_main": state_main} if rig.logger.exports_state else {}),
+                **{
+                    q.qfrac_column(value): [row.bit_fraction(int(value)) for row in rows]
+                    for value in (
+                        bit.DEPTH_ERROR,
+                        bit.REENTRY,
+                        bit.SATURATED,
+                        bit.CONTROL_INTERVENTION,
+                    )
+                },
+                q.qfrac_column(bit.CALIBRATION_MISSING): float(calibration_missing),
+            }
+        )
+
+        # Truth: rock of each interval from the plan, the rest from the run.
+        rock = plan.rock
+        groups = RecordGroups.build(plan.n, round(rig.logger.depth_interval_m / plan.dz_m))
+        unit_id = groups.mode(rock.unit_id, len(plan_unit_names(cfg)))[index]
+        coef = plan.coefficients
+        params = (
+            {"f0_N": coef.f0_n, "k_cut_MPa": units.pa_to_mpa(coef.k_cut_pa)}
+            if not self.percussive
+            else {
+                "s_break_MPa": units.pa_to_mpa(coef.s_break_pa),
+                "e_threshold_J": coef.e_threshold_j,
+            }
+        )
+        t_true, rock_length, energy = sums[:, 0], sums[:, 1], sums[:, 2]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            rop_true = np.where(t_true > 0, rock_length / t_true, 0.0)
+        truth: dict[str, Any] = {
+            "hole_id": hole.hole_id,
+            "pass_id": [row.pass_id for row in rows],
+            "from_md_m": from_md,
+            "to_md_m": to_md,
+            "unit_id": unit_id,
+            "unit_name": np.asarray(plan_unit_names(cfg), dtype=object)[unit_id],
+            "ucs_MPa": units.pa_to_mpa(groups.mean(rock.ucs_pa))[index],
+            "abrasivity": groups.mean(rock.abrasivity)[index],
+            "fracture_index": groups.mean(rock.fracture_index)[index],
+            "void_frac": groups.mean(rock.is_void)[index],
+            **{name: groups.mean(values)[index] for name, values in params.items()},
+            "wob_true_N": truth_mean["wob_true_N"],
+            "torque_bit_true_Nm": truth_mean["torque_bit_true_Nm"],
+        }
+        if self.percussive:
+            truth |= {name: truth_mean[name] for name in ("e_abs_J", "eta_transfer", "eta_contact")}
+        truth |= {
+            "eta_clear": 1.0,
+            "m_cut_kg": np.nan,
+            "eta_wear": truth_mean["eta_wear"],
+            "wear_w": truth_mean["wear_w"],
+            "rock_length_m": rock_length,
+            "rop_true_m_s": rop_true,
+            "se_true_MPa": units.pa_to_mpa(se_bin_pa(energy, rig.bit_area_m2 * rock_length)),
+            "state_true": state_main,
+        }
+
+        geology = SimpleNamespace(
+            rock=rock,
+            eta_transfer=np.asarray(plan.eta_transfer) if self.percussive else None,
+            joints=plan.joints,
+        )
+        model = SimpleNamespace(method="top_hammer" if rig.method == "TH" else "other")
+        truth_events = _geology_events(geology, plan_grid_names(cfg), plan.dz_m, model)  # type: ignore[arg-type]
+        truth_events = sorted(
+            truth_events + self._truth_events, key=lambda event: event["md_start_m"]
+        )
+        for event in truth_events:
+            event |= {"hole_id": hole.hole_id, "pass_id": PASS_ID}
+
+        sample = sample_truth = None
+        if timed:
+            sample, sample_truth = self._sample_tables()
+
+        # Carry the state to the next hole.
+        s = self._s
+        t_end = self.t0 + self.totals.time_s
+        state.bit_drilled_m += s[st.S_H]
+        state.wear_w = s[st.S_WEAR]
+        state.eta_wear = float(np.exp(-rig.actual.wear.k_eta * s[st.S_WEAR]))
+        state.clock_s = t_end + cfg.engine.move_time_s
+        state.holes_drilled += 1
+        state.run_hole_first = state.run_hole_first or hole.hole_id
+        state.run_hole_last = hole.hole_id
+        return HoleOutput(
+            interval=interval,
+            interval_truth=pd.DataFrame(truth),
+            events=self._events,
+            truth_events=truth_events,
+            t_start_s=self.t0,
+            t_end_s=t_end,
+            steps=self.totals,
+            end_reason=self.end_reason,
+            sample=sample,
+            sample_truth=sample_truth,
+        )
+
+    def _sample_tables(self) -> tuple[pd.DataFrame, pd.DataFrame]:
+        rig = self.rig
+        columns = [
+            "pass_id",
+            "t_s",
+            "seq",
+            "md_m",
+            "bottom_m",
+            "rod_count",
+            "state",
+            "feed_cmd",
+            "rpm_cmd",
+            *self.channels,
+            "rop_m_s",
+            "quality",
+        ]
+        sample = pd.DataFrame(self._samples, columns=columns)
+        state_name = np.asarray(STATES, dtype=object)[sample["state"].to_numpy(dtype=int)]
+        key = sample[["pass_id", "t_s", "seq"]].copy()
+        key.insert(0, "hole_id", self.hole.hole_id)
+        sample.insert(0, "hole_id", self.hole.hole_id)
+        sample.insert(sample.columns.get_loc("state"), "mode", rig.entry.control.mode)  # type: ignore[union-attr]
+        sample["state"] = state_name
+        if not rig.logger.exports_state:
+            sample = sample.drop(columns="state")
+        truth_columns = [
+            "x_bit_m",
+            "h_bottom_m",
+            "wob_true_N",
+            "torque_bit_true_Nm",
+            "torque_head_true_Nm",
+            "rot_speed_true_rad_s",
+            "rop_true_m_s",
+            "e_abs_J",
+            "eta_contact",
+            "eta_clear",
+            "m_cut_kg",
+            "wear_w",
+        ]
+        truth = pd.DataFrame(self._sample_truth, columns=truth_columns)
+        if not self.percussive:
+            truth = truth.drop(columns=["e_abs_J", "eta_contact"])
+        truth["state_true"] = state_name
+        return sample, pd.concat([key, truth], axis=1)
+
+
+def plan_unit_names(cfg: Scenario) -> tuple[str, ...]:
+    return tuple(cfg.geology.unit_names)
+
+
+def plan_grid_names(cfg: Scenario) -> Any:
+    """What ``_geology_events`` reads of the rock grid: the unit names."""
+    return SimpleNamespace(unit_names=plan_unit_names(cfg))
+
+
+def interval_derived(
+    rig: RigConfig,
+    measured: dict[str, np.ndarray],
+    theta_deg: float,
+    rod_count: np.ndarray,
+    md_m: np.ndarray,
+) -> dict[str, np.ndarray]:
+    """Derived channels of a depth log from its interval means with the nominal
+    mechanism (eqs. A1 to A4, H1). NaN without the channels or the calibration."""
+    nan = np.full(len(md_m), np.nan)
+    wob = torque = nan
+    if rig.logger.calib_wob and {"p_feed_A", "p_feed_B"} <= measured.keys():
+        wob = ch.derive_wob_n(
+            measured["p_feed_A"], measured["p_feed_B"], rig.nominal, theta_deg, rod_count, md_m
+        )
+    if rig.logger.calib_torque and {"p_rot_in", "p_rot_out"} <= measured.keys():
+        torque = ch.derive_torque_nm(
+            measured["p_rot_in"], measured["p_rot_out"], rig.nominal.rotation
+        )
+    return {"wob_N": wob, "torque_bit_Nm": torque}
+
+
+def specific_energy_pa(
+    rig: RigConfig, works: dict[str, np.ndarray], volume_m3: np.ndarray
+) -> np.ndarray:
+    """Specific energy of each interval from its works (eq. S4): axial and rotary
+    work, and the impact work for a top hammer. Blank if a part is blank or negative."""
+    parts = [works["work_axial_J"], works["work_rot_J"]]
+    if rig.method == "TH":
+        parts.append(works["work_impact_J"])
+    valid = np.all([part >= 0 for part in parts], axis=0)
+    return np.where(valid, se_bin_pa(sum(parts), volume_m3), np.nan)
+
+
+def simulate_hole(
+    hole: Hole,
+    grid: RockGrid,
+    rig: RigConfig,
+    model: InteractionModel,
+    state: ConfigState,
+    cfg: Scenario,
+    rngs: HoleRngs,
+    operator_factors: dict[str, float] | None = None,
+) -> HoleOutput:
+    """Drill one hole in the time domain: log rows, truth rows and events. Updates
+    ``state``."""
+    plan = build_plan(hole, grid, rig, model, cfg, rngs, operator_factors)
+    run = HoleRun(plan, rig, model, state, cfg, rngs)
+    run.run()
+    return run.output()

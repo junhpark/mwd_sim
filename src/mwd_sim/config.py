@@ -571,6 +571,11 @@ class FeedValues(_Model):
     return_pressure_bar: NonNegativeFloat | None = None
     includes_weight: bool | None = None  # the force reading already contains the string weight
     speed_max_m_per_min: PositiveFloat | None = None
+    # Time-domain engine only (eqs. A6, H6).
+    moving_mass_kg: PositiveFloat | None = None  # mass that moves with the feed
+    tau_s: NonNegativeFloat | None = None  # first-order lag of the feed supply pressure
+    approach_speed_m_per_min: PositiveFloat | None = None
+    retract_speed_m_per_min: PositiveFloat | None = None
 
 
 class RotationValues(_Model):
@@ -605,6 +610,13 @@ class WearValues(_Model):
     k_eta: NonNegativeFloat | None = None
 
 
+class ContactValues(_Model):
+    """Contact between bit and hole bottom (eqs. A5, A6; time-domain engine only)."""
+
+    stiffness_kn_per_mm: PositiveFloat | None = None
+    damping_ratio: NonNegativeFloat | None = None
+
+
 class MechanismValues(_Model):
     """Values that specification sheets do not publish (docs/EQUIPMENT.md §4).
 
@@ -618,6 +630,16 @@ class MechanismValues(_Model):
     string: StringValues = StringValues()
     impact: ImpactValues = ImpactValues()
     wear: WearValues = WearValues()
+    contact: ContactValues = ContactValues()
+
+
+# Values under ``assumed`` and ``actual`` that only the time-domain engine uses, by group.
+TIME_DOMAIN_VALUES: dict[str, frozenset[str]] = {
+    "feed": frozenset(
+        {"moving_mass_kg", "tau_s", "approach_speed_m_per_min", "retract_speed_m_per_min"}
+    ),
+    "contact": frozenset({"stiffness_kn_per_mm", "damping_ratio"}),
+}
 
 
 class SensorsEntry(_Model):
@@ -1032,7 +1054,14 @@ class Scenario(_Model):
 
     def _time_domain_only(self) -> list[str]:
         """Settings given in this scenario that only the time-domain engine uses."""
-        return []
+        found: list[str] = []
+        for i, entry in enumerate(self.equipment):
+            for side in ("assumed", "actual"):
+                given = getattr(entry, side).model_dump(exclude_none=True)
+                for group, names in TIME_DOMAIN_VALUES.items():
+                    for name in sorted(names & set(given.get(group, {}))):
+                        found.append(f"equipment[{i}].{side}.{group}.{name}")
+        return found
 
     def _check_equipment(self, index: int, entry: EquipmentEntry) -> None:
         """Limit region of one entry (docs/EQUIPMENT.md §3, §4)."""

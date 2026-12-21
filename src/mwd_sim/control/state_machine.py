@@ -17,6 +17,9 @@ bottom and the rock are not read.
 - DRILL -> ROD_CHANGE -> DRILL: ``bottom_m`` at the next connection depth / after the
   connection time, back through a ramp.
 - DRILL -> END: ``bottom_m`` at the planned length.
+- DRILL, LIMIT, COLLAR -> FLUSH_ONLY / STOP -> DRILL: a command of the operator
+  (:meth:`StateMachine.request`), for its duration, back through a ramp. The command
+  ``abort`` ends the hole.
 
 The thresholds and durations are generic simulation coefficients
 (``equipment/assumed_defaults.yaml``, section ``control``), not the protection settings
@@ -136,6 +139,8 @@ class StateMachine:
         self._jam = 0  # periods in which the rotation looked jammed
         self._attempts = 0
         self._jam_bottom_m = -inf
+        self._pause = ""  # kind of the pause that the operator asked for
+        self.fault_cause = "anti_jam_failed"
 
     # ------------------------------------------------------------------ outputs
 
@@ -170,12 +175,36 @@ class StateMachine:
         if self.ended:
             return
         self._on_close("limit", self.limit_cause)
-        for kind in ("collar", "anti_jam", "rod_change"):
+        for kind in ("collar", "anti_jam", "rod_change", "flush_only", "stop"):
             self._on_close(kind, "")
         self.state = END_STATE[reason]
         self.ended = True
         self.end_reason = reason
         self._on_end(reason)
+
+    def request(self, kind: str, duration_s: float = 0.0, reason: str = "") -> bool:
+        """A command of the operator: the operating script and, later, manual control.
+
+        ``flush_only`` keeps rotation and flushing on with feed and percussion off;
+        ``stop`` switches everything off; both last ``duration_s`` and return through a
+        ramp. ``abort`` ends the hole with ``reason``. Returns False if the hole is not
+        drilling and the command is not taken.
+        """
+        if self.ended or self.state not in (COLLAR, DRILL, LIMIT):
+            return False
+        if kind == "abort":
+            self.fault_cause = "operator" if reason == "fault" else reason
+            self.finish(reason)
+            return True
+        if kind not in ("flush_only", "stop"):
+            raise ValueError(f"unknown command '{kind}'")
+        self._on_close("limit", self.limit_cause)
+        self._on_close("collar", "")
+        self.state = FLUSH_ONLY if kind == "flush_only" else STOP
+        self._pause = kind
+        self._timer = _periods(duration_s, self.dt_s)
+        self._on_open(kind)
+        return True
 
     def _resume(self) -> None:
         """Back to drilling after a pause: the commands come back through a ramp."""
@@ -243,6 +272,11 @@ class StateMachine:
             if self._timer <= 0:
                 self._add_rod()
                 self._on_close("rod_change", "rod_added")
+                self._resume()
+        elif state in (FLUSH_ONLY, STOP):
+            self._timer -= 1
+            if self._timer <= 0:
+                self._on_close(self._pause, "done")
                 self._resume()
         elif state == ANTI_JAM:
             self._timer -= 1

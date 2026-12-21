@@ -7,8 +7,8 @@ randomness. ``HoleRun`` (``engine/time_domain.py``) owns the state and calls
 Order inside a step (docs/ARCHITECTURE.md §5): drive outputs follow their commands
 (eq. H6) -> drive force -> impact and its way to the bit (eqs. W5, W2) -> contact force
 together with the advance of the hole bottom (eq. A6) -> speed limit of the feed -> bit
-torque (eqs. M1, M3) -> head speed from the torque demand (eq. H7) -> wear (eqs. C4,
-C6).
+torque (eqs. M1, M3) -> head speed from the torque demand (eq. H7) -> cuttings and wear
+(eqs. C1 to C8).
 """
 
 from __future__ import annotations
@@ -29,8 +29,9 @@ TWO_PI = 2.0 * pi
     S_OMEGA,  # head rotation speed (rad/s)
     S_P_FEED,  # feed supply pressure after its lag (Pa, gauge)
     S_P_PERC,  # percussion pressure, or the hammer inlet pressure, after its lag (Pa)
-) = range(8)
-N_STATE = 8
+    S_M_CUT,  # cuttings left in the hole (kg)
+) = range(9)
+N_STATE = 9
 
 # Inputs of a step that the run sets: drive outputs, limits and string values.
 (
@@ -42,12 +43,11 @@ N_STATE = 8
     U_M_EFF,  # mass hanging below the force boundary (kg)
     U_ETA_TRANSFER,  # share of the blow energy that reaches the bit (eq. W2)
     U_H_STOP,  # the bottom cannot pass this depth in this step (opening or end of the plan)
-    U_ETA_CLEAR,  # clearing efficiency (eq. C3)
-    U_T_EXTRA,  # torque added at the bit by debris (eq. C8)
+    U_CAPACITY,  # clearing capacity of the return flow (kg/s, eq. C7)
     U_P_BACK,  # pressure behind a DTH hammer above the atmosphere (eq. D2); 0 otherwise
     U_V_MOVE,  # speed of a prescribed move while the feed does not drive (m/s)
-) = range(12)
-N_INPUT = 12
+) = range(11)
+N_INPUT = 11
 
 # Rock and tool at the hole bottom.
 (
@@ -59,8 +59,9 @@ N_INPUT = 12
     R_ABRASIVITY,
     R_FRACTURE,  # rate multiplier in fractured rock
     R_EFFICIENCY,  # injected tool efficiency multiplier
-) = range(8)
-N_ROCK = 8
+    R_DENSITY,  # rock density (kg/m³)
+) = range(9)
+N_ROCK = 9
 
 # Constants of a hole.
 (
@@ -100,8 +101,12 @@ N_ROCK = 8
     C_TAU_WALL,  # wall torque per metre of hole
     C_T_MAX,  # torque limit of the head, inf without limits (eq. H5)
     C_P_ROT_MAX,  # power limit of the rotation, inf without one
-) = range(36)
-N_CONST = 36
+    C_M_REF,  # M_ref of eq. C3; 0 switches the cuttings off
+    C_CUT_TAU,  # τ_clear (s)
+    C_CUT_DECAY,  # exp(−Δt/τ_clear)
+    C_T_DEBRIS,  # torque of the cuttings at M_ref (eq. C8)
+) = range(40)
+N_CONST = 40
 
 # Outputs of a step.
 (
@@ -118,8 +123,11 @@ N_CONST = 36
     O_T_HEAD,  # head torque (Nm)
     O_T_LIMITED,  # 1 if the head ran at its available torque
     O_DP_PERC,  # pressure that drives the hammer: percussion pressure or Δp_h (Pa)
-) = range(13)
-N_OUTPUT = 13
+    O_ETA_CLEAR,  # clearing efficiency of the step (eq. C3)
+    O_M_IN,  # cuttings made in the step (kg)
+    O_M_OUT,  # cuttings carried out in the step (kg)
+) = range(16)
+N_OUTPUT = 16
 
 _ROOT_TOL = 1.0e-12
 _ROOT_STEPS = 80
@@ -193,7 +201,7 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
     ``c`` constants of the hole, ``o`` outputs (written). The index names are the
     ``S_``, ``U_``, ``R_``, ``C_`` and ``O_`` constants of this module.
     """
-    x, v, h, wear, force_last, omega, p_feed, p_perc = s
+    x, v, h, wear, force_last, omega, p_feed, p_perc, m_cut = s
     (
         p_feed_cmd,
         omega_cmd,
@@ -203,12 +211,11 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
         m_eff,
         eta_transfer,
         h_stop,
-        eta_clear,
-        t_extra,
+        capacity,
         p_back,
         _v_move,
     ) = u
-    f0, f_ref, k_cut, s_break, e_threshold, abrasivity, fracture, efficiency = r
+    f0, f_ref, k_cut, s_break, e_threshold, abrasivity, fracture, efficiency, density = r
     (
         dt,
         mass,
@@ -246,6 +253,10 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
         tau_wall,
         t_max,
         p_rot_max,
+        m_ref,
+        cut_tau,
+        cut_decay,
+        t_debris,
     ) = c
 
     # Drive outputs follow their commands (eq. H6).
@@ -258,6 +269,12 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
     # Drive force (eqs. A1 to A3 without the contact and acceleration terms).
     f_drive = ratio_eff * (p_feed * area_a - p_return * area_b) - loss + m_eff * gravity - drag
     eta_wear = exp(-k_eta * wear) * efficiency
+    if m_ref > 0.0:
+        eta_clear = 1.0 / (1.0 + m_cut / m_ref)  # eq. C3
+        t_extra = t_debris * m_cut / m_ref  # eq. C8
+    else:
+        eta_clear = 1.0
+        t_extra = 0.0
     eta = eta_wear * eta_clear
 
     # Rate as a function of the bit force, folded into five numbers.
@@ -385,6 +402,24 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
         if torque > held:
             torque = held
 
+    # Cuttings (eqs. C1, C2 with the integration rule of docs/PHYSICS.md §6).
+    m_in = m_out = 0.0
+    if m_ref > 0.0:
+        inflow = density * area * rate
+        m_in = inflow * dt
+        steady = inflow * cut_tau
+        share = 1.0 - cut_decay
+        m_out = (m_cut - steady) * share + m_in
+        limit = capacity * dt
+        if m_out > limit:
+            m_out = limit
+            m_cut = m_cut + m_in - m_out
+        else:
+            m_cut = m_cut * cut_decay + steady * share
+        if m_cut < 0.0:
+            m_out += m_cut
+            m_cut = 0.0
+
     power = force * rate + torque * omega + e_abs * freq  # eq. C6
     s[S_X] = x + v_new * dt
     s[S_V] = v_new
@@ -395,6 +430,7 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
     s[S_OMEGA] = omega_new
     s[S_P_FEED] = p_feed
     s[S_P_PERC] = p_perc
+    s[S_M_CUT] = m_cut
     o[O_FORCE] = force
     o[O_RATE] = rate
     o[O_TORQUE] = torque
@@ -408,6 +444,9 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
     o[O_T_HEAD] = t_head
     o[O_T_LIMITED] = limited
     o[O_DP_PERC] = dp_perc
+    o[O_ETA_CLEAR] = eta_clear
+    o[O_M_IN] = m_in
+    o[O_M_OUT] = m_out
 
 
 def idle_step(s: list[float], u: list[float], c: list[float], o: list[float]) -> None:
@@ -417,7 +456,7 @@ def idle_step(s: list[float], u: list[float], c: list[float], o: list[float]) ->
     The hole bottom stays. The bit moves at the prescribed speed ``U_V_MOVE`` (zero
     for a hold). The drive outputs follow their commands, so a rotation that is kept on
     keeps turning against the idle and wall torque. Nothing reaches the bit: no force,
-    no blow energy, no wear.
+    no blow energy, no wear. The return flow keeps carrying cuttings out (eq. C2).
     """
     omega = s[S_OMEGA]
     dt = c[C_DT]
@@ -447,6 +486,18 @@ def idle_step(s: list[float], u: list[float], c: list[float], o: list[float]) ->
         t_head = 0.0
     if omega_new <= 0.0 and t_head > t_load:
         t_head = t_load
+    m_ref = c[C_M_REF]
+    m_cut = s[S_M_CUT]
+    m_out = 0.0
+    if m_ref > 0.0 and m_cut > 0.0:
+        m_out = m_cut * (1.0 - c[C_CUT_DECAY])
+        limit = u[U_CAPACITY] * dt
+        if m_out > limit:
+            m_out = limit
+            m_cut -= m_out
+        else:
+            m_cut *= c[C_CUT_DECAY]
+        s[S_M_CUT] = m_cut
     s[S_X] += v_move * dt
     s[S_V] = v_move
     s[S_FORCE] = 0.0
@@ -465,6 +516,9 @@ def idle_step(s: list[float], u: list[float], c: list[float], o: list[float]) ->
     o[O_T_HEAD] = t_head
     o[O_T_LIMITED] = limited
     o[O_DP_PERC] = dp_perc
+    o[O_ETA_CLEAR] = 1.0 / (1.0 + m_cut / m_ref) if m_ref > 0.0 else 1.0
+    o[O_M_IN] = 0.0
+    o[O_M_OUT] = m_out
 
 
 def f_blow(dp_pa: float, freq_rated_hz: float, pressure_rated_pa: float) -> float:

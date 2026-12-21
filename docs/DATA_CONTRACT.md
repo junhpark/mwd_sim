@@ -139,7 +139,8 @@
 | `limit` | 걸린 한계: `torque`, `rot_power`, `feed_speed`, `control_output`(제어 출력 포화) |
 | `anti_jam` | `released`(회전이 돌아옴), `no_recovery`(정한 시간 안에 돌아오지 않음), `failed`(전진 없이 되풀이됨) |
 | `rod_change` | `rod_added` |
-| `fault` | `anti_jam_failed` |
+| `flush_only`, `stop` | `done`. 운전 스크립트가 낸 사건이고 `source`는 `operator`다 |
+| `fault` | `anti_jam_failed`, 운전 스크립트의 `abort`이면 `operator` 또는 `data_loss` |
 | `end` | 공의 `end_reason` |
 
 - 사건의 심도는 제어기가 읽는 깊이(깊이 센서의 지금 값, 설계상 `bottom_m`보다 한 표본 거리 이상 앞서지 않음)다.
@@ -245,7 +246,7 @@
 | `rop_true_m_s`, `se_true_MPa` | 센서 오차가 없는 값. `se_true_MPa`는 비트에 닿은 일률의 적분으로 계산(식 S4) |
 | `state_true` | 구간에서 가장 오래 유지한 실제 상태 |
 
-모형에 없는 열은 쓰지 않는다(예: `simple_v0` 회전식에는 타격 열이 없다). 준정적 엔진은 암분 수지를 계산하지 않으므로 `eta_clear`는 1, `m_cut_kg`는 빈칸이다.
+모형에 없는 열은 쓰지 않는다(예: `simple_v0` 회전식에는 타격 열이 없다). 준정적 엔진은 암분 수지를 계산하지 않으므로 `eta_clear`는 1, `m_cut_kg`는 빈칸이다. 시간 영역 엔진도 암분 효과를 끄면 같다. 켜면 두 열은 구간에 든 표본 시각 값의 평균이다.
 
 시간 영역 엔진이 더하는 정답 자료(Phase 3):
 

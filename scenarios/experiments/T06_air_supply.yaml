@@ -55,6 +55,7 @@ effects:
   limits: {enabled: false}
   rod_change: {enabled: false}
   sensor_noise: {enabled: false}
+  cuttings: {enabled: false}
   injections:
     - {type: supply_drop, hole_id: S1, from_md_m: 1.0, to_md_m: 2.0, factor: 0.9}
     - {type: supply_drop, hole_id: S2, from_md_m: 1.0, to_md_m: 2.0, factor: 0.9}

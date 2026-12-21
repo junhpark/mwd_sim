@@ -22,6 +22,7 @@ TIME_EXPERIMENTS = (
     "T02_rod_joints_time",
     "T03_control",
     "T06_air_supply",
+    "T07_flush_only",
     "T09_modes",
 )
 GOLDEN_T03 = Path(__file__).parent / "data" / "kit_v1" / "synthetic_T03.csv"
@@ -322,3 +323,84 @@ def test_t06_without_the_air_channels_the_two_holes_look_the_same() -> None:
     after = seen[seen["from_md_m"] >= T06_FROM_M + 0.1]
     air = after.groupby("hole_id")["air_p"].mean()
     assert air["W1"] - air["S1"] > 0.5e5
+
+
+# ----------------------------------------------------------------------------- T07
+
+T07_FLUSH_S = 20.0
+
+
+def test_t07_low_clearing_capacity_fills_the_hole_with_cuttings() -> None:
+    both = view(experiment("T07_flush_only"))
+    free = both[both["from_md_m"].between(0.5, 0.9)]
+    choked = both[both["from_md_m"].between(1.6, 1.9)]
+    assert choked["m_cut_kg"].min() > 5.0 * free["m_cut_kg"].max()
+    assert choked["eta_clear"].max() < 0.7 * free["eta_clear"].min()
+    assert choked["rop_true_m_s"].max() < 0.7 * free["rop_true_m_s"].min()
+    assert choked["rop_m_s"].max() < 0.7 * free["rop_m_s"].min()
+    # The cuttings pile up along the zone.
+    zone = both[both["from_md_m"].between(1.0, 1.9)]
+    assert (np.diff(zone["m_cut_kg"]) > 0).all()
+    events = experiment("T07_flush_only").truth["event_truth"]
+    loss = events[events["type"] == "clearing_loss"].iloc[0]
+    assert (loss["md_start_m"], loss["md_end_m"]) == pytest.approx((1.0, 3.0))
+    assert loss["magnitude"] == pytest.approx(0.1)
+
+
+def test_t07_flushing_clears_the_hole_without_drilling_or_wear() -> None:
+    result = experiment("T07_flush_only")
+    key = ["hole_id", "pass_id", "t_s", "seq"]
+    table = result.log["sample"].merge(result.truth["sample_truth"], on=key)
+    flush = table[table["state"] == "FLUSH_ONLY"]
+    assert len(flush) == pytest.approx(T07_FLUSH_S * 10, abs=1)
+    settled = flush.iloc[5:]
+    assert (np.diff(settled["m_cut_kg"]) < 0).all()
+    assert settled["m_cut_kg"].iloc[-1] < 0.01 * flush["m_cut_kg"].iloc[0]
+    assert (settled["rop_m_s"] == 0.0).all()
+    assert settled["bottom_m"].nunique() == 1
+    assert settled["h_bottom_m"].nunique() == 1
+    assert settled["wear_w"].nunique() == 1
+    assert (settled["water_q"] > 0).all()
+    assert (settled["rpm"] > 100).all()
+    # Wear never goes down, with or without flushing.
+    assert (np.diff(table["wear_w"]) >= 0).all()
+    assert table["wear_w"].iloc[-1] > settled["wear_w"].iloc[0]
+    event = result.log["event"]
+    event = event[event["type"] == "flush_only"].iloc[0]
+    assert event["t_end_s"] - event["t_start_s"] == pytest.approx(T07_FLUSH_S)
+    assert event["md_start_m"] == pytest.approx(2.0, abs=2e-3)
+    assert event["source"] == "operator"
+
+
+def test_t07_the_flushing_time_is_not_valid_time() -> None:
+    result = experiment("T07_flush_only")
+    both = view(result)
+    row = both[np.isclose(both["from_md_m"], 2.0)].iloc[0]
+    others = both[~np.isclose(both["from_md_m"], 2.0) & (both["from_md_m"] > 0.1)]
+    idle = row["t_total_s"] - row["t_valid_s"]
+    ramp_s = result.rig_configs[0].tuning["ramp_s"]
+    # The flushing time, and the moment in which the feed comes back before the
+    # bottom moves again.
+    assert T07_FLUSH_S - 0.1 <= idle <= T07_FLUSH_S + ramp_s + 0.1
+    assert (others["t_total_s"] - others["t_valid_s"]).to_numpy() == pytest.approx(0.0, abs=1e-9)
+    assert row["work_lost_J"] > 0.0
+    assert (others["work_lost_J"] == 0.0).all()
+    assert row["new_length_m"] == pytest.approx(0.05)
+    assert row["state_true"] == "FLUSH_ONLY"
+    # After the flushing the hole drills faster than before it, until it fills again.
+    before = both[np.isclose(both["from_md_m"], 1.95)].iloc[0]
+    after = both[np.isclose(both["from_md_m"], 2.05)].iloc[0]
+    assert after["rop_true_m_s"] > 1.3 * before["rop_true_m_s"]
+    assert after["eta_clear"] > before["eta_clear"]
+
+
+def test_t07_mass_balance() -> None:
+    result = run_scenario(load_scenario(EXPERIMENT_DIR / "T07_flush_only.yaml"), keep_steps=True)
+    totals = result.steps["F1"]
+    residual = totals.cuttings_in_kg - totals.cuttings_out_kg - totals.cuttings_left_kg
+    assert abs(residual) <= 1e-9 * totals.cuttings_in_kg
+    rig = result.rig_configs[0]
+    assert totals.cuttings_in_kg == pytest.approx(
+        2700.0 * rig.bit_area_m2 * totals.rock_length_m, rel=1e-9
+    )
+    assert (result.truth["sample_truth"]["m_cut_kg"] >= 0.0).all()

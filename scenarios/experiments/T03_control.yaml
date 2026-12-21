@@ -97,6 +97,7 @@ effects:
   limits: {enabled: true}
   rod_change: {enabled: false}
   sensor_noise: {enabled: false}
+  cuttings: {enabled: false}
   injections:
     - {type: tool_efficiency, from_md_m: 11.0, to_md_m: 12.0, factor: 0.5}
 

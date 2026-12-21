@@ -30,6 +30,9 @@ from mwd_sim.control.state_machine import (
     ANTI_JAM,
     APPROACH,
     END,
+    END_STATE,
+    FAULT,
+    FLUSH_ONLY,
     LIMIT,
     NEW_DEPTH,
     POSITION,
@@ -65,7 +68,7 @@ from mwd_sim.measurement.sensors import (
     SensorChain,
     quantize,
 )
-from mwd_sim.mechanics import axial, impact, pneumatics, rotation
+from mwd_sim.mechanics import axial, cuttings, impact, pneumatics, rotation
 
 _NEW_DEPTH = NEW_DEPTH
 # States whose samples are not part of the depth log: the bit is not at work in the hole.
@@ -95,8 +98,10 @@ _BITS = (int(q.QualityBit.DEPTH_ERROR), int(q.QualityBit.SATURATED),
     A_DP_PERC,
     A_STEPS,  # steps in which the feed drove
     A_U_RETURN,
-) = range(10)
-N_ACC = 10
+    A_M_IN,  # cuttings made (kg)
+    A_M_OUT,  # cuttings carried out (kg)
+) = range(12)
+N_ACC = 12
 _RPM_PER_RAD_S = 60.0 / (2.0 * pi)
 # Derived channels of a sample; the depth log averages them like the measured channels.
 DERIVED_MEANS = ("wob_N", "torque_bit_Nm")
@@ -112,7 +117,11 @@ TRUTH_MEANS = (
     "wear_w",
     "dp_hammer_Pa",
     "u_return_m_s",
+    "eta_clear",
+    "m_cut_kg",
 )
+# Events that the operator starts.
+_OPERATOR_EVENTS = frozenset({"flush_only", "stop"})
 # ... and sums.
 TRUTH_SUMS = ("t_true_s", "rock_length_m", "energy_J")
 
@@ -145,6 +154,7 @@ class HolePlan:
     gaps: list[tuple[float, float, str]]  # openings: start, end, cause
     injected: np.ndarray  # injected tool efficiency by piece
     supply_factor: list[float]  # injected share of the compressor flow by piece
+    clearing_factor: list[float]  # injected share of the clearing capacity by piece
     water_head_m: list[float]  # injected head of water in the hole by piece
 
     @property
@@ -189,6 +199,7 @@ def build_plan(
             coefficients.i_abr,
             fracture,
             injected,
+            np.array([unit.density_kg_m3 for unit in cfg.geology.units.values()])[rock.unit_id],
         ]
     )
 
@@ -256,6 +267,9 @@ def build_plan(
         injected=injected,
         supply_factor=_injected(cfg, rig, hole, md, "supply_drop", "factor", 1.0, product=True),
         water_head_m=_injected(cfg, rig, hole, md, "water_head", "head_m", 0.0, product=False),
+        clearing_factor=_injected(
+            cfg, rig, hole, md, "clearing_capacity", "factor", 1.0, product=True
+        ),
     )
 
 
@@ -338,6 +352,11 @@ def hole_constants(
     limited = cfg.effects.limits.enabled
     c[st.C_T_MAX] = limits.torque_max_nm.value if limited and limits.torque_max_nm else inf
     c[st.C_P_ROT_MAX] = limits.rot_power_max_w.value if limited and limits.rot_power_max_w else inf
+    # Cuttings (eqs. C1 to C3, C8); M_ref = 0 switches them off.
+    c[st.C_M_REF] = dyn.cut_m_ref_kg if cfg.effects.cuttings.enabled else 0.0
+    c[st.C_CUT_TAU] = dyn.cut_tau_s
+    c[st.C_CUT_DECAY] = cuttings.decay_factor(cfg.engine.dt_s, dyn.cut_tau_s)
+    c[st.C_T_DEBRIS] = dyn.cut_torque_nm
     return c
 
 
@@ -377,6 +396,9 @@ class HoleTotals:
     rock_length_m: float = 0.0
     bottom_true_m: float = 0.0
     force_max_n: float = 0.0
+    cuttings_in_kg: float = 0.0  # cuttings made
+    cuttings_out_kg: float = 0.0  # cuttings carried out
+    cuttings_left_kg: float = 0.0  # cuttings in the hole at its end
     extra: dict[str, float] = field(default_factory=dict)
 
 
@@ -417,8 +439,8 @@ class HoleRun:
         self._s[st.S_V] = dyn.approach_speed_m_s
         self._s[st.S_WEAR] = state.wear_w
         self._u = [0.0] * st.N_INPUT
-        self._u[st.U_ETA_CLEAR] = 1.0
         self._o = [0.0] * st.N_OUTPUT
+        self._o[st.O_ETA_CLEAR] = 1.0
         self._o[st.O_ETA_WEAR] = float(np.exp(-rig.actual.wear.k_eta * state.wear_w))
         self._acc = [0.0] * N_ACC
         self._piece = 0
@@ -442,6 +464,16 @@ class HoleRun:
         self._truth_events: list[dict[str, Any]] = []
         self._cmd = 0  # piece that the commands are read from
         self._ending = False
+        # Operating script of this hole, by depth; the same input as manual control.
+        self._actions = sorted(
+            (
+                action
+                for action in cfg.operation.actions
+                if action.applies(rig.config_id, plan.hole.hole_id)
+            ),
+            key=lambda action: action.at_md_m,
+        )
+        self._action_i = 0
         tuning, limits, nominal = rig.tuning, rig.limits, rig.nominal
         control_dt = self.n_control * self.dt
         limited = eff.limits.enabled
@@ -551,6 +583,8 @@ class HoleRun:
         self._short_from: float | None = None  # depth at which the air ran short
         set_pa = rig.control.get("percussion_pressure_pa", 0.0)
         self._u_return_ref = self._flush(True, set_pa, 1.0, 0.0, dry_run=True)
+        self._cuttings = eff.cuttings.enabled
+        self._capacity_ref = dyn.cut_capacity_kg_s
 
         # Logger.
         self.channels = rig.installed
@@ -673,6 +707,8 @@ class HoleRun:
                 acc[A_ETA_CONTACT] += o[4]
                 acc[A_DP_PERC] += o[12]
                 acc[A_U_RETURN] += u_return
+                acc[A_M_IN] += o[14]
+                acc[A_M_OUT] += o[15]
                 acc[A_STEPS] += 1.0
                 if rate > 0.0:
                     acc[A_ENERGY] += o[8] * dt
@@ -682,6 +718,7 @@ class HoleRun:
                     self._regain()
             else:  # the feed does not drive: the bottom stays
                 idle_step(s, u, c, o)
+                acc[A_M_OUT] += o[15]
             # True values of the channels (inverse of eqs. A1 and H1 with the actual
             # mechanism), then one step of the sensor chains.
             tv[0] = o[6]
@@ -755,10 +792,16 @@ class HoleRun:
                 "md_start_m": md_start,
                 "md_end_m": md_end,
                 "type": kind,
-                "source": "controller",
+                "source": "operator" if kind in _OPERATOR_EVENTS else "controller",
                 "result": result,
             }
         )
+
+    def command(self, kind: str, duration_s: float = 0.0, reason: str = "") -> bool:
+        """A command of the operator (``flush_only``, ``stop``, ``abort``): what the
+        operating script calls, and what manual control will call. Returns False if
+        the hole is not in a state that takes it."""
+        return self.sm.request(kind, duration_s, reason)
 
     def _bottom_now(self) -> float:
         """Depth that the controller reads between two samples: the depth sensor now,
@@ -789,6 +832,12 @@ class HoleRun:
         rop = self._rop_meas
         if self._i >= self.max_steps:
             sm.finish("stopped")
+        elif (
+            self._action_i < len(self._actions)
+            and bottom >= self._actions[self._action_i].at_md_m - sm.half_res_m
+            and self._run_action()
+        ):
+            pass
         else:
             sm.update(
                 bottom, measured[0], u[st.U_P_FEED], dp_rot, omega, omega_ff, rop, modes.saturated
@@ -815,10 +864,15 @@ class HoleRun:
             u[st.U_P_FEED] = u[st.U_P_PERC] = 0.0
             u[st.U_OMEGA] = modes.omega_rad_s if sm.rotating and not sm.ended else 0.0
             u[st.U_V_MOVE] = 0.0
+            if self.state == FLUSH_ONLY and self._flush_kind == FLUSH_HAMMER_AIR:
+                u[st.U_P_PERC] = modes.perc_pa  # the air stays on; no blow reaches the bit
         piece = self._piece
         flushing = (sm.driving or sm.rotating) and not sm.ended
-        self._u_return = self._flush(
+        u_return = self._u_return = self._flush(
             flushing, u[st.U_P_PERC], plan.supply_factor[piece], plan.water_head_m[piece]
+        )
+        u[st.U_CAPACITY] = cuttings.capacity_kg_s(
+            self._capacity_ref, u_return, self._u_return_ref, plan.clearing_factor[piece]
         )
         # The return lines carry their set pressure while the drive is on.
         rig = self.rig
@@ -831,6 +885,14 @@ class HoleRun:
             # limits are switched off: an unlimited feed would have no speed at all.
             u[st.U_V_FREE] = self._v_feed_max
             u[st.U_V_CAP] = self._v_feed_max if self._limits else float("inf")
+
+    def _run_action(self) -> bool:
+        """Hand the next step of the operating script to the state machine."""
+        action = self._actions[self._action_i]
+        taken = self.command(action.type, action.duration_s or 0.0, action.reason or "")
+        if taken:
+            self._action_i += 1
+        return taken
 
     def _flush(
         self,
@@ -926,8 +988,8 @@ class HoleRun:
         """The state machine ended the hole."""
         bottom = min(self._bottom_now(), self.plan.length_m)
         self.end_reason = reason
-        if reason == "fault":
-            self._add_event("fault", self.t_s, self.t_s, bottom, bottom, "anti_jam_failed")
+        if END_STATE[reason] == FAULT:
+            self._add_event("fault", self.t_s, self.t_s, bottom, bottom, self.sm.fault_cause)
         self._add_event("end", self.t_s, self.t_s, bottom, bottom, reason)
         self._ending = True
         # The sample in which the hole ends holds the means up to the end, not a blend
@@ -1052,11 +1114,15 @@ class HoleRun:
             s[st.S_WEAR],
             acc[A_DP_PERC] / n_drive,
             acc[A_U_RETURN] / n_drive,
+            o[st.O_ETA_CLEAR],
+            s[st.S_M_CUT],
         )
         truth_sums = (acc[A_TIME], acc[A_ROCK], acc[A_ENERGY])
         totals = self.totals
         totals.energy_j += acc[A_ENERGY]
         totals.rock_length_m += acc[A_ROCK]
+        totals.cuttings_in_kg += acc[A_M_IN]
+        totals.cuttings_out_kg += acc[A_M_OUT]
         if o[st.O_FORCE] > totals.force_max_n:
             totals.force_max_n = o[st.O_FORCE]
         if state not in _OUT_OF_HOLE or new_m > 0.0:
@@ -1109,8 +1175,8 @@ class HoleRun:
                 o[st.O_RATE],
                 o[st.O_E_ABS],
                 o[st.O_ETA_CONTACT],
-                u[st.U_ETA_CLEAR],
-                float("nan"),
+                o[st.O_ETA_CLEAR],
+                s[st.S_M_CUT] if self._cuttings else float("nan"),
                 s[st.S_WEAR],
                 o[st.O_DP_PERC],
             )
@@ -1149,6 +1215,7 @@ class HoleRun:
         totals.steps = i
         totals.time_s = i * self.dt
         totals.bottom_true_m = self._s[st.S_H]
+        totals.cuttings_left_kg = self._s[st.S_M_CUT]
 
     # ------------------------------------------------------------------- tables
 
@@ -1274,8 +1341,8 @@ class HoleRun:
         if self.percussive:
             truth |= {name: truth_mean[name] for name in ("e_abs_J", "eta_transfer", "eta_contact")}
         truth |= {
-            "eta_clear": 1.0,
-            "m_cut_kg": np.nan,
+            "eta_clear": truth_mean["eta_clear"],
+            "m_cut_kg": truth_mean["m_cut_kg"] if self._cuttings else np.nan,
             "eta_wear": truth_mean["eta_wear"],
             "wear_w": truth_mean["wear_w"],
             "rock_length_m": rock_length,
@@ -1406,6 +1473,17 @@ def _flush_events(plan: HolePlan) -> list[dict[str, Any]]:
             }
         )
     head = np.asarray(plan.water_head_m)
+    clearing = np.asarray(plan.clearing_factor)
+    for a, b in _runs(clearing < 1.0):
+        events.append(
+            {
+                "md_start_m": a * dz,
+                "md_end_m": b * dz,
+                "type": "clearing_loss",
+                "cause": "injected",
+                "magnitude": float(clearing[a:b].min()),
+            }
+        )
     for a, b in _runs(head > 0.0):
         events.append(
             {

@@ -146,6 +146,11 @@ class Dynamics:
     air_nozzle_loss_pa: float = 0.0  # at the compressor flow
     water_flow_m3_s: float = 0.0
     water_pressure_pa: float = 0.0  # at the set flow
+    # Cuttings (eqs. C1 to C3, C7, C8).
+    cut_tau_s: float = 1.0
+    cut_m_ref_kg: float = 1.0
+    cut_capacity_kg_s: float = 0.0
+    cut_torque_nm: float = 0.0
 
 
 # --------------------------------------------------------------------------- limits
@@ -397,6 +402,7 @@ def _dynamics(values: dict[str, dict[str, Any]]) -> Dynamics:
     feed, contact = values["feed"], values["contact"]
     rotation, string = values["rotation"], values["string"]
     air, water = values["air"], values["water"]
+    cuttings = values["cuttings"]
     per_min = M3_S_PER_M3_MIN
     return Dynamics(
         moving_mass_kg=feed["moving_mass_kg"],
@@ -418,6 +424,10 @@ def _dynamics(values: dict[str, dict[str, Any]]) -> Dynamics:
         air_nozzle_loss_pa=float(units.bar_to_pa(air.get("nozzle_loss_bar", 0.0))),
         water_flow_m3_s=water.get("flow_l_per_min", 0.0) * float(units.M3_S_PER_L_MIN),
         water_pressure_pa=float(units.bar_to_pa(water.get("pressure_bar", 0.0))),
+        cut_tau_s=cuttings["tau_clear_s"],
+        cut_m_ref_kg=cuttings["m_ref_kg"],
+        cut_capacity_kg_s=cuttings["capacity_kg_per_s"],
+        cut_torque_nm=cuttings["torque_debris_nm"],
     )
 
 

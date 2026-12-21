@@ -54,6 +54,11 @@ TH:
       damping_nms: 0.0
     string:
       wall_torque_nm_per_m: 1.0   # wall contact torque per metre of hole (eq. H7)
+    cuttings:                    # eqs. C1 to C3, C7, C8
+      tau_clear_s: 1.0
+      m_ref_kg: 2.0
+      capacity_kg_per_s: 1.0      # at the return velocity of the nominal flushing flow
+      torque_debris_nm: 20.0     # with m_ref_kg left in the hole
     water:                       # flushing water (docs/PHYSICS.md §5)
       flow_l_per_min: 60.0        # set flow
       pressure_bar: 10.0          # pressure at the set flow (Δp = k_w·Q²)
@@ -157,6 +162,11 @@ DTH:
       damping_nms: 0.0
     string:
       wall_torque_nm_per_m: 5.0   # wall contact torque per metre of hole (eq. H7)
+    cuttings:                    # eqs. C1 to C3, C7, C8
+      tau_clear_s: 2.0
+      m_ref_kg: 30.0
+      capacity_kg_per_s: 3.0      # at the return velocity of the nominal flushing flow
+      torque_debris_nm: 200.0     # with m_ref_kg left in the hole
     air:                         # eqs. D1 to D9
       compressor_flow_m3_per_min: 25.0   # replaced by the profile value where published
       line_loss_bar: 0.0          # receiver to hammer inlet (eq. D1)
@@ -219,6 +229,11 @@ ROTARY:
       damping_nms: 0.0
     string:
       wall_torque_nm_per_m: 10.0   # wall contact torque per metre of hole (eq. H7)
+    cuttings:                    # eqs. C1 to C3, C7, C8
+      tau_clear_s: 2.0
+      m_ref_kg: 50.0
+      capacity_kg_per_s: 5.0      # at the return velocity of the nominal flushing flow
+      torque_debris_nm: 500.0     # with m_ref_kg left in the hole
     air:                         # eqs. D5 to D9: flushing air through the bit nozzles
       compressor_flow_m3_per_min: 40.0   # replaced by the profile value where published
       line_loss_bar: 0.0

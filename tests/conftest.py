@@ -172,7 +172,7 @@ def kit_raw(**updates: Any) -> dict[str, Any]:
         },
         "engine": {"kind": "quasi_static", "dz_m": 0.01},
         "interaction": {"model": "kit_v1"},
-        "effects": copy.deepcopy(v1["effects"]),
+        "effects": {**copy.deepcopy(v1["effects"]), "cuttings": {"enabled": False}},
         "logging": {"depth_interval_m": 0.05},
         "output": {"plots": False},
     }

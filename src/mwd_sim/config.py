@@ -126,6 +126,7 @@ class UnitConfig(_Model):
     ucs_cv: NonNegativeFloat = 0.2
     abrasivity: UnitFraction = 0.4
     fracture_index: UnitFraction = 0.0
+    density_kg_m3: PositiveFloat = 2700.0  # mass of the cuttings (eq. C1); time domain only
     coefficients: UnitCoefficients = UnitCoefficients()
 
 
@@ -512,8 +513,16 @@ class WaterHeadInjection(_TimeInjection):
     head_m: PositiveFloat
 
 
+class ClearingCapacityInjection(_TimeInjection):
+    """The return flow carries out a share of what it could (eq. C7; virtual
+    experiment T07)."""
+
+    type: Literal["clearing_capacity"]
+    factor: NonNegativeFloat
+
+
 InjectionConfig = Annotated[
-    ToolEfficiencyInjection | SupplyDropInjection | WaterHeadInjection,
+    ToolEfficiencyInjection | SupplyDropInjection | WaterHeadInjection | ClearingCapacityInjection,
     Field(discriminator="type"),
 ]
 # Injections that the quasi-static engine applies as well.
@@ -528,7 +537,47 @@ _TOGGLES = (
     "limits",
     "rod_change",
     "sensor_noise",
+    "cuttings",
 )
+
+
+class CuttingsEffectConfig(_Model):
+    """Cuttings balance of the time-domain engine (eqs. C1 to C3, C7, C8). Switched
+    off, the clearing efficiency is 1 and the cuttings add no torque."""
+
+    enabled: bool = True
+
+
+ABORT_REASONS = ("stopped", "fault", "data_loss")
+
+
+class ActionConfig(_Model):
+    """One step of the operating script: what the operator does when the hole reaches
+    a depth (docs/PHASE3.md, design 6). Time-domain engine only."""
+
+    type: Literal["flush_only", "stop", "abort"]
+    hole_id: str | None = None
+    config_id: str | None = None
+    at_md_m: NonNegativeFloat
+    duration_s: PositiveFloat | None = None
+    reason: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> ActionConfig:
+        if self.hole_id is None and self.config_id is None:
+            raise ValueError("an action needs hole_id or config_id")
+        if self.type in ("flush_only", "stop") and self.duration_s is None:
+            raise ValueError(f"an action of type {self.type} needs duration_s")
+        if self.type == "abort" and self.reason not in ABORT_REASONS:
+            raise ValueError(f"reason of an abort must be one of {list(ABORT_REASONS)}")
+        return self
+
+    def applies(self, config_id: str, hole_id: str) -> bool:
+        return self.config_id in (None, config_id) and self.hole_id in (None, hole_id)
+
+
+class OperationConfig(_Model):
+    actions: list[ActionConfig] = []
 
 
 class EffectsConfig(_Model):
@@ -540,6 +589,7 @@ class EffectsConfig(_Model):
     limits: LimitsEffectConfig = LimitsEffectConfig()
     rod_change: RodChangeConfig = RodChangeConfig()
     sensor_noise: SensorNoiseConfig = SensorNoiseConfig()
+    cuttings: CuttingsEffectConfig = CuttingsEffectConfig()
     injections: list[InjectionConfig] = []
 
     @classmethod
@@ -700,6 +750,15 @@ class WaterValues(_Model):
     pressure_bar: NonNegativeFloat | None = None  # pressure at the set flow (Δp = k_w·Q²)
 
 
+class CuttingsValues(_Model):
+    """Cuttings and their clearing (eqs. C1 to C3, C7, C8). Time-domain engine only."""
+
+    tau_clear_s: PositiveFloat | None = None
+    m_ref_kg: PositiveFloat | None = None
+    capacity_kg_per_s: NonNegativeFloat | None = None  # at the nominal return velocity
+    torque_debris_nm: NonNegativeFloat | None = None  # with m_ref_kg left in the hole
+
+
 class MechanismValues(_Model):
     """Values that specification sheets do not publish (docs/EQUIPMENT.md §4).
 
@@ -716,6 +775,7 @@ class MechanismValues(_Model):
     contact: ContactValues = ContactValues()
     air: AirValues = AirValues()
     water: WaterValues = WaterValues()
+    cuttings: CuttingsValues = CuttingsValues()
 
 
 # Values under ``assumed`` and ``actual`` that only the time-domain engine uses, by group.
@@ -728,6 +788,7 @@ TIME_DOMAIN_VALUES: dict[str, frozenset[str]] = {
     "string": frozenset({"wall_torque_nm_per_m"}),
     "air": frozenset(AirValues.model_fields),
     "water": frozenset(WaterValues.model_fields),
+    "cuttings": frozenset(CuttingsValues.model_fields),
 }
 
 
@@ -1072,6 +1133,7 @@ class Scenario(_Model):
     engine: EngineConfig = EngineConfig()
     interaction: InteractionConfig = InteractionConfig()
     effects: EffectsConfig = EffectsConfig()
+    operation: OperationConfig = OperationConfig()
     logging: LoggingConfig = LoggingConfig()
     labels: list[LabelSpec] = []
     output: OutputConfig = OutputConfig()
@@ -1132,6 +1194,12 @@ class Scenario(_Model):
                     f"effects.injections[{j}].config_id '{injection.config_id}' is not an "
                     f"equipment config_id {ids}"
                 )
+        for j, action in enumerate(self.operation.actions):
+            if action.config_id is not None and action.config_id not in ids:
+                raise ValueError(
+                    f"operation.actions[{j}].config_id '{action.config_id}' is not an "
+                    f"equipment config_id {ids}"
+                )
         return self
 
     def _check_engine(self) -> None:
@@ -1180,6 +1248,8 @@ class Scenario(_Model):
         for i, injection in enumerate(self.effects.injections):
             if injection.type not in QUASI_STATIC_INJECTIONS:
                 found.append(f"effects.injections[{i}] (type {injection.type})")
+        for i, action in enumerate(self.operation.actions):
+            found.append(f"operation.actions[{i}] (type {action.type})")
         return found
 
     def _check_equipment(self, index: int, entry: EquipmentEntry) -> None:

@@ -281,6 +281,20 @@ def _hole_engine(kind: str) -> Any:
     return time_domain.simulate_hole
 
 
+def _check_hole_ids(cfg: Scenario, hole_ids: set[str]) -> None:
+    """Actions and injections that name a hole must name one of the pattern."""
+    named = [
+        (f"operation.actions[{i}]", action.hole_id)
+        for i, action in enumerate(cfg.operation.actions)
+    ] + [
+        (f"effects.injections[{i}]", getattr(injection, "hole_id", None))
+        for i, injection in enumerate(cfg.effects.injections)
+    ]
+    for where, hole_id in named:
+        if hole_id is not None and hole_id not in hole_ids:
+            raise ValueError(f"{where}.hole_id '{hole_id}' is not a hole of the pattern")
+
+
 def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
     """Build the rock grid, drill every hole configuration by configuration and collect
     the tables of the data contract.
@@ -294,6 +308,7 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
     rigs = cfg.rig_configs()
     holes = generate_holes(cfg.pattern, cfg.config_ids)
     check_holes_in_grid(holes, cfg.geology.grid)
+    _check_hole_ids(cfg, {hole.hole_id for hole in holes})
     grid = build_grid(cfg.geology, _rng(seeds.geology, _STREAM_GEOLOGY))
 
     operators = list(dict.fromkeys(rig.operator_id for rig in rigs))

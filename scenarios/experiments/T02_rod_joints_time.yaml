@@ -64,6 +64,7 @@ effects:
   limits: {enabled: false}
   rod_change: {enabled: true, time_s: 20}
   sensor_noise: {enabled: false}
+  cuttings: {enabled: false}
 
 logging: {depth_interval_m: 0.05}
 

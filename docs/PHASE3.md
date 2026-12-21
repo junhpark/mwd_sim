@@ -159,6 +159,11 @@ geology/joints.py      유한 절리면과 얇은 층의 교차(G3, G4)
 | `rotation.idle_torque_nm` | 10 | 100 | 200 | |
 | `rotation.damping_nms` | 0 | 0 | 0 | |
 | `string.wall_torque_nm_per_m` | 1 | 5 | 10 | |
+| `air.compressor_flow_m3_per_min` | — | 25 | 40 | 프로파일에 압축기 유량이 있으면 그 값을 쓴다 |
+| `air.line_loss_bar`, `air.leak_m3_per_min`, `air.bypass_m3_per_min` | — | 0 | 0 | 기본은 손실 없음(L0와 같은 타격). 우회량은 DTH만 |
+| `air.hammer_flow_m3_per_min` | — | 15 | — | 소비량 표가 없는 해머의 정격 압력에서의 소비량 |
+| `air.nozzle_loss_bar` | — | — | 2 | 압축기 유량에서의 비트 노즐 손실(식 D9) |
+| `water.flow_l_per_min`, `water.pressure_bar` | 60, 10 | — | — | 수세 설정 유량과 그 유량에서의 압력 |
 | `cuttings.tau_clear_s` | 1 | 2 | 2 | |
 | `cuttings.m_ref_kg` | 2 | 30 | 50 | 정상상태 잔류량에서 `η_clear`가 0.9 이상 |
 | `cuttings.capacity_kg_per_s` | 1 | 3 | 5 | 정상 굴진의 암분 생성량보다 크게 |
@@ -177,7 +182,7 @@ geology/joints.py      유한 절리면과 얇은 층의 교차(G3, G4)
 - [x] 작업 4: 회전 구동과 구동 한계
 - [x] 작업 5: 센서 사슬과 표본
 - [x] 작업 6: 제어 모드와 상태기계 (끝나면 초안 PR)
-- [ ] 작업 7: 공압과 세척 유량
+- [x] 작업 7: 공압과 세척 유량
 - [ ] 작업 8: 암분, 배출, 마모
 - [ ] 작업 9: 유한 절리면, 얇은 층, 개구
 - [ ] 작업 10: 재진입, 정지, 계측 고장
@@ -316,6 +321,11 @@ geology/joints.py      유한 절리면과 얇은 층의 교차(G3, G4)
 - 주입: `supply_drop`(압축기 유량 배율), `water_head`(수두, 식 D2).
 - 가상 실험 `T06_air_supply.yaml`: 같은 DTH 공 두 개에 공급 감소와 수두 증가를 따로 준다. 두 경우 모두 `dp_hammer_Pa`와 천공속도가 떨어진다. 정답 자료의 사건은 `supply_drop`과 `backpressure_rise`로 다르다. 공급 감소는 `air_p`에 나타나고 수두 증가는 나타나지 않는다. `air_p`를 설치하지 않은 설정판에서는 두 공의 측정 채널이 같은 모양으로 변한다.
 - 테스트: §13의 D5, D7 값. 운전점에서 수요와 공급의 잔차가 허용 오차 안이다. 공급이 모자라면 `supply_short`로 표시되고 입구압이 설정보다 낮다.
+- 구현하면서 정한 것([PHYSICS.md](PHYSICS.md) §5)
+  - 새 채널 `air_q_ref`, `water_p`, `water_q`의 센서 범위와 분해능은 `assumed_defaults.yaml`의 방식별 `time_domain.sensors`에 둔다. L0가 읽는 맨 위 `sensors`는 그대로다.
+  - 주입에 `hole_id`를 둘 수 있다(같은 설정판의 두 공에 원인을 따로 넣기 위해). `supply_drop`, `water_head`는 시간 영역 엔진에서만 쓴다.
+  - 환상부 검사(관 외경 < 공경)는 시간 영역 설정판을 해석할 때 한다. L0의 입력 검사는 바꾸지 않는다.
+  - T06은 프로파일 `DI650i_T3_MRH6`(압축기 28.3 m³/min)과 해머 `ROK_600A`의 소비량 표를 쓰고, 수두는 공급 감소와 같은 차압 저하를 내는 값으로 맞췄다. 암분 효과가 섞이지 않게 2 m 공으로 짧게 둔다.
 
 ### 작업 8. 암분, 배출, 마모
 

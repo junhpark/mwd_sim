@@ -24,13 +24,14 @@ import yaml
 from mwd_sim import units
 from mwd_sim.config import EquipmentEntry, MechanismValues
 from mwd_sim.equipment.profiles import (
+    M3_S_PER_M3_MIN,
     EquipmentProfile,
     Method,
     MotorOption,
     get_profile,
     motor_options_for,
 )
-from mwd_sim.equipment.tools import TOOL_KIND, ToolSpec, get_tool
+from mwd_sim.equipment.tools import TOOL_KIND, ToolSpec, air_table, get_tool
 from mwd_sim.interaction.energy import area_m2
 
 ASSUMED_SOURCE = "assumed default"
@@ -136,6 +137,15 @@ class Dynamics:
     idle_torque_nm: float
     rot_damping_nms: float
     wall_torque_nm_per_m: float
+    # Flushing circuit (eqs. D1 to D9). Zero where a method does not have the medium.
+    air_compressor_flow_m3_s: float = 0.0
+    air_line_loss_pa: float = 0.0
+    air_leak_m3_s: float = 0.0
+    air_bypass_m3_s: float = 0.0
+    air_hammer_flow_m3_s: float = 0.0  # at the rated pressure, without a consumption table
+    air_nozzle_loss_pa: float = 0.0  # at the compressor flow
+    water_flow_m3_s: float = 0.0
+    water_pressure_pa: float = 0.0  # at the set flow
 
 
 # --------------------------------------------------------------------------- limits
@@ -195,9 +205,9 @@ class SensorSpec:
 # sensor chain (the order in which the noise of a sample is drawn).
 _COMMON_CHANNELS = ("p_feed_A", "p_feed_B", "p_rot_in", "p_rot_out", "rpm")
 TIME_DOMAIN_CHANNELS: dict[str, tuple[str, ...]] = {
-    "TH": (*_COMMON_CHANNELS, "p_perc", "freq_hz"),
-    "DTH": (*_COMMON_CHANNELS, "air_p"),
-    "ROTARY": _COMMON_CHANNELS,
+    "TH": (*_COMMON_CHANNELS, "p_perc", "freq_hz", "water_p", "water_q"),
+    "DTH": (*_COMMON_CHANNELS, "air_p", "air_q_ref"),
+    "ROTARY": (*_COMMON_CHANNELS, "air_p", "air_q_ref"),
 }
 
 
@@ -237,6 +247,8 @@ class RigConfig:
     nominal_dyn: Dynamics | None = None
     actual_dyn: Dynamics | None = None
     tuning: dict[str, float] = field(default_factory=dict)  # controller and logger coefficients
+    # Consumption table of a DTH hammer (pressures in Pa, flows in m³/s); None without one.
+    air_table: tuple[tuple[float, ...], tuple[float, ...]] | None = None
     installed: tuple[str, ...] = ()  # channels of the time log and of the depth log made from it
 
     @property
@@ -296,6 +308,13 @@ def _merged_values(
             provenance["impact.pressure_rated_bar"] = {
                 "source": f"{profile.source} (rated point assumed at the maximum pressure)",
                 "assumed": True,
+            }
+    if time_domain and profile is not None and profile.air_flow_m3_s is not None:
+        if "compressor_flow_m3_per_min" in nominal["air"]:
+            nominal["air"]["compressor_flow_m3_per_min"] = profile.air_flow_m3_s / M3_S_PER_M3_MIN
+            provenance["air.compressor_flow_m3_per_min"] = {
+                "source": profile.source,
+                "assumed": False,
             }
     overrides = entry.assumed.model_dump(exclude_none=True)
     for group, values in overrides.items():
@@ -377,6 +396,8 @@ def _mechanism(
 def _dynamics(values: dict[str, dict[str, Any]]) -> Dynamics:
     feed, contact = values["feed"], values["contact"]
     rotation, string = values["rotation"], values["string"]
+    air, water = values["air"], values["water"]
+    per_min = M3_S_PER_M3_MIN
     return Dynamics(
         moving_mass_kg=feed["moving_mass_kg"],
         feed_tau_s=feed["tau_s"],
@@ -389,6 +410,14 @@ def _dynamics(values: dict[str, dict[str, Any]]) -> Dynamics:
         idle_torque_nm=rotation["idle_torque_nm"],
         rot_damping_nms=rotation["damping_nms"],
         wall_torque_nm_per_m=string["wall_torque_nm_per_m"],
+        air_compressor_flow_m3_s=air.get("compressor_flow_m3_per_min", 0.0) * per_min,
+        air_line_loss_pa=float(units.bar_to_pa(air.get("line_loss_bar", 0.0))),
+        air_leak_m3_s=air.get("leak_m3_per_min", 0.0) * per_min,
+        air_bypass_m3_s=air.get("bypass_m3_per_min", 0.0) * per_min,
+        air_hammer_flow_m3_s=air.get("hammer_flow_m3_per_min", 0.0) * per_min,
+        air_nozzle_loss_pa=float(units.bar_to_pa(air.get("nozzle_loss_bar", 0.0))),
+        water_flow_m3_s=water.get("flow_l_per_min", 0.0) * float(units.M3_S_PER_L_MIN),
+        water_pressure_pa=float(units.bar_to_pa(water.get("pressure_bar", 0.0))),
     )
 
 
@@ -653,8 +682,16 @@ def resolve_rig_config(
         if channel != "assumed"
     }
     installed: tuple[str, ...] = ()
+    hammer_table = None
     if time_domain:
         sensors, installed = _sensor_chains(entry, sensors)
+        if actual.string.pipe_od_m >= bit_d_m:  # eq. D5 needs an annulus
+            raise EquipmentError(
+                f"string.pipe_od_mm ({actual.string.pipe_od_m * 1000:g} mm) must be smaller "
+                f"than tool.bit_d_mm ({bit_d_m * 1000:g} mm): no annulus for the return flow"
+            )
+        if method == "DTH" and entry.tool.id is not None:
+            hammer_table = air_table(entry.tool.id)
     return RigConfig(
         config_id=entry.config_id,
         rig_id=entry.rig_id or entry.config_id,
@@ -684,6 +721,7 @@ def resolve_rig_config(
         nominal_dyn=nominal_dyn,
         actual_dyn=actual_dyn,
         tuning=tuning,
+        air_table=hammer_table,
         installed=installed,
     )
 

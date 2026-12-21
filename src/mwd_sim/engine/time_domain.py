@@ -65,7 +65,7 @@ from mwd_sim.measurement.sensors import (
     SensorChain,
     quantize,
 )
-from mwd_sim.mechanics import axial, impact, rotation
+from mwd_sim.mechanics import axial, impact, pneumatics, rotation
 
 _NEW_DEPTH = NEW_DEPTH
 # States whose samples are not part of the depth log: the bit is not at work in the hole.
@@ -76,6 +76,10 @@ MODE_DRIVE, MODE_HOLD = 0, 1
 
 _DEPTH_TOL_M = 1.0e-12
 _ATM_PA = float(units.ATM_PA)
+# Back pressure that stops a hammer whose inlet pressure is below its table.
+_NO_HAMMER_PA = 1.0e12
+# What flushes the hole.
+FLUSH_WATER, FLUSH_HAMMER_AIR, FLUSH_AIR = 1, 2, 3
 _BITS = (int(q.QualityBit.DEPTH_ERROR), int(q.QualityBit.SATURATED),
          int(q.QualityBit.CONTROL_INTERVENTION), int(q.QualityBit.REENTRY))  # fmt: skip
 
@@ -90,8 +94,9 @@ _BITS = (int(q.QualityBit.DEPTH_ERROR), int(q.QualityBit.SATURATED),
     A_TIME,  # time in which the bottom advanced (s)
     A_DP_PERC,
     A_STEPS,  # steps in which the feed drove
-) = range(9)
-N_ACC = 9
+    A_U_RETURN,
+) = range(10)
+N_ACC = 10
 _RPM_PER_RAD_S = 60.0 / (2.0 * pi)
 # Derived channels of a sample; the depth log averages them like the measured channels.
 DERIVED_MEANS = ("wob_N", "torque_bit_Nm")
@@ -105,6 +110,8 @@ TRUTH_MEANS = (
     "eta_transfer",
     "eta_wear",
     "wear_w",
+    "dp_hammer_Pa",
+    "u_return_m_s",
 )
 # ... and sums.
 TRUTH_SUMS = ("t_true_s", "rock_length_m", "energy_J")
@@ -137,6 +144,8 @@ class HolePlan:
     string_by_count: list[tuple[float, float]] | None
     gaps: list[tuple[float, float, str]]  # openings: start, end, cause
     injected: np.ndarray  # injected tool efficiency by piece
+    supply_factor: list[float]  # injected share of the compressor flow by piece
+    water_head_m: list[float]  # injected head of water in the hole by piece
 
     @property
     def n(self) -> int:
@@ -245,7 +254,31 @@ def build_plan(
         string_by_count=by_count,
         gaps=gaps,
         injected=injected,
+        supply_factor=_injected(cfg, rig, hole, md, "supply_drop", "factor", 1.0, product=True),
+        water_head_m=_injected(cfg, rig, hole, md, "water_head", "head_m", 0.0, product=False),
     )
+
+
+def _injected(
+    cfg: Scenario,
+    rig: RigConfig,
+    hole: Hole,
+    md: np.ndarray,
+    kind: str,
+    field_name: str,
+    start: float,
+    *,
+    product: bool,
+) -> list[float]:
+    """Value of one kind of injection by piece: factors multiply, the others add."""
+    values = np.full(len(md), start)
+    for injection in cfg.effects.injections:
+        if injection.type != kind or not injection.applies(rig.config_id, hole.hole_id):  # type: ignore[union-attr]
+            continue
+        inside = (md >= injection.from_md_m) & (md < injection.to_md_m)
+        amount = getattr(injection, field_name)
+        values = np.where(inside, values * amount if product else values + amount, values)
+    return values.tolist()
 
 
 def hole_constants(
@@ -498,6 +531,27 @@ class HoleRun:
         self._p_feed_b = self._p_rot_out = 0.0
         self._extra = {"TH": 1, "DTH": 2}.get(rig.method, 0)
 
+        # Flushing (eqs. D1 to D9): hammer air, air through the bit, or water.
+        self._flush_kind = {"TH": FLUSH_WATER, "DTH": FLUSH_HAMMER_AIR}.get(rig.method, FLUSH_AIR)
+        self._annulus_m2 = pneumatics.annulus_area_m2(rig.bit_d_m, rig.actual.string.pipe_od_m)
+        self._air_supply = dyn.air_compressor_flow_m3_s
+        self._air_line = dyn.air_line_loss_pa
+        self._air_other = dyn.air_leak_m3_s + dyn.air_bypass_m3_s
+        self._air_leak, self._air_bypass = dyn.air_leak_m3_s, dyn.air_bypass_m3_s
+        self._air_table = hammer_table(rig)
+        self._k_nozzle = (
+            dyn.air_nozzle_loss_pa / self._air_supply**2 if self._air_supply > 0.0 else 0.0
+        )
+        self._water = (dyn.water_flow_m3_s, dyn.water_pressure_pa)
+        self._air_key = (-1.0, -1.0)  # set pressure and supply of the cached operating point
+        self._air_point = (0.0, 0.0, pneumatics.OK)
+        self._air_status = pneumatics.OK
+        self._flow_p = self._flow_q = 0.0  # true values of the flushing channels
+        self._u_return = 0.0
+        self._short_from: float | None = None  # depth at which the air ran short
+        set_pa = rig.control.get("percussion_pressure_pa", 0.0)
+        self._u_return_ref = self._flush(True, set_pa, 1.0, 0.0, dry_run=True)
+
         # Logger.
         self.channels = rig.installed
         self._logged = [self._ix[name] for name in self.channels]
@@ -596,6 +650,8 @@ class HoleRun:
         tv, chain_step, extra = self._tv, self.chain.step, self._extra
         per_torque_pa = self._per_torque_pa
         p_feed_b, p_rot_out = self._p_feed_b, self._p_rot_out
+        flow_p, flow_q, u_return = self._flow_p, self._flow_q, self._u_return
+        air_offset = self._air_line + _ATM_PA
         i = self._i
         mode = self.mode
         while i < n_until:
@@ -604,6 +660,7 @@ class HoleRun:
                 self._control()
                 mode = self.mode
                 p_feed_b, p_rot_out = self._p_feed_b, self._p_rot_out
+                flow_p, flow_q, u_return = self._flow_p, self._flow_q, self._u_return
             if mode == MODE_DRIVE:
                 if s[2] >= self._edge_m or s[2] >= self._gap_m - _DEPTH_TOL_M:
                     self._move_bottom()
@@ -614,6 +671,8 @@ class HoleRun:
                 acc[A_TORQUE] += o[2]
                 acc[A_E_ABS] += o[3]
                 acc[A_ETA_CONTACT] += o[4]
+                acc[A_DP_PERC] += o[12]
+                acc[A_U_RETURN] += u_return
                 acc[A_STEPS] += 1.0
                 if rate > 0.0:
                     acc[A_ENERGY] += o[8] * dt
@@ -623,7 +682,6 @@ class HoleRun:
                     self._regain()
             else:  # the feed does not drive: the bottom stays
                 idle_step(s, u, c, o)
-            acc[A_DP_PERC] += o[12]
             # True values of the channels (inverse of eqs. A1 and H1 with the actual
             # mechanism), then one step of the sensor chains.
             tv[0] = o[6]
@@ -634,8 +692,15 @@ class HoleRun:
             if extra == 1:
                 tv[5] = s[7]
                 tv[6] = o[5]
+                tv[7] = flow_p
+                tv[8] = flow_q
             elif extra == 2:
-                tv[5] = s[7] + _ATM_PA  # the supply air is stored as an absolute pressure
+                # Supply air at the surface, stored as an absolute pressure (eq. D1).
+                tv[5] = s[7] + air_offset
+                tv[6] = flow_q
+            else:
+                tv[5] = flow_p
+                tv[6] = flow_q
             chain_step(tv)
             i += 1
             if i % n_sample == 0:
@@ -750,6 +815,11 @@ class HoleRun:
             u[st.U_P_FEED] = u[st.U_P_PERC] = 0.0
             u[st.U_OMEGA] = modes.omega_rad_s if sm.rotating and not sm.ended else 0.0
             u[st.U_V_MOVE] = 0.0
+        piece = self._piece
+        flushing = (sm.driving or sm.rotating) and not sm.ended
+        self._u_return = self._flush(
+            flushing, u[st.U_P_PERC], plan.supply_factor[piece], plan.water_head_m[piece]
+        )
         # The return lines carry their set pressure while the drive is on.
         rig = self.rig
         self._p_feed_b = rig.actual.feed.return_pressure_pa if u[st.U_P_FEED] > 0.0 else 0.0
@@ -761,6 +831,96 @@ class HoleRun:
             # limits are switched off: an unlimited feed would have no speed at all.
             u[st.U_V_FREE] = self._v_feed_max
             u[st.U_V_CAP] = self._v_feed_max if self._limits else float("inf")
+
+    def _flush(
+        self,
+        flushing: bool,
+        p_set_pa: float,
+        supply_factor: float,
+        water_head_m: float,
+        dry_run: bool = False,
+    ) -> float:
+        """Flushing circuit for one controller period (docs/PHYSICS.md §5).
+
+        Sets the hammer inlet and back pressure of a DTH hammer (eqs. D1 to D3 at the
+        operating point), the true values of the flushing channels and returns the
+        return velocity in the annulus (eqs. D6, D7). ``dry_run`` only returns the
+        velocity: the reference of eq. C7.
+        """
+        kind = self._flush_kind
+        back = pneumatics.back_pressure_pa(0.0, water_head_m)  # annulus loss: none (assumed)
+        flow_p = flow_q = u_return = 0.0
+        if kind == FLUSH_WATER:
+            if flushing:
+                flow_q, flow_p = self._water
+                u_return = pneumatics.return_velocity_m_s(flow_q, self._annulus_m2)
+        elif kind == FLUSH_AIR:
+            if flushing:
+                flow_q = max(0.0, self._air_supply * supply_factor - self._air_leak)
+                flow_p = (
+                    _ATM_PA
+                    + self._air_line
+                    + pneumatics.nozzle_loss_pa(self._k_nozzle, flow_q)
+                    + back
+                )
+                u_return = pneumatics.return_velocity_m_s(
+                    pneumatics.local_flow_m3_s(flow_q, _ATM_PA + back), self._annulus_m2
+                )
+            else:
+                flow_p = _ATM_PA
+        else:  # the hammer exhaust flushes the hole
+            status = pneumatics.OK
+            inlet = hammer_flow = 0.0
+            if p_set_pa > 0.0:
+                supply = self._air_supply * supply_factor
+                key = (p_set_pa, supply)
+                if key != self._air_key:
+                    table_p, table_q = self._air_table
+                    self._air_point = pneumatics.operating_point(
+                        p_set_pa,
+                        supply,
+                        table_p,
+                        table_q,
+                        self._air_line,
+                        self._air_leak,
+                        self._air_bypass,
+                    )
+                    self._air_key = key
+                inlet, hammer_flow, status = self._air_point
+                # A stopped hammer takes nothing; leak and bypass still flow.
+                flow_q = min(hammer_flow + self._air_other, supply)
+                through = hammer_flow + self._air_bypass
+                u_return = pneumatics.return_velocity_m_s(
+                    pneumatics.local_flow_m3_s(through, _ATM_PA + back), self._annulus_m2
+                )
+            if dry_run:
+                return u_return
+            u = self._u
+            u[st.U_P_PERC] = inlet if inlet > 0.0 else 0.0
+            u[st.U_P_BACK] = back if hammer_flow > 0.0 or p_set_pa <= 0.0 else _NO_HAMMER_PA
+            self._air_status = status
+            self._track_supply(status == pneumatics.SUPPLY_SHORT and supply_factor >= 1.0)
+        if dry_run:
+            return u_return
+        self._flow_p, self._flow_q = flow_p, flow_q
+        return u_return
+
+    def _track_supply(self, short: bool) -> None:
+        """A compressor that cannot hold the set pressure, as a truth event. An injected
+        supply drop is in the plan already."""
+        h = self._s[st.S_H]
+        if short and self._short_from is None:
+            self._short_from = h
+        elif not short and self._short_from is not None:
+            self._truth_events.append(
+                {
+                    "md_start_m": self._short_from,
+                    "md_end_m": h,
+                    "type": "supply_drop",
+                    "cause": "demand",
+                }
+            )
+            self._short_from = None
 
     def _end(self, reason: str) -> None:
         """The state machine ended the hole."""
@@ -791,8 +951,14 @@ class HoleRun:
         if self._extra == 1:
             tv[5] = s[st.S_P_PERC]
             tv[6] = st.f_blow(s[st.S_P_PERC], self._c[st.C_F_RATED], self._c[st.C_P_RATED])
+            tv[7] = self._flow_p
+            tv[8] = self._flow_q
         elif self._extra == 2:
-            tv[5] = s[st.S_P_PERC] + _ATM_PA
+            tv[5] = s[st.S_P_PERC] + self._air_line + _ATM_PA
+            tv[6] = self._flow_q
+        else:
+            tv[5] = self._flow_p
+            tv[6] = self._flow_q
 
     def _track_faults(self, bottom_m: float) -> None:
         """Random faults of the sensors as truth events; samples in a row are one event."""
@@ -884,6 +1050,8 @@ class HoleRun:
             self._u[st.U_ETA_TRANSFER],
             o[st.O_ETA_WEAR],
             s[st.S_WEAR],
+            acc[A_DP_PERC] / n_drive,
+            acc[A_U_RETURN] / n_drive,
         )
         truth_sums = (acc[A_TIME], acc[A_ROCK], acc[A_ENERGY])
         totals = self.totals
@@ -944,6 +1112,7 @@ class HoleRun:
                 u[st.U_ETA_CLEAR],
                 float("nan"),
                 s[st.S_WEAR],
+                o[st.O_DP_PERC],
             )
         )
         if self.on_sample is not None:
@@ -970,6 +1139,7 @@ class HoleRun:
             self._i = i
             self.sm.finish("stopped")
             self.state = self.sm.state
+        self._track_supply(False)
         # Faults that are still open end with the hole.
         self.stage.fault[:] = [FAULT_NONE] * len(self.stage.fault)
         self._track_faults(self.tracker.bottom_m)
@@ -1111,8 +1281,11 @@ class HoleRun:
             "rock_length_m": rock_length,
             "rop_true_m_s": rop_true,
             "se_true_MPa": units.pa_to_mpa(se_bin_pa(energy, rig.bit_area_m2 * rock_length)),
-            "state_true": state_main,
         }
+        if rig.method == "DTH":
+            truth["dp_hammer_Pa"] = truth_mean["dp_hammer_Pa"]
+        truth["u_return_m_s"] = truth_mean["u_return_m_s"]
+        truth["state_true"] = state_main
 
         geology = SimpleNamespace(
             rock=rock,
@@ -1122,7 +1295,8 @@ class HoleRun:
         model = SimpleNamespace(method="top_hammer" if rig.method == "TH" else "other")
         truth_events = _geology_events(geology, plan_grid_names(cfg), plan.dz_m, model)  # type: ignore[arg-type]
         truth_events = sorted(
-            truth_events + self._truth_events, key=lambda event: event["md_start_m"]
+            truth_events + self._truth_events + _flush_events(plan),
+            key=lambda event: event["md_start_m"],
         )
         for event in truth_events:
             event |= {"hole_id": hole.hole_id, "pass_id": PASS_ID}
@@ -1192,12 +1366,57 @@ class HoleRun:
             "eta_clear",
             "m_cut_kg",
             "wear_w",
+            "dp_hammer_Pa",
         ]
         truth = pd.DataFrame(self._sample_truth, columns=truth_columns)
         if not self.percussive:
             truth = truth.drop(columns=["e_abs_J", "eta_contact"])
+        if rig.method != "DTH":
+            truth = truth.drop(columns="dp_hammer_Pa")
         truth["state_true"] = state_name
         return sample, pd.concat([key, truth], axis=1)
+
+
+def hammer_table(rig: RigConfig) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Consumption table of the DTH hammer of a configuration. A hammer without a
+    published table gets a straight line through the assumed flow at its rated
+    pressure, from zero up to twice that pressure."""
+    if rig.air_table is not None:
+        return rig.air_table
+    dyn, spec = rig.actual_dyn, rig.actual.impact
+    if dyn is None or spec is None:
+        return (0.0, 1.0), (0.0, 0.0)
+    p, flow = spec.pressure_rated_pa, dyn.air_hammer_flow_m3_s
+    return (0.0, p, 2.0 * p), (0.0, flow, 2.0 * flow)
+
+
+def _flush_events(plan: HolePlan) -> list[dict[str, Any]]:
+    """Injected causes of the flushing circuit as truth events: runs of pieces."""
+    dz = plan.dz_m
+    events: list[dict[str, Any]] = []
+    factor = np.asarray(plan.supply_factor)
+    for a, b in _runs(factor < 1.0):
+        events.append(
+            {
+                "md_start_m": a * dz,
+                "md_end_m": b * dz,
+                "type": "supply_drop",
+                "cause": "injected",
+                "magnitude": float(factor[a:b].min()),
+            }
+        )
+    head = np.asarray(plan.water_head_m)
+    for a, b in _runs(head > 0.0):
+        events.append(
+            {
+                "md_start_m": a * dz,
+                "md_end_m": b * dz,
+                "type": "backpressure_rise",
+                "cause": "water_head",
+                "magnitude": float(pneumatics.back_pressure_pa(0.0, float(head[a:b].max()))),
+            }
+        )
+    return events
 
 
 def plan_unit_names(cfg: Scenario) -> tuple[str, ...]:

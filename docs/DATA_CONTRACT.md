@@ -251,7 +251,7 @@
 
 - `rig_truth.yaml`의 `actual.time_domain`에 실제 동특성 값(이동 질량, 접촉 강성과 감쇠비, 피드 시상수, 접근·후퇴 속도)을, `control`에 제어기와 로거의 계수를 적는다. 공칭 동특성 값은 `rig_config`의 `nominal.time_domain`에 출처와 함께 있다. 준정적 엔진의 문서에는 이 항목이 없다.
 - `interval_truth.csv`의 구간 평균은 표본마다 로거의 신규 길이로 가중한다(신규 길이가 없으면 시간). 접촉이 끊긴 구간의 `wob_true_N`은 0이다.
-- `interval_truth.csv`에 `rock_length_m`(구간에서 실제로 암반을 깬 길이), `dp_hammer_Pa`(DTH 해머의 유효 차압), `u_return_m_s`(귀환 유속)를 더한다. 해당하지 않는 방식의 열은 쓰지 않는다. `rop_true_m_s`와 `se_true_MPa`는 `rock_length_m`과 그 체적으로 계산한다.
+- `interval_truth.csv`에 `rock_length_m`(구간에서 실제로 암반을 깬 길이), `dp_hammer_Pa`(DTH 해머의 유효 차압), `u_return_m_s`(귀환 유속)를 더한다. 두 값은 피드가 구동한 걸음의 평균이다. 해당하지 않는 방식의 열은 쓰지 않는다. `rop_true_m_s`와 `se_true_MPa`는 `rock_length_m`과 그 체적으로 계산한다.
 - `sample_truth.csv`의 열: `hole_id`, `pass_id`, `t_s`, `seq`, `x_bit_m`(실제 비트 위치), `h_bottom_m`(실제 공저), `wob_true_N`, `torque_bit_true_Nm`, `torque_head_true_Nm`, `rot_speed_true_rad_s`, `rop_true_m_s`, `e_abs_J`, `eta_contact`, `eta_clear`, `m_cut_kg`, `wear_w`, `dp_hammer_Pa`, `state_true`. 값은 표본 시각의 순간값이다. `sample.csv`를 쓰는 설정판에만 쓴다.
 - `survey_truth.csv`: 궤적 편차를 켰을 때의 실제 궤적. 열은 `survey`와 같고 `version`이 없다.
 - `joints.csv`의 열: `joint_id`, `kind`(`joint`, `thin_layer`), `center_e_m`, `center_n_m`, `center_u_m`, `normal_e`, `normal_n`, `normal_u`, `radius_m`, `thickness_m`(개구 또는 층 두께), `filling`, `unit_name`.
@@ -262,6 +262,10 @@
 `tool_truth.csv`의 열: `run_id`, `wear_w_end`, `eta_wear_end`, `bit_d_true_m`, `bit_life_m`.
 
 측정 표와 정답 표가 함께 쓰는 열 이름은 식별자, 위치, 종류뿐이다: `hole_id`, `pass_id`, `from_md_m`, `to_md_m`, `config_id`, `run_id`, `event_id`, `md_start_m`, `md_end_m`, `type`, 그리고 시간 로그의 키 `t_s`, `seq`. 그 밖의 열 이름은 한쪽에만 둔다.
+
+시간 영역 엔진이 만드는 채널은 방식마다 정해져 있다: 공통(`p_feed_A`, `p_feed_B`, `p_rot_in`, `p_rot_out`, `rpm`)에 탑해머는 `p_perc`, `freq_hz`, `water_p`, `water_q`, DTH와 회전식은 `air_p`, `air_q_ref`를 더한다. 설정판의 `sensors.installed`가 그 가운데 기록할 채널을 고른다.
+
+`supply_drop`의 `cause`는 `injected`(주입한 공급 감소, `magnitude`는 유량 배율) 또는 `demand`(압축기가 설정 압력을 지키지 못함)이고, `backpressure_rise`의 `cause`는 `water_head`(`magnitude`는 배압 Pa)다.
 
 `event_truth.csv`의 `type`: `unit_boundary`, `joint_cross`, `void`, `contact_loss`, `contact_regain`, `rod_joint_loss`, `supply_drop`, `backpressure_rise`, `clearing_loss`, `sensor_fault`.
 로드 연결에 따른 변화는 `rod_joint_loss`로 적는다. 지질 사건으로 적지 않는다.

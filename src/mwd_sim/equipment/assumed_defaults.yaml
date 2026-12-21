@@ -54,8 +54,13 @@ TH:
       damping_nms: 0.0
     string:
       wall_torque_nm_per_m: 1.0   # wall contact torque per metre of hole (eq. H7)
+    water:                       # flushing water (docs/PHYSICS.md §5)
+      flow_l_per_min: 60.0        # set flow
+      pressure_bar: 10.0          # pressure at the set flow (Δp = k_w·Q²)
     sensors:                     # channels that only the time-domain engine records
       md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+      water_p: {range: [0.0, 4.0e+6], resolution: 1.0e+3}
+      water_q: {range: [0.0, 5.0e-3], resolution: 1.0e-6}
     sensor_chain:                # eq. L2: pressure and speed channels; the depth has none
       tau_s: 0.05
       delay_s: 0.0
@@ -152,8 +157,15 @@ DTH:
       damping_nms: 0.0
     string:
       wall_torque_nm_per_m: 5.0   # wall contact torque per metre of hole (eq. H7)
+    air:                         # eqs. D1 to D9
+      compressor_flow_m3_per_min: 25.0   # replaced by the profile value where published
+      line_loss_bar: 0.0          # receiver to hammer inlet (eq. D1)
+      leak_m3_per_min: 0.0
+      bypass_m3_per_min: 0.0      # flushing air past the hammer
+      hammer_flow_m3_per_min: 15.0  # at the rated pressure, for a hammer without a table
     sensors:                     # channels that only the time-domain engine records
       md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+      air_q_ref: {range: [0.0, 1.5], resolution: 1.0e-4}
     sensor_chain:                # eq. L2: pressure and speed channels; the depth has none
       tau_s: 0.05
       delay_s: 0.0
@@ -207,8 +219,14 @@ ROTARY:
       damping_nms: 0.0
     string:
       wall_torque_nm_per_m: 10.0   # wall contact torque per metre of hole (eq. H7)
+    air:                         # eqs. D5 to D9: flushing air through the bit nozzles
+      compressor_flow_m3_per_min: 40.0   # replaced by the profile value where published
+      line_loss_bar: 0.0
+      leak_m3_per_min: 0.0
+      nozzle_loss_bar: 2.0        # at the compressor flow (eq. D9)
     sensors:                     # channels that only the time-domain engine records
       md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+      air_q_ref: {range: [0.0, 1.5], resolution: 1.0e-4}
     sensor_chain:                # eq. L2: pressure and speed channels; the depth has none
       tau_s: 0.05
       delay_s: 0.0

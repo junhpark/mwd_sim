@@ -479,7 +479,45 @@ class ToolEfficiencyInjection(_Model):
         return self
 
 
-InjectionConfig = Annotated[ToolEfficiencyInjection, Field(discriminator="type")]
+class _TimeInjection(_Model):
+    """An injected cause over a depth range of the time-domain engine. ``hole_id`` and
+    ``config_id`` narrow it; without them it applies to every hole."""
+
+    from_md_m: NonNegativeFloat
+    to_md_m: PositiveFloat
+    config_id: str | None = None
+    hole_id: str | None = None
+
+    @model_validator(mode="after")
+    def _check_range(self) -> _TimeInjection:
+        if self.to_md_m <= self.from_md_m:
+            raise ValueError("to_md_m must be larger than from_md_m")
+        return self
+
+    def applies(self, config_id: str, hole_id: str) -> bool:
+        return self.config_id in (None, config_id) and self.hole_id in (None, hole_id)
+
+
+class SupplyDropInjection(_TimeInjection):
+    """The compressor delivers a share of its flow (virtual experiment T06)."""
+
+    type: Literal["supply_drop"]
+    factor: Annotated[float, Field(gt=0, le=1)]
+
+
+class WaterHeadInjection(_TimeInjection):
+    """Water stands in the hole: back pressure on the hammer exhaust (eq. D2)."""
+
+    type: Literal["water_head"]
+    head_m: PositiveFloat
+
+
+InjectionConfig = Annotated[
+    ToolEfficiencyInjection | SupplyDropInjection | WaterHeadInjection,
+    Field(discriminator="type"),
+]
+# Injections that the quasi-static engine applies as well.
+QUASI_STATIC_INJECTIONS = frozenset({"tool_efficiency"})
 
 _TOGGLES = (
     "control_variation",
@@ -641,6 +679,27 @@ class ContactValues(_Model):
     damping_ratio: NonNegativeFloat | None = None
 
 
+class AirValues(_Model):
+    """Compressed air of a DTH hammer or of rotary flushing (eqs. D1 to D9). Time-domain
+    engine only."""
+
+    compressor_flow_m3_per_min: PositiveFloat | None = None  # the profile value if published
+    line_loss_bar: NonNegativeFloat | None = None  # receiver to hammer inlet (eq. D1)
+    leak_m3_per_min: NonNegativeFloat | None = None
+    bypass_m3_per_min: NonNegativeFloat | None = None  # flushing air past the hammer
+    # DTH hammers without a consumption table: flow at the rated pressure, taken as
+    # proportional to the inlet pressure.
+    hammer_flow_m3_per_min: PositiveFloat | None = None
+    nozzle_loss_bar: NonNegativeFloat | None = None  # rotary bit, at the compressor flow (eq. D9)
+
+
+class WaterValues(_Model):
+    """Flushing water of a top hammer. Time-domain engine only."""
+
+    flow_l_per_min: NonNegativeFloat | None = None  # set flow
+    pressure_bar: NonNegativeFloat | None = None  # pressure at the set flow (Δp = k_w·Q²)
+
+
 class MechanismValues(_Model):
     """Values that specification sheets do not publish (docs/EQUIPMENT.md §4).
 
@@ -655,6 +714,8 @@ class MechanismValues(_Model):
     impact: ImpactValues = ImpactValues()
     wear: WearValues = WearValues()
     contact: ContactValues = ContactValues()
+    air: AirValues = AirValues()
+    water: WaterValues = WaterValues()
 
 
 # Values under ``assumed`` and ``actual`` that only the time-domain engine uses, by group.
@@ -665,6 +726,8 @@ TIME_DOMAIN_VALUES: dict[str, frozenset[str]] = {
     "contact": frozenset({"stiffness_kn_per_mm", "damping_ratio"}),
     "rotation": frozenset({"inertia_kgm2", "eff_vol", "idle_torque_nm", "damping_nms"}),
     "string": frozenset({"wall_torque_nm_per_m"}),
+    "air": frozenset(AirValues.model_fields),
+    "water": frozenset(WaterValues.model_fields),
 }
 
 
@@ -1114,6 +1177,9 @@ class Scenario(_Model):
             for name in CONTROL_TIME_FIELDS:
                 if getattr(entry.control, name):
                     found.append(f"equipment[{i}].control.{name}")
+        for i, injection in enumerate(self.effects.injections):
+            if injection.type not in QUASI_STATIC_INJECTIONS:
+                found.append(f"effects.injections[{i}] (type {injection.type})")
         return found
 
     def _check_equipment(self, index: int, entry: EquipmentEntry) -> None:

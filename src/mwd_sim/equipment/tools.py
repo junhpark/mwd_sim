@@ -80,6 +80,16 @@ def _air_tables() -> dict[str, tuple[np.ndarray, np.ndarray]]:
     }
 
 
+def air_table(tool_id: str) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
+    """Consumption table of a DTH hammer: inlet pressures (Pa, gauge) and flows (m³/s
+    at the reference state of the source). None if the tool has no table."""
+    tables = _air_tables()
+    if tool_id not in tables:
+        return None
+    pressure, flow = tables[tool_id]
+    return tuple(pressure.tolist()), tuple(flow.tolist())
+
+
 def dth_air_consumption_m3_s(tool_id: str, pressure_pa: float) -> float | None:
     """Air consumption of a DTH hammer at a supply pressure, in m³/s.
 

@@ -21,6 +21,7 @@ EXPERIMENT_DIR = SCENARIO_DIR / "experiments"
 TIME_EXPERIMENTS = (
     "T02_rod_joints_time",
     "T03_control",
+    "T06_air_supply",
     "T09_modes",
 )
 GOLDEN_T03 = Path(__file__).parent / "data" / "kit_v1" / "synthetic_T03.csv"
@@ -253,3 +254,71 @@ def test_t09_measured_values_differ_by_mode() -> None:
         # Harder rock: slower under constant feed, more pressure under constant rate.
         assert np.corrcoef(feed["ucs_MPa"], feed["rop_m_s"])[0, 1] < -0.9
         assert np.corrcoef(rate["ucs_MPa"], rate["p_perc"])[0, 1] > 0.9
+
+
+# ----------------------------------------------------------------------------- T06
+
+T06_FROM_M = 1.0
+
+
+def t06(hole_id: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Intervals of a hole before and after the injected cause sets in."""
+    frame = by_hole(view(experiment("T06_air_supply")), hole_id)
+    before = frame[frame["from_md_m"].between(0.5, T06_FROM_M - 0.1)]
+    after = frame[frame["from_md_m"] >= T06_FROM_M + 0.1]
+    return before, after
+
+
+@pytest.mark.parametrize("hole_id", ["S1", "W1", "S2", "W2"])
+def test_t06_both_causes_weaken_the_hammer(hole_id: str) -> None:
+    before, after = t06(hole_id)
+    assert before["dp_hammer_Pa"].to_numpy() == pytest.approx(24.0e5, rel=1e-6)
+    assert after["dp_hammer_Pa"].max() < 0.98 * 24.0e5
+    assert after["rop_true_m_s"].max() < 0.97 * before["rop_true_m_s"].min()
+    assert after["rop_m_s"].mean() < 0.97 * before["rop_m_s"].mean()
+
+
+def test_t06_the_truth_side_names_the_cause() -> None:
+    events = experiment("T06_air_supply").truth["event_truth"]
+    events = events[events["type"].isin(["supply_drop", "backpressure_rise"])]
+    kinds = {hole_id: set(group["type"]) for hole_id, group in events.groupby("hole_id")}
+    assert kinds == {
+        "S1": {"supply_drop"},
+        "S2": {"supply_drop"},
+        "W1": {"backpressure_rise"},
+        "W2": {"backpressure_rise"},
+    }
+    assert events["md_start_m"].to_numpy() == pytest.approx(T06_FROM_M)
+    assert events["md_end_m"].to_numpy() == pytest.approx(2.0)
+    drop = events[events["type"] == "supply_drop"]
+    assert set(drop["cause"]) == {"injected"}
+    assert drop["magnitude"].to_numpy() == pytest.approx(0.9)
+
+
+def test_t06_only_the_supply_drop_shows_in_the_supply_pressure() -> None:
+    before, after = t06("S1")
+    assert after["air_p"].max() < before["air_p"].min() - 0.5e5
+    assert after["air_q_ref"].max() < 0.98 * before["air_q_ref"].min()
+    before, after = t06("W1")
+    assert after["air_p"].to_numpy() == pytest.approx(before["air_p"].iloc[0])
+    assert after["air_q_ref"].to_numpy() == pytest.approx(before["air_q_ref"].iloc[0])
+    # The return velocity tells them apart on the truth side as well.
+    assert t06("W1")[1]["u_return_m_s"].max() < t06("S1")[1]["u_return_m_s"].min()
+
+
+def test_t06_without_the_air_channels_the_two_holes_look_the_same() -> None:
+    result = experiment("T06_air_supply")
+    blind = result.interval[result.interval["hole_id"].isin(["S2", "W2"])].dropna(axis=1, how="all")
+    assert not {"air_p", "air_q_ref"} & set(blind.columns)
+    supply, water = by_hole(blind, "S2"), by_hole(blind, "W2")
+    channels = ["rop_m_s", "p_feed_A", "p_feed_B", "p_rot_in", "p_rot_out", "rpm"]
+    settled = (supply["from_md_m"] < T06_FROM_M) | (supply["from_md_m"] >= T06_FROM_M + 0.1)
+    for name in channels:
+        assert supply.loc[settled, name].to_numpy() == pytest.approx(
+            water.loc[settled, name].to_numpy(), rel=2e-3
+        ), name
+    # With the air channels the same two causes differ.
+    seen = result.interval[result.interval["hole_id"].isin(["S1", "W1"])]
+    after = seen[seen["from_md_m"] >= T06_FROM_M + 0.1]
+    air = after.groupby("hole_id")["air_p"].mean()
+    assert air["W1"] - air["S1"] > 0.5e5

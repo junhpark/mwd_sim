@@ -84,14 +84,14 @@ for t in 시뮬레이션 시계:
     제어 주기이면 상태와 명령을 갱신한다
     구동 한계와 유체 수지를 푼다            (식 H5, D1~D4)
     비트 위치에서 암반장과 이전 공저를 읽는다  (식 G3, G4)
-    접촉, 회전, 관입을 푼다                 (식 A3~A5, H3, M1~M3)
+    접촉, 회전, 관입을 푼다                 (식 A3~A6, H3, H7, M1~M3)
     공구 위치, 공저, 암분, 마모를 전진시킨다   (식 C1~C5)
     정답 자료를 따로 쓴다
     지연·잡음·양자화를 넣어 센서를 표본한다
     에너지, 체적, 사건을 적산하고 깊이 구간을 닫는다  (식 S4, L1)
 ```
 
-- 계산 간격의 시작값은 [PHYSICS.md](PHYSICS.md) §11.2에 있다.
+- 계산 간격의 시작값은 [PHYSICS.md](PHYSICS.md) §11.2에 있다. 걸음 안의 자세한 순서와 미리 정한 설계는 [PHASE3.md](PHASE3.md)에 있다.
 - 한 걸음을 계산하는 함수는 부동소수와 배열만 받는 순수 함수로 둔다. 필요하면 그대로 컴파일(numba)할 수 있게 하기 위해서다.
 - 닫힌 깊이 구간마다 부르는 콜백을 둔다. 화면과 외부 도구가 여기에 붙는다.
 
@@ -123,24 +123,27 @@ src/mwd_sim/
 │                           #   → 3: 유한 절리, 얇은 층, 추가 물성장
 ├─ trajectory/plan.py       # 있음: 계획 궤적, survey 표 → 3: 편차, 최소곡률(식 T2)
 ├─ mechanics/
-│  ├─ axial.py              # 있음: 식 A1~A4 → 3: 식 A5
+│  ├─ axial.py              # 있음: 식 A1~A4 → 3: 식 A5, A6
 │  ├─ impact.py             # 있음: 식 W1~W5
-│  ├─ rotation.py           # 3: 식 H1~H6
-│  ├─ pneumatics.py         # 3: 식 D1~D7, 운전점
-│  └─ cuttings.py           # 3: 식 C1~C6
+│  ├─ rotation.py           # 3: 식 H1~H7
+│  ├─ pneumatics.py         # 3: 식 D1~D9, 운전점
+│  └─ cuttings.py           # 3: 식 C1~C8
 ├─ interaction/             # 있음
 │  ├─ base.py               #    모형 인터페이스
 │  ├─ simple_v0.py          #    식 R1~R4, P1~P5
 │  ├─ rotary_kit_v1.py      #    식 M1
 │  ├─ percussive_kit_v1.py  #    식 M2, M3
 │  ├─ rock_map.py           #    암반 물성 → 모형 계수(§9.3)
-│  └─ energy.py             #    식 S1~S5
+│  ├─ energy.py             #    식 S1~S5
+│  └─ kernel.py             # 3: 식 M1~M3의 부동소수 판(시간 영역 엔진용)
 ├─ control/                 # 3: 상태기계, 제어 모드(식 K1), 끼임 대응
 ├─ engine/
 │  ├─ quasi_static.py       # 있음: 공 하나의 걸음 계산, 구간 집계, 전체 실행
+│  ├─ run.py                # 3: 전체 실행을 quasi_static.py에서 떼어 두 엔진이 함께 씀
 │  ├─ controls.py           # 있음: 명령 생성(운전 변동, 공구부)
 │  ├─ effects.py            # 있음: 파쇄·공동, simple_v0 마모, 로드 교체
-│  └─ time_domain.py        # 3
+│  ├─ time_domain.py        # 3: 공 하나의 시간 실행
+│  └─ step.py               # 3: 한 걸음 계산(부동소수만 쓰는 순수 함수)
 ├─ measurement/
 │  ├─ channels.py           # 있음: 채널 사전, 물리량 → 측정 채널, 환산 채널
 │  ├─ quality.py            # 있음: 품질 비트

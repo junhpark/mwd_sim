@@ -744,15 +744,31 @@ class Seeds(_Model):
 
 
 class EngineConfig(_Model):
+    """Engine and its steps. ``dz_m`` is the depth step of the quasi-static engine and
+    the spacing of the rock samples along a hole in both engines; ``dt_s``,
+    ``control_dt_s`` and ``max_hole_time_s`` belong to the time-domain engine
+    (docs/PHYSICS.md §11.2)."""
+
     kind: Literal["quasi_static", "time_domain"] = "quasi_static"
-    dz_m: PositiveFloat = 0.01  # depth step of the quasi-static engine
+    dz_m: PositiveFloat = 0.01
     move_time_s: NonNegativeFloat = 60.0  # between the end of a hole and the next start
+    dt_s: PositiveFloat = 0.005  # internal step of the time-domain engine
+    control_dt_s: PositiveFloat = 0.02  # controller period, a multiple of dt_s
+    max_hole_time_s: PositiveFloat = 7200.0  # a hole that takes longer ends as "stopped"
 
     @model_validator(mode="after")
     def _check(self) -> EngineConfig:
-        if self.kind == "time_domain":
-            raise ValueError("kind 'time_domain' is not implemented yet (docs/ROADMAP.md, Phase 3)")
+        ratio = self.control_dt_s / self.dt_s
+        if ratio < 1 - _RATIO_TOL or abs(ratio - round(ratio)) > _RATIO_TOL * ratio:
+            raise ValueError(
+                f"control_dt_s ({self.control_dt_s} s) must be a whole multiple of dt_s "
+                f"({self.dt_s} s)"
+            )
         return self
+
+    @property
+    def time_domain(self) -> bool:
+        return self.kind == "time_domain"
 
 
 class RotaryKitConfig(_Model):
@@ -951,6 +967,7 @@ class Scenario(_Model):
         if duplicates:
             raise ValueError(f"equipment: duplicate config_id {duplicates}")
         dz = self.engine.dz_m
+        self._check_engine()
         for i, entry in enumerate(self.equipment):
             interval = self.interval_for(entry)
             ratio = interval / dz
@@ -984,6 +1001,26 @@ class Scenario(_Model):
                     f"equipment config_id {ids}"
                 )
         return self
+
+    def _check_engine(self) -> None:
+        """What each engine supports (docs/PHASE3.md, design 1)."""
+        if self.engine.time_domain:
+            if self.interaction.model != "kit_v1":
+                raise ValueError(
+                    f"engine.kind 'time_domain' supports interaction.model 'kit_v1' only, "
+                    f"got interaction.model '{self.interaction.model}' (Phase 3 design, "
+                    "docs/PHASE3.md)"
+                )
+            return
+        for where in self._time_domain_only():
+            raise ValueError(
+                f"{where} only has a meaning in the time-domain engine; engine.kind is "
+                "'quasi_static' (docs/PHASE3.md, design 1)"
+            )
+
+    def _time_domain_only(self) -> list[str]:
+        """Settings given in this scenario that only the time-domain engine uses."""
+        return []
 
     def _check_equipment(self, index: int, entry: EquipmentEntry) -> None:
         """Limit region of one entry (docs/EQUIPMENT.md §3, §4)."""

@@ -25,7 +25,7 @@ from mwd_sim.equipment.rig_config import Mechanism, RigConfig
 from mwd_sim.geology.grid import RockGrid
 
 if TYPE_CHECKING:
-    from mwd_sim.engine.quasi_static import RunResult
+    from mwd_sim.engine.run import RunResult
 
 FLOAT_FORMAT = "%.6g"  # six significant digits
 
@@ -186,6 +186,7 @@ def write_run(result: RunResult, out_dir: str | Path, plots: bool | None = None)
         rows,
         {
             "scenario": cfg.name,
+            "engine": cfg.engine.kind,
             "seeds": cfg.seeds.model_dump(mode="json"),
             "grid_shape": list(result.grid.shape),
         },

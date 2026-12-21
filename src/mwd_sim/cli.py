@@ -78,7 +78,7 @@ def run(
 ) -> None:
     """Run a scenario and write logs, truth data and plots."""
     from mwd_sim.contract.writer import write_run
-    from mwd_sim.engine.quasi_static import run_scenario
+    from mwd_sim.engine import run_scenario
 
     cfg = _load(scenario)
     if seed is not None:

@@ -25,7 +25,17 @@ import pandas as pd
 
 from mwd_sim import units
 from mwd_sim.config import Scenario
-from mwd_sim.data import load_table
+from mwd_sim.control.modes import ModeController
+from mwd_sim.control.state_machine import (
+    ANTI_JAM,
+    APPROACH,
+    END,
+    LIMIT,
+    NEW_DEPTH,
+    POSITION,
+    STATES,
+    StateMachine,
+)
 from mwd_sim.drilling.pattern import Hole
 from mwd_sim.engine import effects as fx
 from mwd_sim.engine import step as st
@@ -57,27 +67,7 @@ from mwd_sim.measurement.sensors import (
 )
 from mwd_sim.mechanics import axial, impact, rotation
 
-# Operating states (data/states.csv). The index is what the loop and the tables use.
-STATES: tuple[str, ...] = tuple(row["state"] for row in load_table("states"))
-NEW_DEPTH_STATES: frozenset[str] = frozenset(
-    row["state"] for row in load_table("states") if row["new_depth"] == "yes"
-)
-(
-    POSITION,
-    APPROACH,
-    COLLAR,
-    DRILL,
-    LIMIT,
-    ANTI_JAM,
-    ROD_CHANGE,
-    REENTRY,
-    REAM,
-    FLUSH_ONLY,
-    STOP,
-    FAULT,
-    END,
-) = range(len(STATES))
-_NEW_DEPTH = tuple(name in NEW_DEPTH_STATES for name in STATES)
+_NEW_DEPTH = NEW_DEPTH
 # States whose samples are not part of the depth log: the bit is not at work in the hole.
 _OUT_OF_HOLE = (POSITION, APPROACH, END)
 
@@ -99,8 +89,9 @@ _BITS = (int(q.QualityBit.DEPTH_ERROR), int(q.QualityBit.SATURATED),
     A_ROCK,  # rock broken (m)
     A_TIME,  # time in which the bottom advanced (s)
     A_DP_PERC,
-) = range(8)
-N_ACC = 8
+    A_STEPS,  # steps in which the feed drove
+) = range(9)
+N_ACC = 9
 _RPM_PER_RAD_S = 60.0 / (2.0 * pi)
 # Derived channels of a sample; the depth log averages them like the measured channels.
 DERIVED_MEANS = ("wob_N", "torque_bit_Nm")
@@ -141,6 +132,9 @@ class HolePlan:
     m_eff_kg: list[float]  # mass below the force boundary with the bit in each piece
     eta_transfer: list[float]
     joints: np.ndarray  # rod connections made before each piece
+    # Mass and blow transfer by the number of rods in the string; None for a
+    # single-pass string, whose values follow the depth (``m_eff_kg``, ``eta_transfer``).
+    string_by_count: list[tuple[float, float]] | None
     gaps: list[tuple[float, float, str]]  # openings: start, end, cause
     injected: np.ndarray  # injected tool efficiency by piece
 
@@ -218,6 +212,19 @@ def build_plan(
             rig.method, rod_length, joints, string.attenuation_per_m, string.joint_efficiency
         )
     )
+    by_count: list[tuple[float, float]] | None = None
+    if string.rod_length_m is not None:
+        counts = np.arange(1, int(joints.max()) + 3)
+        lengths = axial.string_length_m(counts, string.first_rod_length_m, string.rod_length_m, 0.0)
+        masses = ch.string_mass_kg(mech, counts, 0.0)
+        etas = (
+            np.ones(len(counts))
+            if rig.method == "ROTARY"
+            else impact.transfer_efficiency(
+                rig.method, lengths, counts - 1, string.attenuation_per_m, string.joint_efficiency
+            )
+        )
+        by_count = list(zip(masses.tolist(), np.asarray(etas, dtype=float).tolist(), strict=True))
     gaps: list[tuple[float, float, str]] = []
     if eff.void.enabled:
         gaps = [(a * dz, b * dz, "void") for a, b in _runs(rock.is_void.astype(bool))]
@@ -235,6 +242,7 @@ def build_plan(
         m_eff_kg=np.asarray(m_eff, dtype=float).tolist(),
         eta_transfer=np.asarray(eta_transfer, dtype=float).tolist(),
         joints=joints,
+        string_by_count=by_count,
         gaps=gaps,
         injected=injected,
     )
@@ -383,25 +391,78 @@ class HoleRun:
         self._piece = 0
         self._gap = 0
         self._in_flight: tuple[float, float, str] | None = None
+        self.rod_count = 1
         self._v_feed_max = rig.limits.feed_speed_max_m_s
         self._v_approach = dyn.approach_speed_m_s
         self._limits = eff.limits.enabled
         self._load_piece()
         self._idle_nominal_nm = rig.nominal_dyn.idle_torque_nm  # type: ignore[union-attr]
 
-        # Controller.
+        # Controller (control/): modes and state machine. They read the sensor chains.
         self.state = APPROACH
         self.mode = MODE_DRIVE
         self.pass_id = PASS_ID
-        self.rod_count = 1
         self.done = False
         self.end_reason = "planned_depth"
-        self._collar_m = eff.collar.length_m if eff.collar.enabled else 0.0
         self._open: dict[str, _Event] = {}
         self._events: list[dict[str, Any]] = []
         self._truth_events: list[dict[str, Any]] = []
         self._cmd = 0  # piece that the commands are read from
         self._ending = False
+        tuning, limits, nominal = rig.tuning, rig.limits, rig.nominal
+        control_dt = self.n_control * self.dt
+        limited = eff.limits.enabled
+        string = rig.actual.string
+        torque_max = limits.torque_max_nm.value if limited and limits.torque_max_nm else inf
+        self.sm = StateMachine(
+            tuning,
+            control_dt,
+            length_m=plan.length_m,
+            resolution_m=rig.sensors["md_m"].resolution,
+            collar_m=eff.collar.length_m if eff.collar.enabled else 0.0,
+            first_rod_m=string.first_rod_length_m,
+            rod_m=string.rod_length_m,
+            rod_change_s=eff.rod_change.time_s if eff.rod_change.enabled else None,
+            dp_rot_limit_pa=torque_max / nominal.rotation.torque_per_pa,
+            torque_per_pa=nominal.rotation.torque_per_pa,
+            power_limit_w=limits.rot_power_max_w.value
+            if limited and limits.rot_power_max_w
+            else inf,
+            feed_speed_max_m_s=rig.limits.feed_speed_max_m_s if limited else inf,
+            on_open=self._open_event,
+            on_close=self._close_event,
+            on_end=self._end,
+        )
+        feed_max = perc_max = omega_max = inf
+        if limited:
+            if limits.feed_force_max_n is not None:
+                feed = nominal.feed
+                feed_max = float(
+                    axial.supply_pressure_pa(
+                        axial.cylinder_force_for_feed_n(
+                            limits.feed_force_max_n.value, feed.ratio, feed.efficiency, feed.loss_n
+                        ),
+                        feed.return_pressure_pa,
+                        feed.area_a_m2,
+                        feed.area_b_m2,
+                    )
+                )
+            if limits.impact_pressure_max_pa is not None:
+                perc_max = limits.impact_pressure_max_pa.value
+            if limits.rot_speed_max_rad_s is not None:
+                # The flow command that holds the speed limit under load (eq. H7).
+                omega_max = limits.rot_speed_max_rad_s.value / rig.nominal_dyn.rot_eff_vol  # type: ignore[union-attr]
+        self.modes = ModeController(
+            rig.entry.control.mode,  # type: ignore[union-attr]
+            self.percussive,
+            tuning,
+            control_dt,
+            rop_target_m_s=rig.control.get("rop_m_s"),
+            rot_pressure_ref_pa=rig.control.get("rot_pressure_pa"),
+            feed_max_pa=feed_max,
+            perc_max_pa=perc_max,
+            omega_max_rad_s=omega_max,
+        )
 
         # Sensors (eq. L2): every channel of the method has a chain, whether the logger
         # records it or not; the controller reads the chains.
@@ -457,6 +518,18 @@ class HoleRun:
             on_interval=on_interval,
             n_counted=len(self.channels),
         )
+        # The rate that the controller reads: advance of bottom_m over a time window.
+        n_window = max(1, round(tuning["rop_window_s"] / self.period_s))
+        self._ring = [0.0] * n_window
+        self._ring_i = 0
+        self._window_s = n_window * self.period_s
+        self._rop_meas = 0.0
+        self._steady_samples = 0  # samples since the state machine last regulated
+        # New depth could be made in the sample that is open: a state that makes new
+        # depth held in one of its controller periods.
+        self._made_depth = False
+        self._end_steps = 0  # steps of the last sample before the hole ended
+        self._acc_end: list[float] = []
         self._i = 0
         self._last_advance_i = -(10**9)
         self._hold_steps = round(rig.tuning["valid_hold_s"] / self.dt)
@@ -477,8 +550,14 @@ class HoleRun:
         """Rock, string and stop depth for the piece that holds the hole bottom."""
         plan, k = self.plan, self._piece
         self._r = plan.rows[k]
-        self._u[st.U_M_EFF] = plan.m_eff_kg[k]
-        self._u[st.U_ETA_TRANSFER] = plan.eta_transfer[k]
+        by_count = plan.string_by_count
+        if by_count is None:
+            self._u[st.U_M_EFF] = plan.m_eff_kg[k]
+            self._u[st.U_ETA_TRANSFER] = plan.eta_transfer[k]
+        else:  # the string changes when the controller adds a rod
+            self._u[st.U_M_EFF], self._u[st.U_ETA_TRANSFER] = by_count[
+                min(self.rod_count, len(by_count)) - 1
+            ]
         self._edge_m = plan.edges_m[k + 1] if k + 1 < plan.n else float("inf")
         gaps = plan.gaps
         self._gap_m = gaps[self._gap][0] if self._gap < len(gaps) else float("inf")
@@ -535,6 +614,7 @@ class HoleRun:
                 acc[A_TORQUE] += o[2]
                 acc[A_E_ABS] += o[3]
                 acc[A_ETA_CONTACT] += o[4]
+                acc[A_STEPS] += 1.0
                 if rate > 0.0:
                     acc[A_ENERGY] += o[8] * dt
                     acc[A_ROCK] += rate * dt
@@ -587,18 +667,16 @@ class HoleRun:
         """Time on the clock of the configuration."""
         return self.t0 + self._i * self.dt
 
-    def _set_state(self, new: int) -> None:
-        self.state = new
-        self.mode = MODE_HOLD if new in (END, STOP, FAULT) else MODE_DRIVE
+    def _open_event(self, kind: str) -> None:
+        self._open[kind] = _Event(kind, self.t_s, self._bottom_now())
 
-    def _open_event(self, kind: str, md_m: float) -> None:
-        self._open[kind] = _Event(kind, self.t_s, md_m)
-
-    def _close_event(self, kind: str, md_m: float, result: str = "") -> None:
+    def _close_event(self, kind: str, result: str = "") -> None:
         event = self._open.pop(kind, None)
         if event is None:
             return
-        self._add_event(kind, event.t_start_s, self.t_s, event.md_start_m, md_m, result)
+        self._add_event(
+            kind, event.t_start_s, self.t_s, event.md_start_m, self._bottom_now(), result
+        )
 
     def _add_event(
         self, kind: str, t_start: float, t_end: float, md_start: float, md_end: float, result: str
@@ -617,35 +695,61 @@ class HoleRun:
             }
         )
 
-    def _control(self) -> None:
-        """One controller period: state transitions, then the commands."""
-        plan, u = self.plan, self._u
-        bottom = self.tracker.bottom_m
-        state = self.state
-        if state == APPROACH and self._o[st.O_FORCE] > 0.0:
-            if self._collar_m > 0.0:
-                self._set_state(COLLAR)
-                self._open_event("collar", bottom)
-            else:
-                self._set_state(DRILL)
-        elif state == COLLAR and bottom >= self._collar_m:
-            self._set_state(DRILL)
-            self._close_event("collar", bottom)
-        state = self.state
-        if _NEW_DEPTH[state] and bottom >= plan.length_m - 0.5 * self._md_resolution:
-            self._end("planned_depth")
-        elif self._i >= self.max_steps and state != END:
-            self._end("stopped")
+    def _bottom_now(self) -> float:
+        """Depth that the controller reads between two samples: the depth sensor now,
+        less the offset that the logger found, and never further from ``bottom_m`` of
+        the logger than the bit can travel in one sample."""
+        tracker = self.tracker
+        bottom = tracker.bottom_m
+        if not _NEW_DEPTH[self.state]:
+            return bottom
+        depth = quantize(self._s[st.S_X], self._md_resolution) - tracker.offset_m
+        if depth <= bottom:
+            return bottom
+        return min(depth, bottom + tracker.step_limit_m)
 
-        # Commands by the depth that the logger knows.
+    def _control(self) -> None:
+        """One controller period: the state machine, then the control loops, then the
+        commands. Everything is read from the sensor chains and the logger."""
+        plan, u, sm, modes = self.plan, self._u, self.sm, self.modes
+        bottom = self._bottom_now()
         k = min(int(bottom / plan.dz_m + 1e-9), plan.n - 1)
         self._cmd = k
-        if self.mode == MODE_HOLD:
-            u[st.U_P_FEED] = u[st.U_OMEGA] = u[st.U_P_PERC] = 0.0
+        feed_ff = plan.p_feed_cmd_pa[k]
+        omega_ff = plan.omega_cmd_rad_s[k]
+        perc_ff = plan.p_perc_cmd_pa[k]
+        measured = self.chain.out
+        dp_rot = measured[2] - measured[3]
+        omega = measured[4] / _RPM_PER_RAD_S
+        rop = self._rop_meas
+        if self._i >= self.max_steps:
+            sm.finish("stopped")
         else:
-            u[st.U_P_FEED] = plan.p_feed_cmd_pa[k]
-            u[st.U_OMEGA] = plan.omega_cmd_rad_s[k]
-            u[st.U_P_PERC] = plan.p_perc_cmd_pa[k]
+            sm.update(
+                bottom, measured[0], u[st.U_P_FEED], dp_rot, omega, omega_ff, rop, modes.saturated
+            )
+        self.state = sm.state
+        if _NEW_DEPTH[self.state]:
+            self._made_depth = True
+        if sm.rod_count != self.rod_count:
+            self.rod_count = sm.rod_count
+            self._load_piece()
+        # The loops close once the rate window holds samples of steady drilling only.
+        if not sm.regulating:
+            self._steady_samples = 0
+        active = self._steady_samples >= len(self._ring)
+        modes.update(feed_ff, omega_ff, perc_ff, rop, omega, dp_rot, active)
+        if sm.driving:
+            self.mode = MODE_DRIVE
+            ramp = sm.ramp
+            u[st.U_P_FEED] = modes.feed_pa * ramp * sm.feed_scale
+            u[st.U_P_PERC] = modes.perc_pa * ramp
+            u[st.U_OMEGA] = modes.omega_rad_s
+        else:  # a pause: the bottom stays
+            self.mode = MODE_HOLD
+            u[st.U_P_FEED] = u[st.U_P_PERC] = 0.0
+            u[st.U_OMEGA] = modes.omega_rad_s if sm.rotating and not sm.ended else 0.0
+            u[st.U_V_MOVE] = 0.0
         # The return lines carry their set pressure while the drive is on.
         rig = self.rig
         self._p_feed_b = rig.actual.feed.return_pressure_pa if u[st.U_P_FEED] > 0.0 else 0.0
@@ -659,20 +763,27 @@ class HoleRun:
             u[st.U_V_CAP] = self._v_feed_max if self._limits else float("inf")
 
     def _end(self, reason: str) -> None:
-        bottom = self.tracker.bottom_m
-        for kind in list(self._open):
-            self._close_event(kind, bottom)
-        self._set_state(END if reason == "planned_depth" else STOP)
+        """The state machine ended the hole."""
+        bottom = min(self._bottom_now(), self.plan.length_m)
         self.end_reason = reason
+        if reason == "fault":
+            self._add_event("fault", self.t_s, self.t_s, bottom, bottom, "anti_jam_failed")
         self._add_event("end", self.t_s, self.t_s, bottom, bottom, reason)
         self._ending = True
+        # The sample in which the hole ends holds the means up to the end, not a blend
+        # with the drives running down.
+        n_partial = self._i % self.n_sample
+        if n_partial:
+            self._end_steps = n_partial
+            self.chain.close(n_partial, self._means)
+            self._acc_end = list(self._acc)
 
     # ------------------------------------------------------------------- logger
 
     def _true_values(self) -> None:
         """True values of the channels for the state as it is (start of a hole)."""
         tv, s, o = self._tv, self._s, self._o
-        tv[0] = s[st.S_P_FEED]
+        tv[0] = o[st.O_P_FEED]  # what the cylinder holds: nothing before the first step
         tv[1] = self._p_feed_b
         tv[2] = self._p_rot_out + o[st.O_T_HEAD] * self._per_torque_pa
         tv[3] = self._p_rot_out
@@ -714,24 +825,30 @@ class HoleRun:
     def _close_sample(self) -> None:
         """Write one sample of the time log and pass it on to the depth log."""
         n, acc, s, o = self.n_sample, self._acc, self._s, self._o
+        period_s = self.period_s
+        ended = self._end_steps
+        if ended:
+            n, acc, period_s = ended, self._acc_end, ended * self.dt
         state = self.state
         t = self.t_s
         md = quantize(s[st.S_X], self._md_resolution)  # depth sensor: quantization only
         tracker = self.tracker
         length = self.plan.length_m
         before = min(tracker.bottom_m, length)
-        depth_error = tracker.update(md, _NEW_DEPTH[state])
+        made_depth = self._made_depth or _NEW_DEPTH[state]
+        self._made_depth = False
+        depth_error = tracker.update(md, made_depth)
         bottom = min(tracker.bottom_m, length)  # the depth log ends with the plan
         new_m = bottom - before
         if new_m > 0.0:
             self._last_advance_i = self._i
-        drilling = _NEW_DEPTH[state] and self._i - self._last_advance_i <= self._hold_steps
+        drilling = made_depth and self._i - self._last_advance_i <= self._hold_steps
 
         # Sensors: sample means, then noise, saturation and quantization (eq. L2).
         k = self._piece
-        plan = self.plan
         stage, means = self.stage, self._means
-        self.chain.close(n, means)
+        if not ended:
+            self.chain.close(n, means)
         scale = None
         if stage.noise is not None:
             scale = self._scale
@@ -747,9 +864,7 @@ class HoleRun:
             name: nan if cut[self._ix[name]] else chain_values[self._ix[name]]
             for name in self.channels
         }
-        wob, torque, works = self._derive.sample(
-            usable, new_m, bottom, self.rod_count, self.period_s
-        )
+        wob, torque, works = self._derive.sample(usable, new_m, bottom, self.rod_count, period_s)
         bits = 0 if drilling else int(q.QualityBit.NON_DRILLING)
         if depth_error:
             bits |= int(q.QualityBit.DEPTH_ERROR)
@@ -758,12 +873,15 @@ class HoleRun:
         if state in (LIMIT, ANTI_JAM):
             bits |= int(q.QualityBit.CONTROL_INTERVENTION)
 
+        # Truth means over the steps in which the feed drove: a pause that starts or
+        # ends inside the sample is not blended in.
+        n_drive = acc[A_STEPS] or 1.0
         truth_means = (
-            acc[A_FORCE] / n,
-            acc[A_TORQUE] / n,
-            acc[A_E_ABS] / n,
-            acc[A_ETA_CONTACT] / n,
-            plan.eta_transfer[k],
+            acc[A_FORCE] / n_drive,
+            acc[A_TORQUE] / n_drive,
+            acc[A_E_ABS] / n_drive,
+            acc[A_ETA_CONTACT] / n_drive,
+            self._u[st.U_ETA_TRANSFER],
             o[st.O_ETA_WEAR],
             s[st.S_WEAR],
         )
@@ -776,7 +894,7 @@ class HoleRun:
         if state not in _OUT_OF_HOLE or new_m > 0.0:
             self.aggregator.add(
                 self.pass_id,
-                self.period_s,
+                period_s,
                 before,
                 bottom,
                 drilling,
@@ -787,11 +905,15 @@ class HoleRun:
                 self.rod_count,
                 truth_sums,
             )
-        self.rod_count = 1 + int(plan.joints[self._cmd])
+        ring, j = self._ring, self._ring_i
+        self._rop_meas = (tracker.bottom_m - ring[j]) / self._window_s
+        ring[j] = tracker.bottom_m
+        self._ring_i = (j + 1) % len(ring)
+        self._steady_samples += 1
 
         seq = self.config_state.seq = self.config_state.seq + 1
         u = self._u
-        rop = new_m / self.period_s
+        rop = new_m / period_s
         self._samples.append(
             (
                 self.pass_id,
@@ -839,13 +961,15 @@ class HoleRun:
                     "quality": bits,
                 }
             )
+        acc = self._acc
         for j in range(N_ACC):
             acc[j] = 0.0
 
     def _finish(self, i: int) -> None:
         if not self._ending:  # out of time between two controller periods
             self._i = i
-            self._end("stopped")
+            self.sm.finish("stopped")
+            self.state = self.sm.state
         # Faults that are still open end with the hole.
         self.stage.fault[:] = [FAULT_NONE] * len(self.stage.fault)
         self._track_faults(self.tracker.bottom_m)

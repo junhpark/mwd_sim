@@ -1,0 +1,255 @@
+"""Virtual experiments of docs/SCENARIOS.md that need the time-domain engine
+(docs/PHASE3.md). One scenario file and one test group per experiment. Results are
+judged on the truth side."""
+
+from __future__ import annotations
+
+from functools import cache
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mwd_sim.config import load_scenario
+from mwd_sim.contract.check import check_log
+from mwd_sim.engine import RunResult, run_scenario
+
+from .conftest import SCENARIO_DIR
+
+EXPERIMENT_DIR = SCENARIO_DIR / "experiments"
+TIME_EXPERIMENTS = (
+    "T02_rod_joints_time",
+    "T03_control",
+    "T09_modes",
+)
+GOLDEN_T03 = Path(__file__).parent / "data" / "kit_v1" / "synthetic_T03.csv"
+KEY = ["hole_id", "pass_id", "from_md_m", "to_md_m"]
+ROCK_TRUTH = ["unit_id", "unit_name", "ucs_MPa", "abrasivity", "fracture_index", "void_frac"]
+BIT_CONTROL = 32
+
+
+@cache
+def experiment(name: str) -> RunResult:
+    return run_scenario(load_scenario(EXPERIMENT_DIR / f"{name}.yaml"))
+
+
+def view(result: RunResult) -> pd.DataFrame:
+    """Depth log and truth side by side."""
+    return result.interval.merge(result.interval_truth, on=KEY, validate="one_to_one")
+
+
+def by_hole(frame: pd.DataFrame, hole_id: str) -> pd.DataFrame:
+    return frame[frame["hole_id"] == hole_id].reset_index(drop=True)
+
+
+# -------------------------------------------------------------------------- common
+
+
+@pytest.mark.parametrize("name", TIME_EXPERIMENTS)
+def test_experiment_output_passes_the_checker(name: str) -> None:
+    result = experiment(name)
+    assert result.scenario.name == name
+    assert result.scenario.engine.kind == "time_domain"
+    report = check_log(result.log)
+    assert [f for f in report.findings if f.severity == "error"] == []
+
+
+def test_experiment_is_reproducible() -> None:
+    name = "T09_modes"
+    first = experiment(name)
+    again = run_scenario(load_scenario(EXPERIMENT_DIR / f"{name}.yaml"))
+    for table, frame in first.log.items():
+        assert frame.equals(again.log[table]), table
+    for table, frame in first.truth.items():
+        assert frame.equals(again.truth[table]), table
+
+
+# ----------------------------------------------------------------------------- T02
+
+
+def test_t02_connections_are_pauses_outside_the_valid_time() -> None:
+    result = experiment("T02_rod_joints_time")
+    pause_s = result.scenario.effects.rod_change.time_s
+    events = result.log["event"]
+    for hole_id in ("TH1", "DTH1"):
+        changes = events[(events["hole_id"] == hole_id) & (events["type"] == "rod_change")]
+        assert changes["md_start_m"].to_numpy() == pytest.approx([1.5, 3.0, 4.5], abs=1e-3)
+        assert (changes["t_end_s"] - changes["t_start_s"]).to_numpy() == pytest.approx(pause_s)
+        assert (changes["md_end_m"] == changes["md_start_m"]).all()  # the bottom stays
+        log = by_hole(result.interval, hole_id)
+        idle = log["t_total_s"] - log["t_valid_s"]
+        joints = log["from_md_m"].isin([1.5, 3.0, 4.5])
+        # The pause is in the total time of the interval that holds the connection and
+        # nowhere in the valid time. The start of the ramp, in which the bit does not
+        # advance yet, is lost time as well.
+        ramp_s = result.rig_configs[0].tuning["ramp_s"]
+        assert (idle[joints] >= pause_s - 0.1).all()
+        assert (idle[joints] <= pause_s + ramp_s + 0.1).all()
+        assert idle[~joints].to_numpy() == pytest.approx(0.0, abs=1e-9)
+        steady = log[~joints & (log["from_md_m"] >= 0.5)]
+        rate = steady["new_length_m"] / steady["t_valid_s"]
+        at_joint = log[joints]
+        joint_rate = at_joint["new_length_m"] / at_joint["t_valid_s"]
+        # The rate of an interval with a connection is not pulled down by the pause.
+        assert joint_rate.min() > 0.7 * rate.min()
+        assert log["rod_count"].tolist() == [1 + int(md // 1.5) for md in log["from_md_m"]]
+        sample = result.log["sample"]
+        paused = sample[(sample["hole_id"] == hole_id) & (sample["state"] == "ROD_CHANGE")]
+        assert len(paused) == pytest.approx(3 * pause_s * 10, abs=3)
+        # Only the sample in which a pause starts still holds an advance.
+        assert (paused["rop_m_s"] > 0).sum() <= 3 and paused["bottom_m"].nunique() == 3
+        assert (paused["feed_cmd"] == 0).all() and (paused["rpm_cmd"] == 0).all()
+
+
+def test_t02_top_hammer_loses_energy_at_every_joint() -> None:
+    result = experiment("T02_rod_joints_time")
+    truth = by_hole(result.interval_truth, "TH1")
+    efficiency = result.rig_configs[0].actual.string.joint_efficiency
+    plateaus = [
+        truth[(truth["from_md_m"] >= 1.5 * k + 0.05) & (truth["to_md_m"] <= 1.5 * (k + 1))]
+        for k in range(4)
+    ]
+    energies = [float(plateau["e_abs_J"].iloc[2:].mean()) for plateau in plateaus]
+    for k, plateau in enumerate(plateaus):
+        assert plateau["eta_transfer"].to_numpy() == pytest.approx(efficiency**k)
+        assert plateau["e_abs_J"].iloc[2:].to_numpy() == pytest.approx(energies[k], rel=1e-6)
+    assert np.array(energies[1:]) / np.array(energies[:-1]) == pytest.approx(efficiency, rel=1e-6)
+    rates = [float(plateau["rop_true_m_s"].iloc[2:].mean()) for plateau in plateaus]
+    assert all(later < earlier for earlier, later in zip(rates, rates[1:], strict=False))
+
+
+def test_t02_dth_has_no_steps() -> None:
+    result = experiment("T02_rod_joints_time")
+    truth = by_hole(result.interval_truth, "DTH1")
+    steady = truth[(truth["from_md_m"] >= 0.5) & ~truth["from_md_m"].isin([1.5, 3.0, 4.5])]
+    assert (steady["eta_transfer"] == 1.0).all()
+    assert steady["e_abs_J"].to_numpy() == pytest.approx(steady["e_abs_J"].iloc[0], rel=1e-6)
+    assert steady["rop_true_m_s"].to_numpy() == pytest.approx(
+        steady["rop_true_m_s"].iloc[0], rel=2e-3
+    )
+    # The longer string hangs on the bit: the force grows with every rod.
+    force = [
+        float(steady.loc[steady["from_md_m"] // 1.5 == k, "wob_true_N"].iloc[3:].mean())
+        for k in range(4)
+    ]
+    assert all(later > earlier for earlier, later in zip(force, force[1:], strict=False))
+
+
+def test_t02_joints_are_not_geology() -> None:
+    result = experiment("T02_rod_joints_time")
+    events = result.truth["event_truth"]
+    assert set(events["type"]) == {"rod_joint_loss"}
+    assert set(events["hole_id"]) == {"TH1"}
+    assert not {"unit_boundary", "void", "contact_loss"} & set(events["type"])
+
+
+# ----------------------------------------------------------------------------- T03
+
+TARGET_M_S = 1.754241 / 60.0
+
+
+def test_t03_constant_feed_follows_the_reference_file() -> None:
+    result = experiment("T03_control")
+    golden = pd.read_csv(GOLDEN_T03, encoding="utf-8-sig")
+    truth = by_hole(result.interval_truth, "FEED")
+    assert truth["from_md_m"].to_numpy() == pytest.approx(golden["from_m"].to_numpy())
+    # Not compared: the first 0.5 m and one interval on each side of a change.
+    keep = truth["from_md_m"] >= 0.5
+    for boundary in (8.0, 10.0, 11.0):
+        keep &= (truth["to_md_m"] < boundary - 1e-9) | (truth["from_md_m"] > boundary + 1e-9)
+    rate_m_min = truth["rop_true_m_s"] * 60.0
+    ratio = rate_m_min[keep] / golden["rop_m_min"][keep]
+    assert len(ratio) == len(truth) - 10 - 6
+    assert ratio.to_numpy() == pytest.approx(1.0, abs=0.01)
+    log = by_hole(result.interval, "FEED")
+    assert log["p_perc"].to_numpy() == pytest.approx(200.0e5, rel=1e-3)
+    assert (log["state_main"] == "DRILL").all() and (log["quality"] == 0).all()
+
+
+def test_t03_constant_rate_raises_the_percussion_pressure() -> None:
+    result = experiment("T03_control")
+    both = by_hole(view(result), "ROP")
+    assert result.rig_configs[1].entry.control.mode == "const_rop"
+    hard = both[(both["from_md_m"] >= 8.0) & (both["to_md_m"] <= 10.0)]
+    # Rate over the hard zone, and interval by interval once the loop has settled.
+    mean = hard["rock_length_m"].sum() / hard["t_valid_s"].sum()
+    assert mean == pytest.approx(TARGET_M_S, rel=0.03)
+    settled = hard[hard["from_md_m"] >= 8.25]
+    assert settled["rop_true_m_s"].to_numpy() == pytest.approx(TARGET_M_S, rel=0.01)
+    assert settled["rop_m_s"].to_numpy() == pytest.approx(TARGET_M_S, rel=0.01)
+    before = both[(both["from_md_m"] >= 6.0) & (both["to_md_m"] <= 8.0)]
+    assert before["p_perc"].to_numpy() == pytest.approx(200.0e5, rel=1e-3)
+    assert settled["p_perc"].min() > 1.5 * before["p_perc"].max()
+    assert settled["p_perc"].max() < 350.0e5
+    # The same pressure answers the halved tool efficiency: the log cannot tell them.
+    worn = both[both["from_md_m"] >= 11.25]
+    assert worn["p_perc"].mean() == pytest.approx(settled["p_perc"].mean(), rel=1e-3)
+    assert worn["s_break_MPa"].iloc[0] == 200.0 and settled["s_break_MPa"].iloc[0] == 400.0
+    assert (both["state_main"] == "DRILL").all()
+    assert (both["quality"].astype(int) & BIT_CONTROL == 0).all()
+    assert not (result.log["event"]["hole_id"] == "ROP").any() or set(
+        result.log["event"].query("hole_id == 'ROP'")["type"]
+    ) == {"end"}
+
+
+def test_t03_without_margin_the_rate_error_stays() -> None:
+    result = experiment("T03_control")
+    both = by_hole(view(result), "SHORT")
+    hard = both[(both["from_md_m"] >= 8.25) & (both["to_md_m"] <= 10.0)]
+    assert hard["p_perc"].to_numpy() == pytest.approx(240.0e5, rel=1e-6)  # at its limit
+    assert (hard["rop_true_m_s"] < 0.7 * TARGET_M_S).all()
+    assert (hard["state_main"] == "LIMIT").all()
+    assert (hard["quality"].astype(int) & BIT_CONTROL == BIT_CONTROL).all()
+    assert (hard["qfrac_control_intervention"] == 1.0).all()
+    events = result.log["event"].query("hole_id == 'SHORT' and type == 'limit'")
+    assert events["result"].tolist() == ["control_output", "control_output"]
+    assert events["md_start_m"].to_numpy() == pytest.approx([8.0, 11.0], abs=0.05)
+    assert events["md_end_m"].to_numpy() == pytest.approx([10.0, 12.0], abs=0.1)
+    # Outside the hard zone the loop holds its target without intervention.
+    free = both[(both["from_md_m"] >= 1.0) & (both["to_md_m"] <= 7.9)]
+    assert free["rop_true_m_s"].to_numpy() == pytest.approx(TARGET_M_S, rel=0.01)
+    assert (free["quality"] == 0).all()
+
+
+def test_t03_rock_truth_does_not_depend_on_the_mode() -> None:
+    truth = experiment("T03_control").interval_truth
+    reference = by_hole(truth, "FEED")
+    for hole_id in ("ROP", "SHORT"):
+        other = by_hole(truth, hole_id)
+        assert other[[*ROCK_TRUTH, "s_break_MPa"]].equals(reference[[*ROCK_TRUTH, "s_break_MPa"]])
+
+
+# ----------------------------------------------------------------------------- T09
+
+
+def test_t09_modes_see_the_same_rock() -> None:
+    truth = experiment("T09_modes").interval_truth
+    for a, b in (("A1", "B1"), ("A2", "B2")):
+        feed, rate = by_hole(truth, a), by_hole(truth, b)
+        assert feed[["from_md_m", "to_md_m", *ROCK_TRUTH]].equals(
+            rate[["from_md_m", "to_md_m", *ROCK_TRUTH]]
+        )
+        assert feed[["s_break_MPa", "e_threshold_J"]].equals(rate[["s_break_MPa", "e_threshold_J"]])
+
+
+def test_t09_measured_values_differ_by_mode() -> None:
+    result = experiment("T09_modes")
+    both = view(result)
+    target = 1.5 / 60.0
+    for a, b in (("A1", "B1"), ("A2", "B2")):
+        feed, rate = by_hole(both, a), by_hole(both, b)
+        feed, rate = feed[feed["from_md_m"] >= 0.5], rate[rate["from_md_m"] >= 0.5]
+        # Constant feed: the pressure is fixed and the rate follows the rock.
+        assert feed["p_perc"].to_numpy() == pytest.approx(160.0e5, rel=1e-3)
+        assert feed["rop_m_s"].max() > 2.0 * feed["rop_m_s"].min()
+        # Constant rate: the rate is fixed (but for the step at the unit boundary) and
+        # the percussion pressure follows the rock.
+        assert np.median(np.abs(rate["rop_m_s"] / target - 1.0)) < 0.005
+        assert (np.abs(rate["rop_m_s"] / target - 1.0) < 0.02).mean() > 0.9
+        assert rate["p_perc"].max() > 1.4 * rate["p_perc"].min()
+        hard = rate["unit_name"] == "hard"
+        assert rate.loc[hard, "p_perc"].min() > rate.loc[~hard, "p_perc"].iloc[3:].max()
+        # Harder rock: slower under constant feed, more pressure under constant rate.
+        assert np.corrcoef(feed["ucs_MPa"], feed["rop_m_s"])[0, 1] < -0.9
+        assert np.corrcoef(rate["ucs_MPa"], rate["p_perc"])[0, 1] > 0.9

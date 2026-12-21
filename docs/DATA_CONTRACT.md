@@ -132,6 +132,19 @@
 
 `type`: `collar`, `limit`, `anti_jam`, `rod_change`, `reentry`, `ream`, `flush_only`, `stop`, `fault`, `end`, `bit_change`, `logger_gap`, `clock_reset`, `depth_jump`, `value_frozen`.
 
+시간 영역 엔진의 제어기가 적는 `result`(Phase 3):
+
+| `type` | `result` |
+|---|---|
+| `limit` | 걸린 한계: `torque`, `rot_power`, `feed_speed`, `control_output`(제어 출력 포화) |
+| `anti_jam` | `released`(회전이 돌아옴), `no_recovery`(정한 시간 안에 돌아오지 않음), `failed`(전진 없이 되풀이됨) |
+| `rod_change` | `rod_added` |
+| `fault` | `anti_jam_failed` |
+| `end` | 공의 `end_reason` |
+
+- 사건의 심도는 제어기가 읽는 깊이(깊이 센서의 지금 값, 설계상 `bottom_m`보다 한 표본 거리 이상 앞서지 않음)다.
+- `LIMIT`과 `ANTI_JAM` 표본에는 품질 비트 32가 선다.
+
 ### 3.7 `interval` — 키 `(hole_id, pass_id, from_md_m, to_md_m)`
 
 깊이 로그다. 집계 규칙은 [PHYSICS.md](PHYSICS.md) §11.3을 따른다.
@@ -174,7 +187,9 @@
 - 깊이 로그는 로거가 시간 표본에서 만든다. 구간 경계를 가로지르는 표본은 `bottom_m`의 선형 이동을 가정해 나눈다([PHYSICS.md](PHYSICS.md) §11.3).
 - `new_length_m`은 `bottom_m`이 늘어난 길이다. 로거는 개구나 공동을 건너는 자유 전진을 굴진과 구분하지 못하므로 그 길이도 여기에 들어간다. 그 구간은 천공속도가 이송 속도 상한까지 오르고 피드 압력이 떨어진 것으로 기록된다. 실제로 암반을 깬 길이는 정답 자료의 `rock_length_m`에 있다.
 - `t_valid_s`는 신규 심도가 느는 상태(`COLLAR`, `DRILL`, `LIMIT`)에서 공저가 전진한 시간, `t_total_s`는 그 구간에 머문 전체 시간이다. 표본은 그 상태에 있고 `bottom_m`이 마지막으로 늘어난 뒤 1 s(설정판의 `valid_hold_s`, 가정값)가 지나지 않았으면 굴진 중으로 본다. 심도 분해능보다 느린 굴진에서 표본마다 유효와 비유효가 번갈아 나오지 않게 하려는 규칙이다.
-- 접근(`APPROACH`)과 종료(`END`) 표본은 `sample`에만 있고 깊이 로그에 넣지 않는다.
+- 접근(`APPROACH`)과 종료(`END`) 표본은 `sample`에만 있고 깊이 로그에 넣지 않는다. 공이 표본 주기 중간에 끝나면 그 표본에는 끝나기 전까지의 평균을 쓰고(구동이 꺼지는 동안의 값을 섞지 않는다), 그 표본의 신규 길이와 시간(끝나기 전까지)은 깊이 로그에 넣는다.
+- 로드 연결이나 `ANTI_JAM`처럼 공 중간에 구동이 꺼지는 순간이 들어 있는 표본은 로거가 나누지 못하므로 측정 채널에 두 구간의 값이 섞인다. 정답 자료의 평균(`wob_true_N` 등)은 피드가 구동한 계산 걸음만으로 낸다.
+- `rod_count`는 제어기가 센 로드 수다. 로드 연결 정지를 끈 시나리오(`effects.rod_change.enabled: false`)에서도 연결 깊이를 지날 때마다 늘어난다.
 - 로거의 심도는 비트 위치다. 비트는 접촉 변형(축력 / 접촉 강성, 수 mm)만큼 실제 공저보다 앞서 있으므로, 공이 계획 심도에서 끝났을 때 정답 자료의 `rock_length_m` 합은 그만큼 짧다. `from_md_m`, `to_md_m`은 준정적 엔진과 같은 값이다.
 - 채널 평균은 신규 굴진 길이로 가중한다. 신규 굴진이 없는 구간(재진입 통과 등)은 시간으로 가중한다.
 - 구간 일은 표본마다의 일(환산 축력 × 신규 길이, 환산 토크 × 회전 각, 착암기 쪽 타격 에너지 × 타격 수)을 더한 값이다. 신규 굴진이 없는 표본의 일은 `work_lost_J`에 더한다.

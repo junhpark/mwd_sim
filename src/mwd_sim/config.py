@@ -530,19 +530,36 @@ class ToolEntry(_Model):
     bit_type: str | None = None
 
 
-class ControlEntry(_Model):
-    """Setpoints. Give the feed either as a force or as the supply pressure."""
+ControlMode = Literal["const_feed_force", "const_rop", "const_rpm", "rot_pressure_feed"]
+# Fields of equipment[].control that only the time-domain engine uses.
+CONTROL_TIME_FIELDS = ("rop_m_per_min", "rot_pressure_bar", "tuning")
 
-    mode: Literal["const_feed_force"] = "const_feed_force"
+
+class ControlEntry(_Model):
+    """Setpoints. Give the feed either as a force or as the supply pressure.
+
+    ``mode``, ``rop_m_per_min``, ``rot_pressure_bar`` and ``tuning`` belong to the
+    time-domain engine (docs/PHASE3.md, work item 6). ``tuning`` replaces coefficients of
+    the ``control`` section of ``equipment/assumed_defaults.yaml``.
+    """
+
+    mode: ControlMode = "const_feed_force"
     feed_force_kn: PositiveFloat | None = None
     feed_pressure_bar: PositiveFloat | None = None
     rpm: PositiveFloat | None = None
     percussion_pressure_bar: PositiveFloat | None = None
+    rop_m_per_min: PositiveFloat | None = None  # target of const_rop
+    rot_pressure_bar: PositiveFloat | None = None  # reference of rot_pressure_feed
+    tuning: dict[str, NonNegativeFloat] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check(self) -> ControlEntry:
         if (self.feed_force_kn is None) == (self.feed_pressure_bar is None):
             raise ValueError("give exactly one of feed_force_kn and feed_pressure_bar")
+        if self.mode == "const_rop" and self.rop_m_per_min is None:
+            raise ValueError("mode 'const_rop' needs rop_m_per_min")
+        if self.mode == "rot_pressure_feed" and self.rot_pressure_bar is None:
+            raise ValueError("mode 'rot_pressure_feed' needs rot_pressure_bar")
         return self
 
 
@@ -553,6 +570,7 @@ class SiteLimits(_Model):
     rpm_max: PositiveFloat | None = None
     torque_max_nm: PositiveFloat | None = None
     feed_speed_max_m_per_min: PositiveFloat | None = None
+    percussion_pressure_max_bar: PositiveFloat | None = None
 
 
 class StringEntry(_Model):
@@ -1091,6 +1109,11 @@ class Scenario(_Model):
             for name in SENSOR_CHAIN_FIELDS:
                 if getattr(entry.sensors, name):
                     found.append(f"equipment[{i}].sensors.{name}")
+            if entry.control.mode != "const_feed_force":
+                found.append(f"equipment[{i}].control.mode")
+            for name in CONTROL_TIME_FIELDS:
+                if getattr(entry.control, name):
+                    found.append(f"equipment[{i}].control.{name}")
         return found
 
     def _check_equipment(self, index: int, entry: EquipmentEntry) -> None:

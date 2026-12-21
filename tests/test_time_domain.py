@@ -433,8 +433,10 @@ HARD_BELOW_1M = {
 }
 
 
-def stall_raw(limits: bool) -> dict[str, Any]:
+def stall_raw(limits: bool, anti_jam: bool = False) -> dict[str, Any]:
     raw = time_raw(KIT_ROTARY, 1.5)
+    if not anti_jam:  # the controller never takes the stall for a jam
+        raw["equipment"][0]["control"]["tuning"] = {"jam_enter_s": 1.0e9}
     raw["geology"] |= copy.deepcopy(HARD_BELOW_1M)
     raw["effects"]["limits"] = {"enabled": limits}
     raw["engine"]["max_hole_time_s"] = 150.0
@@ -448,7 +450,8 @@ def test_a_torque_demand_above_the_limit_stalls_the_rotation() -> None:
     assert hole["end_reason"] == "stopped"
     assert hole["t_end_s"] - hole["t_start_s"] == pytest.approx(150.0)
     events = result.log["event"]
-    assert events["type"].tolist() == ["end"] and events["result"].iloc[0] == "stopped"
+    assert events["type"].tolist() == ["limit", "end"]
+    assert events["result"].tolist() == ["torque", "stopped"]
 
     sample = samples(result)
     stalled = sample[sample["t_s"] > 130.0].iloc[:-1]
@@ -466,7 +469,9 @@ def test_a_torque_demand_above_the_limit_stalls_the_rotation() -> None:
     last = result.interval.iloc[-1]
     assert last["work_rot_J"] >= 0 and np.isfinite(last["work_lost_J"])
     assert last["t_total_s"] - last["t_valid_s"] > 30.0
-    assert result.interval["state_main"].iloc[-1] == "DRILL"
+    # The controller sees the head at its torque limit.
+    assert result.interval["state_main"].iloc[-1] == "LIMIT"
+    assert (stalled["quality"].astype(int) & 32 == 32).all()
     assert check_log(result.log).findings == ()
 
 

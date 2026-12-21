@@ -1,0 +1,70 @@
+# 가상 실험 T02 (docs/SCENARIOS.md), 시간 영역: 균질 암반에서 1.5 m마다 로드를 더한다.
+# 연결마다 피드, 회전, 타격을 끄고 20초 동안 멈춘다. 정지 시간은 t_total_s − t_valid_s와
+# event에 남고 t_valid_s에는 들어가지 않는다. 탑해머는 연결 뒤 흡수 에너지가 이음부
+# 전달률만큼 줄고(식 W2), 같은 조건의 DTH 설정판은 줄지 않는다. 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T02_rod_joints_time
+seeds: {geology: 2}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [10, 10, 8]
+    cell_m: [1, 1, 0.5]
+  units:
+    rock: {class: medium, ucs_mean_mpa: 100, ucs_cv: 0.0, abrasivity: 0.4, fracture_index: 0.0}
+  layering:
+    ref_point_m: [5, 5]
+    sequence:
+      - {unit: rock}
+
+equipment:
+  - config_id: T02-TH
+    method: TH
+    tool: {bit_d_mm: 64}
+    control: {percussion_pressure_bar: 200, feed_pressure_bar: 80, rpm: 120}
+    limits: {torque_max_nm: 2000}
+    string: {rod_length_m: 1.5}
+    logger: {log_mode: time+depth}
+    assumed:
+      # 손실을 이음부에만 둔다: 로드 감쇠 0, 접촉 효율은 축력과 무관하게 0.9
+      impact:
+        energy_rated_j: 300
+        freq_rated_hz: 60
+        pressure_rated_bar: 200
+        contact_eta_max: 0.9
+        contact_force_ref_kn: 0.0
+      string: {attenuation_per_m: 0.0, joint_efficiency: 0.94}
+  - config_id: T02-DTH
+    method: DTH
+    tool: {bit_d_mm: 115}
+    control: {percussion_pressure_bar: 24, feed_pressure_bar: 60, rpm: 40}
+    limits: {torque_max_nm: 5000}
+    string: {rod_length_m: 1.5}
+    logger: {log_mode: time+depth}
+    assumed:
+      impact: {contact_eta_max: 0.9, contact_force_ref_kn: 0.0}
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: TH1, collar_m: [3.5, 5.5, 8.0], theta_deg: 0, length_m: 5.0, config_id: T02-TH}
+    - {hole_id: DTH1, collar_m: [6.5, 5.5, 8.0], theta_deg: 0, length_m: 5.0, config_id: T02-DTH}
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: false}
+  limits: {enabled: false}
+  rod_change: {enabled: true, time_s: 20}
+  sensor_noise: {enabled: false}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

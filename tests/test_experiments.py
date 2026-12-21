@@ -17,6 +17,7 @@ from mwd_sim.contract.check import check_log
 from mwd_sim.engine.quasi_static import RunResult, run_scenario
 
 from .conftest import SCENARIO_DIR
+from .test_experiments_time import TIME_EXPERIMENTS
 
 EXPERIMENT_DIR = SCENARIO_DIR / "experiments"
 EXPERIMENTS = (
@@ -50,7 +51,7 @@ def by_hole(frame: pd.DataFrame, hole_id: str) -> pd.DataFrame:
 
 def test_every_experiment_has_a_scenario_file() -> None:
     files = sorted(path.stem for path in EXPERIMENT_DIR.glob("*.yaml"))
-    assert files == sorted(EXPERIMENTS)
+    assert files == sorted(EXPERIMENTS + TIME_EXPERIMENTS)
 
 
 @pytest.mark.parametrize("name", EXPERIMENTS)

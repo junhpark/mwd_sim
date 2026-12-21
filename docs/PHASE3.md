@@ -130,6 +130,7 @@ geology/joints.py      유한 절리면과 얇은 층의 교차(G3, G4)
 | `equipment[].sensors` | `installed`(채널 목록), `offset`, `tau_s`, `delay_s`, `noise_cv`, `range`(채널 이름별) | 설치한 채널과 센서 사슬. 사슬의 값은 실제값이고 정답 자료에만 쓴다. `range`는 센서 범위를 바꾸는 값으로 설정판 문서(`log/`)에 적는다(포화 시험용으로 더했다) | 5 |
 | `equipment[].control` | `mode`: `const_feed_force`, `const_rop`, `const_rpm`, `rot_pressure_feed` | 제어 모드 | 6 |
 | | `rop_m_per_min`, `rot_pressure_bar`, `tuning` | 정관입률 목표, 회전압 연동의 기준 압력, 이득과 임계값 | 6 |
+| `equipment[].limits` | `percussion_pressure_max_bar` | 타격압 상한(현장 한계). 정관입률 고리의 출력 상한이 된다. 두 엔진이 함께 쓴다(T03_control의 여유 조건용으로 더했다) | 6 |
 | `equipment[].assumed`, `.actual` | `air.*`, `water.*` | 관로 손실, 누설, 노즐 계수, 수세 유량과 유로 저항 | 7 |
 | | `cuttings.tau_clear_s`, `cuttings.m_ref_kg`, `cuttings.capacity_kg_per_s`, `cuttings.torque_debris_nm` | 식 C1~C8 | 8 |
 | `geology.units.<이름>` | `density_kg_m3`(2700) | 암분 질량 | 8 |
@@ -175,7 +176,7 @@ geology/joints.py      유한 절리면과 얇은 층의 교차(G3, G4)
 - [x] 작업 3: 축 방향 접촉과 굴진
 - [x] 작업 4: 회전 구동과 구동 한계
 - [x] 작업 5: 센서 사슬과 표본
-- [ ] 작업 6: 제어 모드와 상태기계 (끝나면 초안 PR)
+- [x] 작업 6: 제어 모드와 상태기계 (끝나면 초안 PR)
 - [ ] 작업 7: 공압과 세척 유량
 - [ ] 작업 8: 암분, 배출, 마모
 - [ ] 작업 9: 유한 절리면, 얇은 층, 개구
@@ -297,6 +298,14 @@ geology/joints.py      유한 절리면과 얇은 층의 교차(G3, G4)
   - 제어기에 실제값이 아니라 지연된 센서 값이 들어간다(센서 지연을 키우면 응답이 달라진다).
   - `const_rpm`에서는 회전수가 명령값으로 돌아오므로, 균질 암반의 정상상태 천공속도가 L0와 0.5% 안에서 같다.
   - 작업 4의 회전 정지 조건에서 `ANTI_JAM`이 개입해 공이 계획 심도까지 간다. `event`에 `anti_jam`이 있다.
+- 구현하면서 정한 것([PHYSICS.md](PHYSICS.md) §11.1, [DATA_CONTRACT.md](DATA_CONTRACT.md) §3.6, §3.7)
+  - `ANTI_JAM`은 후진하지 않고 피드와 타격을 끈 채 회전만 유지한다. 돌아온 뒤 피드 명령에 배율을 곱하고, 배율은 천천히 1로 돌아온다. 실패는 "전진 없이 되풀이됨"과 "정한 시간 안에 회전이 돌아오지 않음"으로 판정한다.
+  - 제어기는 깊이 센서를 제어 주기마다 읽는다. 표본 주기로만 읽으면 공 끝과 연결 깊이를 한 표본만큼 지나친다.
+  - 제어 고리는 천공속도 창이 정상 굴진 표본으로 찬 뒤에 닫는다.
+  - 공이 표본 중간에 끝나면 그 표본에는 끝나기 전까지의 평균을 쓴다. 정답 쪽 평균은 피드가 구동한 걸음만으로 낸다.
+  - 로드 수는 제어기가 세고, 매달린 질량과 전달률은 그 로드 수로 정한다(단일 스트링은 심도로 정한다).
+  - 작업 4의 회전 정지 시험은 `jam_enter_s`를 크게 주어 `ANTI_JAM`이 개입하지 않게 하고 그대로 둔다. 그 시험에서 멈춘 구간의 상태는 `LIMIT`이다.
+  - `tests/test_experiments.py`의 실험 파일 목록 시험은 시간 영역 실험 파일을 함께 센다.
 - 여기까지 끝나면 `main`으로 초안 PR을 열어 CI를 돌리고 다음 작업을 이어 간다.
 
 ### 작업 7. 공압과 세척 유량

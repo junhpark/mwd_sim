@@ -62,10 +62,42 @@ TH:
   # Coefficients of the simulated controller and logger (time-domain engine): generic
   # simulation coefficients, not the settings of any real rig. A scenario replaces them
   # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
-  control:
+  control: &control
     approach_distance_m: 0.10    # the bit starts this far above the collar
     valid_hold_s: 1.0            # a sample without advance still counts as drilling time
                                  # this long after the last advance (depth resolution)
+    # State machine (control/state_machine.py).
+    contact_pressure_fraction: 0.5   # APPROACH ends when the measured feed pressure is
+                                     # above this share of its command
+    ramp_s: 1.0                  # after a pause the feed and percussion commands come back
+    ramp_start_fraction: 0.3     # over this time, starting from this share
+    limit_fraction: 0.98         # a drive counts as limited above this share of its limit
+    limit_enter_s: 0.5           # limited this long: LIMIT
+    limit_exit_s: 1.0            # free this long: back to DRILL
+    jam_rpm_fraction: 0.3        # rpm below this share of its command ...
+    jam_pressure_fraction: 0.9   # ... and rotation pressure above this share of its limit
+    jam_enter_s: 1.0             # ... this long: ANTI_JAM (feed released, rotation kept)
+    jam_exit_rpm_fraction: 0.8   # rpm back above this share of its command
+    jam_settle_s: 1.0            # ... this long: back to DRILL
+    jam_timeout_s: 10.0          # no recovery within this time: FAULT
+    jam_feed_factor: 0.7         # every jam leaves this share of the feed command
+    jam_recover_per_s: 0.01      # the feed command comes back at this share per second
+    jam_progress_m: 0.02         # a jam with less advance than this since the last one
+    jam_max_attempts: 6          # counts as a repeat; more repeats than this: FAULT
+    # Control loops (eq. K1; control/modes.py). Gains relative to the feed-forward
+    # command and the target: K_p = k_p·u_ff / target.
+    rop_window_s: 1.0            # the rate that const_rop reads: advance of bottom_m over
+                                 # this time
+    rop_kp: 0.2
+    rop_ki_per_s: 0.5
+    rpm_kp: 0.5
+    rpm_ki_per_s: 5.0
+    rot_pressure_kp: 1.0
+    rot_pressure_ki_per_s: 1.0
+    antiwindup_per_s: 2.0        # K_aw
+    output_rate_per_s: 1.0       # rate limit of an output, as a share of its feed-forward
+    output_min_fraction: 0.2     # bounds of a loop output as shares of its feed-forward;
+    output_max_fraction: 1.5     # a pressure limit of the configuration replaces the top
 
 DTH:
   assumed: true
@@ -128,10 +160,7 @@ DTH:
   # Coefficients of the simulated controller and logger (time-domain engine): generic
   # simulation coefficients, not the settings of any real rig. A scenario replaces them
   # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
-  control:
-    approach_distance_m: 0.10    # the bit starts this far above the collar
-    valid_hold_s: 1.0            # a sample without advance still counts as drilling time
-                                 # this long after the last advance (depth resolution)
+  control: *control
 
 ROTARY:
   assumed: true
@@ -186,10 +215,7 @@ ROTARY:
   # Coefficients of the simulated controller and logger (time-domain engine): generic
   # simulation coefficients, not the settings of any real rig. A scenario replaces them
   # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
-  control:
-    approach_distance_m: 0.10    # the bit starts this far above the collar
-    valid_hold_s: 1.0            # a sample without advance still counts as drilling time
-                                 # this long after the last advance (depth resolution)
+  control: *control
 
 # Sensor ranges and resolutions by channel, in the unit of data/channels.csv.
 sensors:

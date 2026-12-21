@@ -571,6 +571,18 @@ def resolve_rig_config(
             impact_min = from_profile(profile.impact_pressure_min_pa if profile else None)
         else:  # DTH hammers run on the compressor supply
             impact_max = from_profile(profile.air_pressure_pa if profile else None)
+        impact_max = _narrow_max(
+            "percussion pressure",
+            "bar",
+            impact_max,
+            None
+            if site.percussion_pressure_max_bar is None
+            else float(units.bar_to_pa(site.percussion_pressure_max_bar)),
+        )
+    if c.rop_m_per_min is not None:
+        control["rop_m_s"] = float(units.m_per_min_to_m_per_s(c.rop_m_per_min))
+    if c.rot_pressure_bar is not None:
+        control["rot_pressure_pa"] = float(units.bar_to_pa(c.rot_pressure_bar))
 
     # A legacy percussive model takes the feed as a pressure only; there is no force to check.
     legacy_percussive = model == "simple_v0" and method != "ROTARY"
@@ -621,6 +633,12 @@ def resolve_rig_config(
                     f"limit ({feed_speed_max * 60:g} m/min)"
                 )
         tuning = {k: float(v) for k, v in assumed_defaults()[method]["control"].items()}
+        unknown = sorted(set(c.tuning) - set(tuning))
+        if unknown:
+            raise EquipmentError(
+                f"control.tuning has unknown coefficients {unknown}; valid: {sorted(tuning)}"
+            )
+        tuning |= {k: float(v) for k, v in c.tuning.items()}
     unknown = sorted(set(entry.sensors.gain) - set(sensor_defaults))
     if unknown:
         valid = sorted(k for k in sensor_defaults if k != "assumed")

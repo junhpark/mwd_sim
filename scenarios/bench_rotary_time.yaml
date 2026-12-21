@@ -1,0 +1,71 @@
+# 노천 벤치, 회전식 천공기(DR410i, 229 mm 롤러콘) 한 대가 15 m 수직공 2개를 뚫는다. 시간 영역 엔진.
+# 10 m에서 파이프를 한 번 연결하고, 첫 공은 공동 하나를 지난다. 시간 로그와 깊이 로그를 함께 쓴다.
+# 스키마 2판, kit_v1 모형. 지질과 운전 조건은 모두 가상값이다.
+schema_version: 2
+name: bench_rotary_time
+seeds: {geology: 42, operation: 43, sensor: 44}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [20, 12, 16]        # 벤치 상면 고도 16 m
+    cell_m: [1.0, 1.0, 0.25]
+  units:
+    soft:   {class: soft,   ucs_mean_mpa: 40,  ucs_cv: 0.25, abrasivity: 0.2, fracture_index: 0.15}
+    medium: {class: medium, ucs_mean_mpa: 90,  ucs_cv: 0.20, abrasivity: 0.4, fracture_index: 0.08}
+    hard:   {class: hard,   ucs_mean_mpa: 170, ucs_cv: 0.15, abrasivity: 0.7, fracture_index: 0.03}
+  layering:
+    ref_point_m: [10, 6]        # 두께를 정의하는 기준점 (x, y)
+    dip_deg: 8
+    dip_dir_deg: 90             # 북에서 시계 방향, 90 = 동쪽으로 낮아짐
+    undulation_m: 0.4
+    undulation_corr_len_m: 15
+    sequence:                   # 위에서 아래로
+      - {unit: soft, thickness_m: 4}
+      - {unit: medium, thickness_m: 6}
+      - {unit: hard}            # 영역 바닥까지
+  ucs_field:
+    corr_len_m: [12, 12, 2]
+  features:
+    - type: void
+      center_m: [7, 6, 10]        # 첫 공(x 7, y 6)이 심도 5.4~6.6 m에서 지난다
+      radii_m: [1.0, 1.0, 0.6]
+
+equipment:
+  - config_id: R1-A
+    rig_id: R1
+    operator_id: OP1
+    profile: DR410i_MRH10
+    method: ROTARY
+    tool: {id: RR_200-229_X30S30, bit_d_mm: 229}
+    control: {feed_force_kn: 130, rpm: 90}
+    limits: {torque_max_nm: 12000}      # 현장 설정 상한(가상값). 제원에는 회전 동력만 있다
+    string: {rod_length_m: 10.0}        # 첫 패스 10 m 뒤에 파이프를 한 번 더한다
+    logger: {log_mode: time+depth}
+
+pattern:
+  type: bench_grid
+  first_collar_m: [7.0, 6.0, 16.0]
+  rows: 1
+  cols: 2
+  burden_m: 5.0
+  spacing_m: 6.0
+  hole_length_m: 15.0
+  theta_deg: 0                  # 연직 하향에서 잰 경사, 0 = 수직 하향
+  az_deg: 0
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: true}
+  collar: {enabled: true, length_m: 0.5}
+  bit_wear: {enabled: true, bit_life_m: 400}
+  rod_change: {enabled: true, time_s: 90}
+  sensor_noise: {enabled: true, noise_cv: 0.03, p_dropout: 0.002, p_spike: 0.001}
+
+logging: {depth_interval_m: 0.05}
+
+output:
+  plots: true

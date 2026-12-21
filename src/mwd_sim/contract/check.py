@@ -537,8 +537,11 @@ def _check_samples(
 
 
 def _interval_rows(interval: pd.DataFrame, sample: pd.DataFrame, flags: np.ndarray) -> np.ndarray:
-    """Depth intervals that hold a flagged sample: same hole and pass, ``bottom_m``
-    inside ``[from_md_m, to_md_m)`` (the last interval of a pass takes its end too)."""
+    """Depth intervals that hold a flagged sample: same hole and pass, by the rule of
+    the logger (``DepthAggregator``). A sample covers the depth from ``bottom_m`` of
+    the sample before it to its own; it belongs to the interval that holds its start
+    and to every interval that it moves into. A sample that ends on a boundary does
+    not reach the next interval; the last interval of a pass takes its end too."""
     out = np.zeros(len(interval), dtype=bool)
     if not flags.any() or interval.empty:
         return out
@@ -546,7 +549,8 @@ def _interval_rows(interval: pd.DataFrame, sample: pd.DataFrame, flags: np.ndarr
     if not set(keys) <= set(interval.columns) or not set(keys) <= set(sample.columns):
         return out
     groups = interval.groupby(keys, sort=False).indices
-    flagged = sample.loc[flags, [*keys, "bottom_m"]]
+    before = sample.groupby(keys, sort=False)["bottom_m"].shift()
+    flagged = sample.loc[flags, [*keys, "bottom_m"]].assign(before=before[flags])
     start = interval["from_md_m"].to_numpy(dtype=float)
     end = interval["to_md_m"].to_numpy(dtype=float)
     for key, own in flagged.groupby(keys, sort=False):
@@ -555,11 +559,18 @@ def _interval_rows(interval: pd.DataFrame, sample: pd.DataFrame, flags: np.ndarr
             continue
         order = rows[np.argsort(start[rows], kind="stable")]
         bottom = own["bottom_m"].to_numpy(dtype=float)
-        position = np.searchsorted(start[order], bottom + DEPTH_TOL_M, side="right") - 1
-        position = np.clip(position, 0, len(order) - 1)
-        hit = order[position]
-        inside = (bottom >= start[hit] - DEPTH_TOL_M) & (bottom <= end[hit] + DEPTH_TOL_M)
-        out[hit[inside]] = True
+        first = own["before"].to_numpy(dtype=float)
+        first = np.where(np.isnan(first), bottom, np.minimum(first, bottom))
+        last = len(order) - 1
+        low = np.searchsorted(start[order], first + DEPTH_TOL_M, side="right") - 1
+        high = np.searchsorted(start[order], bottom - DEPTH_TOL_M, side="right") - 1
+        low = np.clip(low, 0, last)
+        high = np.clip(np.maximum(high, low), 0, last)
+        inside = (bottom >= start[order[low]] - DEPTH_TOL_M) & (
+            first <= end[order[high]] + DEPTH_TOL_M
+        )
+        for a, b in zip(low[inside], high[inside], strict=True):
+            out[order[a : b + 1]] = True
     return out
 
 

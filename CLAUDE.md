@@ -13,7 +13,7 @@
 3. `docs/PHYSICS.md` — 식, 단위, 기준 계산값, 가정 목록
 4. `docs/DATA_CONTRACT.md` — 표, 채널 사전, 품질 비트
 5. `docs/EQUIPMENT.md`, `docs/SCENARIOS.md` — 장비 프로파일, 가상 실험
-6. 현재 단계의 작업 지시서(`docs/PHASE3.md`). Phase 2(`docs/PHASE2.md`)까지 끝났다.
+6. 단계별 작업 지시서. Phase 3(`docs/PHASE3.md`)까지 끝났다. Phase 4의 작업 지시서는 아직 없다([ROADMAP](docs/ROADMAP.md)의 Phase 4 절이 출발점이다).
 
 `simple_v0` 모형과 스키마 1판(`scenarios/v0/`)의 기준은 `docs/v0/`에 있다.
 
@@ -34,7 +34,9 @@
 pip install -e ".[dev]"     # 설치
 pytest                      # 테스트
 ruff check . && ruff format --check .   # 린트와 서식 검사
-mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary
+mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary            # 준정적 엔진
+mwd-sim run scenarios/bench_rotary_time.yaml --out out/bench_rotary_time  # 시간 영역 엔진
+mwd-sim check out/bench_rotary_time                                       # 계약 검사
 ```
 
 ## 코드 규칙
@@ -46,6 +48,8 @@ mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary
 - 난수는 `numpy.random.Generator`를 인자로 넘겨 쓴다. 전역 난수 상태를 쓰지 않는다. 같은 시드는 같은 결과를 낸다.
 - 암반–비트 모형과 역학 식은 상태와 난수가 없는 순수 함수로 둔다.
 - 준정적 엔진은 공 하나를 심도 방향 배열 연산으로 계산한다. 시간 영역 엔진의 한 걸음은 부동소수와 배열만 받는 함수로 둔다.
+- 시간 영역 엔진의 제어기와 로거는 센서 사슬의 출력만 읽는다. 실제 축력, 실제 공저, 암반 물성을 읽지 않는다. 난수는 표본마다 뽑아 계산 간격을 바꿔도 수와 순서가 같게 한다.
+- 준정적 엔진의 출력은 바이트 단위로 유지한다. 바꿔야 하면 사용자에게 먼저 확인한다.
 - 설정은 pydantic 모델로 검증하고, 잘못된 값은 어느 필드가 틀렸는지 알 수 있는 오류로 알린다.
 - 값이 없으면 비운다. 모르는 값을 0으로 채우지 않는다.
 - 제원표에 없는 값은 `assumed`로 표시하고 `docs/PHYSICS.md` §14의 가정 목록에 적는다.
@@ -55,7 +59,7 @@ mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary
 
 ## 작업 방식
 
-- 단계마다 브랜치를 만든다 (예: `phase3`). 작업 단위별로 작게 커밋한다.
+- 단계마다 브랜치를 만든다 (예: `phase4`). 작업 단위별로 작게 커밋한다.
 - 작업 하나를 끝낼 때마다 `pytest`와 `ruff check .`를 통과시킨다.
 - 작업 지시서와 다르게 구현해야 할 이유가 생기면, 구현하고 나서 해당 문서를 같은 커밋에서 고친다.
 - 단계가 끝나면 `docs/ROADMAP.md`의 상태와 `README.md`의 상태 표를 갱신한다.

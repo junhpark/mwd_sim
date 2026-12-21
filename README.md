@@ -7,26 +7,27 @@ A forward simulator that generates Measurement-While-Drilling logs (penetration 
 
 ## 상태
 
-준정적 엔진을 설계 기준안(연구 키트 v1.0)의 규약, 장비 프로파일, 데이터 계약에 맞췄습니다(Phase 2).
+엔진이 둘 있습니다. 준정적 엔진은 심도 방향으로 계산해 공 수백 개의 깊이 로그를 빠르게 만들고, 시간 영역 엔진(Phase 3)은 상태기계, 제어 모드, 구동, 암분, 센서와 로거를 시간 순서로 계산해 시간 로그와 깊이 로그를 함께 만듭니다.
 시나리오 YAML 하나로 가상 암반과 천공 로그를 만들어 계약 형식의 CSV와 그림으로 내보내고, 검사기로 확인합니다.
-다음 단계에서 시간 영역 엔진을 올립니다.
+다음 단계에서 웹 화면을 올립니다.
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | Phase 1 | 준정적 엔진과 CLI | 완료 |
 | Phase 2 | 기반 정렬: 규약, 장비 프로파일, 데이터 계약, `kit_v1` 모형 | 완료 |
-| Phase 3 | 시간 영역 엔진: 상태기계, 제어, 구동, 암분, 센서와 로거 | 준비 완료, 구현 전 |
+| Phase 3 | 시간 영역 엔진: 상태기계, 제어, 구동, 암분, 센서와 로거 | 완료 |
 | Phase 4 | 화면과 활용: 웹 시뮬레이터, 전략 비교, 데이터셋 묶음 | 예정 |
 
 ## 입력과 출력
 
 - 입력
-  - 장비 설정판: 장비 프로파일(제원표 한계), 방식(회전식·탑해머·DTH), 공구, 운전 명령, 현장 허용 한계
-  - 지질: 암종 단위별 강도 분포, 층 구조, 파쇄대, 공동
-  - 천공 패턴: 벤치 격자, 막장 평행공, 공 목록
+  - 장비 설정판: 장비 프로파일(제원표 한계), 방식(회전식·탑해머·DTH), 공구, 운전 명령과 제어 모드, 현장 허용 한계
+  - 지질: 암종 단위별 강도 분포, 층 구조, 파쇄대, 공동, 유한 절리면과 얇은 층(시간 영역)
+  - 천공 패턴: 벤치 격자, 막장 평행공, 부채꼴 장공, 공 목록. 궤적 편차와 실측 측점(선택)
+  - 운전 조작과 주입(시간 영역): 세척만 하기, 정지, 재진입, 공급 저하, 수두, 배출 능력 저하, 계측 고장
 - 출력
-  - 측정 자료(`log/`): 깊이 구간별 천공속도, 피드·회전 압력, 회전수, 타격압과 타격 주파수(탑해머), 환산 축력·토크, 구간 일과 비에너지, 품질 비트
-  - 정답 자료(`truth/`): 각 구간의 실제 암반 물성, 실제 축력·토크, 전달·접촉·마모 효율, 지질 사건
+  - 측정 자료(`log/`): 깊이 구간별 천공속도, 피드·회전 압력, 회전수, 타격압과 타격 주파수(탑해머), 환산 축력·토크, 구간 일과 비에너지, 품질 비트. 시간 영역 엔진은 표본별 시간 로그(명령, 측정값, 운전 상태)와 사건도 씁니다
+  - 정답 자료(`truth/`): 각 구간의 실제 암반 물성, 실제 축력·토크, 전달·접촉·마모 효율, 지질 사건. 시간 영역 엔진은 표본별 실제값(공저, 잔류 암분, 실제 상태)도 씁니다
 
 ## 범위
 
@@ -51,9 +52,12 @@ mwd-sim validate scenarios/bench_rotary.yaml                            # 스키
 mwd-sim run scenarios/bench_rotary.yaml --out out/bench_rotary          # 노천 벤치, 회전식 2대, 공 96개
 mwd-sim run scenarios/drift_percussive.yaml --out out/drift_percussive  # 갱내 막장, 탑해머 붐 2개, 공 42개
 mwd-sim check out/bench_rotary                                          # 데이터 계약 검사와 품질 비트 집계
+mwd-sim run scenarios/drift_percussive_time.yaml --out out/drift_time   # 시간 영역: 탑해머 붐 하나, 4 m 공 6개
+mwd-sim run scenarios/bench_rotary_time.yaml --out out/bench_time       # 시간 영역: 회전식 15 m 공 2개, 파이프 연결과 공동
 mwd-sim equipment --scenario scenarios/bench_rotary.yaml                # 설정판별 운전 한계와 출처
 ```
 
+엔진은 시나리오의 `engine.kind`(`quasi_static` 또는 `time_domain`)로 고릅니다.
 `run`에 `--seed N`을 주면 시드를 바꾸고, `--no-plots`를 주면 그림을 만들지 않습니다.
 같은 시나리오와 시드는 바이트 단위로 같은 CSV를 만듭니다.
 
@@ -62,31 +66,35 @@ mwd-sim equipment --scenario scenarios/bench_rotary.yaml                # 설정
 | 파일 | 내용 |
 |---|---|
 | `log/interval.csv` | 깊이 로그. 깊이 구간 하나가 한 행: 측정 채널, 환산 채널, 구간 일, 비에너지, 품질 비트 |
-| `log/hole.csv`, `log/survey.csv` | 공 목록(계획 좌표와 방향, 시각)과 측점 |
+| `log/sample.csv` | 시간 로그(시간 영역 엔진, `log_mode: time+depth`). 표본 하나가 한 행: 시각, 깊이 센서와 신뢰 공저, 명령, 측정 채널, 운전 상태, 품질 비트 |
+| `log/hole.csv`, `log/survey.csv` | 공 목록(계획 좌표와 방향, 시각)과 측점(계획, 켜면 실측) |
 | `log/rig_config.csv`, `log/rig_config/<config_id>.yaml` | 설정판: 방식, 공구, 공칭 기구 치수와 교정, 값의 출처 |
-| `log/tool_run.csv`, `log/event.csv` | 비트 사용 이력과 사건(공구부, 로드 연결, 한계 개입, 비트 교체) |
+| `log/tool_run.csv`, `log/event.csv` | 비트 사용 이력과 사건(공구부, 로드 연결, 한계 개입, 비트 교체, 시간 영역의 끼임 대응·세척·정지·재진입·계측 이상) |
 | `log/label.csv` | 가상 시험값(시나리오에 `labels`가 있을 때) |
 | `truth/interval_truth.csv` | `interval.csv`와 같은 키의 정답: 암반 물성, 모형 계수, 실제 축력·토크, 효율, 마모도 |
+| `truth/sample_truth.csv` | `sample.csv`와 같은 키의 정답(시간 영역 엔진): 비트 위치와 실제 공저, 실제 축력·토크·회전수, 잔류 암분, 실제 상태 |
 | `truth/event_truth.csv`, `truth/tool_truth.csv` | 지질 사건과 주입한 원인, 비트별 마모도 |
+| `truth/joints.csv`, `truth/survey_truth.csv` | 유한 절리면·얇은 층과 공의 교차(있을 때), 실제 궤적(편차를 켰을 때) |
 | `truth/rig_truth.yaml`, `truth/geology.npz` | 실제 기구 치수·센서 이득, 암반 격자 배열 |
 | `scenario.yaml`, `manifest.json` | 기본값을 채운 실행 시나리오, 계약 판·시드·행 수·SHA-256 |
-| `plots/` | 단면도(`section.png`), 공별 평균 천공속도(`plan.png`), 공별 로그(`hole_*.png`) |
+| `plots/` | 단면도(`section.png`), 공별 평균 천공속도(`plan.png`), 공별 깊이 로그(`hole_*.png`), 공별 시간 로그(`time_*.png`, 시간 로그가 있을 때) |
 
 파이썬에서 엔진을 직접 부를 수도 있습니다.
 
 ```python
 from mwd_sim.config import load_scenario
-from mwd_sim.engine.quasi_static import run_scenario
+from mwd_sim.engine import run_scenario   # engine.kind에 따라 두 엔진 가운데 하나를 부른다
 
 result = run_scenario(load_scenario("scenarios/bench_rotary.yaml"))
 result.interval          # 깊이 로그 (pandas DataFrame)
 result.interval_truth    # 같은 키의 정답 자료
 result.log["event"]      # 그 밖의 표는 result.log, result.truth에 이름으로 들어 있다
+result.log.get("sample") # 시간 로그 (시간 영역 엔진에서만)
 ```
 
 새 시나리오는 `scenarios/`의 예시를 복사해 고치면 됩니다. 설정 키는 [아키텍처 문서](docs/ARCHITECTURE.md) §9, 장비 프로파일과 가정값은 [장비 문서](docs/EQUIPMENT.md)에 있습니다.
 
-- `scenarios/experiments/`: 원인을 하나씩 바꾸는 [가상 실험](docs/SCENARIOS.md) T01, T02, T03, T05, T09
+- `scenarios/experiments/`: 원인을 하나씩 바꾸는 [가상 실험](docs/SCENARIOS.md) T01~T11. 준정적 엔진의 실험과 시간 영역 엔진의 실험이 함께 있습니다
 - `scenarios/v0/`: Phase 1 형식(스키마 1판)의 같은 두 예시. `simple_v0` 모형으로 실행되고 회귀 시험에 씁니다.
 - `examples/import/`: 현장 단위의 CSV를 계약 형식으로 가져오는 예시(`mwd-sim import-csv`)
 
@@ -104,6 +112,15 @@ result.log["event"]      # 그 밖의 표는 result.log, result.truth에 이름�
 ![갱내 시나리오 수직 단면](docs/images/drift_percussive_section.png)
 
 ![갱내 시나리오 공 H026 로그](docs/images/drift_percussive_hole_H026.png)
+
+시간 영역 엔진으로 뚫은 벤치 공 H001의 시간 로그입니다. 위에서부터 사건, 운전 상태, 깊이(깊이 센서, 로거의 신뢰 공저, 실제 공저), 채널별 곡선입니다. 점선은 명령, 파란 선은 측정값, 검은 선은 정답입니다.
+공구부에서 명령이 올라가고, 공동(약 330초)에서 비트가 이송 속도 상한으로 전진하다 다시 접촉하며, 10 m에서 파이프를 연결하는 90초 동안 구동이 모두 꺼집니다.
+
+![벤치 시나리오 공 H001 시간 로그](docs/images/bench_rotary_time_H001.png)
+
+갱내 막장 공 H003의 시간 로그입니다. 공구부(`COLLAR`)를 지나 정상 굴진으로 넘어가고, 파쇄대(약 707~713초)에서 천공속도가 오르며 회전 압력의 잡음이 커집니다.
+
+![갱내 시나리오 공 H003 시간 로그](docs/images/drift_percussive_time_H003.png)
 
 ## 문서
 

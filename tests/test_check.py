@@ -14,7 +14,14 @@ from typer.testing import CliRunner
 from mwd_sim.cli import app
 from mwd_sim.config import Scenario
 from mwd_sim.contract import tables
-from mwd_sim.contract.check import CheckReport, check_log, check_run, sensor_ranges, write_quality
+from mwd_sim.contract.check import (
+    CheckReport,
+    _interval_rows,
+    check_log,
+    check_run,
+    sensor_ranges,
+    write_quality,
+)
 from mwd_sim.contract.reader import RunData, read_run
 from mwd_sim.contract.writer import write_run, write_table
 from mwd_sim.engine.quasi_static import run_scenario
@@ -215,6 +222,35 @@ def test_reentry_bit(data: RunData) -> None:
     assert flagged.sum() == 10 and flagged[-10:].all()
     assert report.bit_counts[8] == (10, 1)
     assert report.count("depth_jump") == 0  # a new pass is not a jump
+
+
+def test_flagged_samples_mark_the_intervals_they_cover() -> None:
+    """The rule of the logger: a sample covers the depth from the bottom of the sample
+    before it to its own. One that ends on a boundary does not reach the next interval."""
+    interval = pd.DataFrame(
+        {
+            "hole_id": "H001",
+            "pass_id": 1,
+            "from_md_m": [0.0, 0.1, 0.2, 0.3],
+            "to_md_m": [0.1, 0.2, 0.3, 0.4],
+        }
+    )
+    bottoms = [0.04, 0.10, 0.12, 0.31, 0.36, 0.40]
+    sample = pd.DataFrame({"hole_id": "H001", "pass_id": 1, "bottom_m": bottoms})
+
+    def rows(*flagged: int) -> list[int]:
+        flags = np.zeros(len(sample), dtype=bool)
+        flags[list(flagged)] = True
+        return np.flatnonzero(_interval_rows(interval, sample, flags)).tolist()
+
+    assert rows() == []
+    assert rows(0) == [0]  # the first sample of a pass, by its own depth
+    assert rows(1) == [0]  # ends on the boundary at 0.1 m
+    assert rows(2) == [1]  # starts on that boundary
+    assert rows(3) == [1, 2, 3]  # moves through a whole interval
+    assert rows(5) == [3]  # the end of the pass
+    other = sample.assign(pass_id=2)
+    assert not _interval_rows(interval, other, np.ones(len(other), dtype=bool)).any()
 
 
 def test_references_schema_and_ranges(data: RunData) -> None:

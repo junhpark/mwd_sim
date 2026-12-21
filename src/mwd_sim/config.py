@@ -584,6 +584,11 @@ class RotationValues(_Model):
     eff_mech: Annotated[float, Field(gt=0, le=1)] | None = None
     eff_gear: Annotated[float, Field(gt=0, le=1)] | None = None
     return_pressure_bar: NonNegativeFloat | None = None
+    # Time-domain engine only (eq. H7).
+    inertia_kgm2: PositiveFloat | None = None  # J_eq at the head
+    eff_vol: Annotated[float, Field(gt=0, lt=1)] | None = None  # volumetric efficiency
+    idle_torque_nm: NonNegativeFloat | None = None
+    damping_nms: NonNegativeFloat | None = None
 
 
 class StringValues(_Model):
@@ -594,6 +599,7 @@ class StringValues(_Model):
     attenuation_per_m: NonNegativeFloat | None = None
     joint_efficiency: Annotated[float, Field(gt=0, le=1)] | None = None
     drag_kn: NonNegativeFloat | None = None
+    wall_torque_nm_per_m: NonNegativeFloat | None = None  # time-domain engine only (eq. H7)
 
 
 class ImpactValues(_Model):
@@ -639,6 +645,8 @@ TIME_DOMAIN_VALUES: dict[str, frozenset[str]] = {
         {"moving_mass_kg", "tau_s", "approach_speed_m_per_min", "retract_speed_m_per_min"}
     ),
     "contact": frozenset({"stiffness_kn_per_mm", "damping_ratio"}),
+    "rotation": frozenset({"inertia_kgm2", "eff_vol", "idle_torque_nm", "damping_nms"}),
+    "string": frozenset({"wall_torque_nm_per_m"}),
 }
 
 

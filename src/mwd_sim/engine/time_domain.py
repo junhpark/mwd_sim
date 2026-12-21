@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from math import cos, pi, radians
+from math import cos, inf, pi, radians
 from types import SimpleNamespace
 from typing import Any
 
@@ -47,7 +47,7 @@ from mwd_sim.measurement.logger import (
     RecordGroups,
     depth_step_limit_m,
 )
-from mwd_sim.mechanics import axial, impact
+from mwd_sim.mechanics import axial, impact, rotation
 
 # Operating states (data/states.csv). The index is what the loop and the tables use.
 STATES: tuple[str, ...] = tuple(row["state"] for row in load_table("states"))
@@ -93,8 +93,10 @@ _BITS = (int(q.QualityBit.DEPTH_ERROR), int(q.QualityBit.SATURATED),
     A_ENERGY,  # energy at the bit while the bottom advances (J)
     A_ROCK,  # rock broken (m)
     A_TIME,  # time in which the bottom advanced (s)
-) = range(11)
-N_ACC = 11
+    A_T_HEAD,
+    A_DP_PERC,
+) = range(13)
+N_ACC = 13
 
 # Truth values of a sample that the depth aggregation averages (after the channels) ...
 TRUTH_MEANS = (
@@ -276,7 +278,29 @@ def hole_constants(
     wear = mech.wear
     c[st.C_WEAR_RATE] = wear.k_w / wear.e_ref_j if cfg.effects.bit_wear.enabled else 0.0
     c[st.C_K_ETA] = wear.k_eta
+    # Drives (eqs. H5 to H7). The percussion pressure follows its command like the feed.
+    c[st.C_LAG_FEED] = rotation.lag_factor(cfg.engine.dt_s, dyn.feed_tau_s)
+    c[st.C_LAG_PERC] = c[st.C_LAG_FEED]
+    c[st.C_K_HEAD] = drive_gain_nm_s(rig)
+    c[st.C_INERTIA] = dyn.rot_inertia_kgm2
+    c[st.C_ROT_DAMPING] = dyn.rot_damping_nms
+    c[st.C_T_IDLE] = dyn.idle_torque_nm
+    c[st.C_TAU_WALL] = dyn.wall_torque_nm_per_m
+    limits = rig.limits
+    limited = cfg.effects.limits.enabled
+    c[st.C_T_MAX] = limits.torque_max_nm.value if limited and limits.torque_max_nm else inf
+    c[st.C_P_ROT_MAX] = limits.rot_power_max_w.value if limited and limits.rot_power_max_w else inf
     return c
+
+
+def drive_gain_nm_s(rig: RigConfig) -> float:
+    """``K_h`` of eq. H7 from the actual drive: the reference torque is the torque limit
+    of the configuration, the reference speed its speed limit or else its set speed."""
+    dyn, limits = rig.actual_dyn, rig.limits
+    assert dyn is not None and limits.torque_max_nm is not None
+    speed = limits.rot_speed_max_rad_s
+    omega_ref = speed.value if speed is not None else rig.control["rot_speed_rad_s"]
+    return rotation.droop_gain_nm_s(limits.torque_max_nm.value, dyn.rot_eff_vol, omega_ref)
 
 
 def measured_channels(rig: RigConfig) -> tuple[str, ...]:
@@ -360,6 +384,7 @@ class HoleRun:
         self._v_approach = dyn.approach_speed_m_s
         self._limits = eff.limits.enabled
         self._load_piece()
+        self._idle_nominal_nm = rig.nominal_dyn.idle_torque_nm  # type: ignore[union-attr]
 
         # Controller.
         self.state = APPROACH
@@ -401,6 +426,10 @@ class HoleRun:
         self._sample_truth: list[tuple[Any, ...]] = []
         self.totals = HoleTotals()
         self._control()
+        # The approach is a prescribed move: the drives start at their commands.
+        self._s[st.S_P_FEED] = self._u[st.U_P_FEED]
+        self._s[st.S_P_PERC] = self._u[st.U_P_PERC]
+        self._s[st.S_OMEGA] = self._u[st.U_OMEGA]
 
     # ------------------------------------------------------------------ physics
 
@@ -444,7 +473,7 @@ class HoleRun:
         n_until = int((until_t_s - self.t0) / dt + 1e-9)
         s, u, c, o, acc = self._s, self._u, self._c, self._o, self._acc
         n_control, n_sample = self.n_control, self.n_sample
-        step = st.step
+        step, idle_step = st.step, st.idle_step
         i = self._i
         mode = self.mode
         while i < n_until:
@@ -462,20 +491,20 @@ class HoleRun:
                 acc[A_TORQUE] += o[2]
                 acc[A_E_ABS] += o[3]
                 acc[A_ETA_CONTACT] += o[4]
-                acc[A_P_FEED] += o[6]
-                acc[A_OMEGA] += u[1]
-                acc[A_P_PERC] += u[2]
-                acc[A_FREQ] += o[5]
                 if rate > 0.0:
                     acc[A_ENERGY] += o[8] * dt
                     acc[A_ROCK] += rate * dt
                     acc[A_TIME] += dt
                 if self._in_flight is not None and force > 0.0:
                     self._regain()
-            else:  # hold: nothing moves and every drive is off
-                s[1] = 0.0
-                s[4] = 0.0
-                o[0] = o[1] = o[2] = o[3] = o[4] = o[5] = o[6] = o[7] = o[8] = 0.0
+            else:  # the feed does not drive: the bottom stays
+                idle_step(s, u, c, o)
+            acc[A_P_FEED] += o[6]
+            acc[A_OMEGA] += s[5]
+            acc[A_P_PERC] += s[7]
+            acc[A_FREQ] += o[5]
+            acc[A_T_HEAD] += o[10]
+            acc[A_DP_PERC] += o[12]
             i += 1
             if i % n_sample == 0:
                 self._i = i
@@ -559,9 +588,12 @@ class HoleRun:
         # Commands by the depth that the logger knows.
         k = min(int(bottom / plan.dz_m + 1e-9), plan.n - 1)
         self._cmd = k
-        u[st.U_P_FEED] = plan.p_feed_cmd_pa[k]
-        u[st.U_OMEGA] = plan.omega_cmd_rad_s[k]
-        u[st.U_P_PERC] = plan.p_perc_cmd_pa[k]
+        if self.mode == MODE_HOLD:
+            u[st.U_P_FEED] = u[st.U_OMEGA] = u[st.U_P_PERC] = 0.0
+        else:
+            u[st.U_P_FEED] = plan.p_feed_cmd_pa[k]
+            u[st.U_OMEGA] = plan.omega_cmd_rad_s[k]
+            u[st.U_P_PERC] = plan.p_perc_cmd_pa[k]
         if self.state == APPROACH:
             u[st.U_V_CAP] = u[st.U_V_FREE] = self._v_approach
         else:
@@ -590,8 +622,9 @@ class HoleRun:
         return {
             "p_feed_A": acc[A_P_FEED] / n,
             "p_feed_B": feed.return_pressure_pa if driving else 0.0,
+            # The inlet pressure carries the head torque (inverse of eq. H1).
             "p_rot_in": (drive.return_pressure_pa if driving else 0.0)
-            + acc[A_TORQUE] / n / drive.torque_per_pa,
+            + acc[A_T_HEAD] / n / drive.torque_per_pa,
             "p_rot_out": drive.return_pressure_pa if driving else 0.0,
             "rpm": acc[A_OMEGA] / n * 60.0 / (2.0 * pi),
             "p_perc": p_perc,
@@ -621,7 +654,9 @@ class HoleRun:
             )
             work_axial = wob * new_m
         if rig.logger.calib_torque and {"p_rot_in", "p_rot_out", "rpm"} <= values.keys():
-            torque = (values["p_rot_in"] - values["p_rot_out"]) * nominal.rotation.torque_per_pa
+            torque = (
+                values["p_rot_in"] - values["p_rot_out"]
+            ) * nominal.rotation.torque_per_pa - self._idle_nominal_nm
             work_rot = torque * values["rpm"] * 2.0 * pi / 60.0 * period
         spec = nominal.impact
         if rig.method == "TH" and spec is not None and "p_perc" in values:
@@ -717,8 +752,8 @@ class HoleRun:
                 s[st.S_H],
                 o[st.O_FORCE],
                 o[st.O_TORQUE],
-                o[st.O_TORQUE],
-                u[st.U_OMEGA],
+                o[st.O_T_HEAD],
+                s[st.S_OMEGA],
                 o[st.O_RATE],
                 o[st.O_E_ABS],
                 o[st.O_ETA_CONTACT],
@@ -994,8 +1029,12 @@ def interval_derived(
             measured["p_feed_A"], measured["p_feed_B"], rig.nominal, theta_deg, rod_count, md_m
         )
     if rig.logger.calib_torque and {"p_rot_in", "p_rot_out"} <= measured.keys():
-        torque = ch.derive_torque_nm(
-            measured["p_rot_in"], measured["p_rot_out"], rig.nominal.rotation
+        # Head torque with the nominal drive less the nominal idle torque (eq. H7): the
+        # wall torque and the acceleration stay in it.
+        assert rig.nominal_dyn is not None
+        torque = (
+            ch.derive_torque_nm(measured["p_rot_in"], measured["p_rot_out"], rig.nominal.rotation)
+            - rig.nominal_dyn.idle_torque_nm
         )
     return {"wob_N": wob, "torque_bit_Nm": torque}
 

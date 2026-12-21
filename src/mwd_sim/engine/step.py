@@ -4,9 +4,11 @@ The functions here take floats and lists of floats only: no numpy, no objects, n
 randomness. ``HoleRun`` (``engine/time_domain.py``) owns the state and calls
 :func:`step` once per internal step.
 
-Order inside a step (docs/ARCHITECTURE.md §5): drive force -> impact and its way to
-the bit (eqs. W5, W2) -> contact force together with the advance of the hole bottom
-(eq. A6) -> speed limit of the feed -> bit torque (eqs. M1, M3) -> wear (eqs. C4, C6).
+Order inside a step (docs/ARCHITECTURE.md §5): drive outputs follow their commands
+(eq. H6) -> drive force -> impact and its way to the bit (eqs. W5, W2) -> contact force
+together with the advance of the hole bottom (eq. A6) -> speed limit of the feed -> bit
+torque (eqs. M1, M3) -> head speed from the torque demand (eq. H7) -> wear (eqs. C4,
+C6).
 """
 
 from __future__ import annotations
@@ -18,23 +20,34 @@ from mwd_sim.interaction.kernel import PERCUSSIVE, ROTARY, rate_m_s
 TWO_PI = 2.0 * pi
 
 # State vector.
-S_X, S_V, S_H, S_WEAR, S_FORCE = range(5)
-N_STATE = 5
+(
+    S_X,  # bit position along the hole (m)
+    S_V,  # bit speed (m/s)
+    S_H,  # hole bottom (m)
+    S_WEAR,  # wear w
+    S_FORCE,  # contact force of the last step (start value of the root search)
+    S_OMEGA,  # head rotation speed (rad/s)
+    S_P_FEED,  # feed supply pressure after its lag (Pa, gauge)
+    S_P_PERC,  # percussion pressure, or the hammer inlet pressure, after its lag (Pa)
+) = range(8)
+N_STATE = 8
 
 # Inputs of a step that the run sets: drive outputs, limits and string values.
 (
-    U_P_FEED,  # feed supply pressure (Pa, gauge)
-    U_OMEGA,  # head rotation speed (rad/s)
-    U_P_PERC,  # percussion pressure, or the pressure difference over a DTH hammer (Pa)
+    U_P_FEED,  # command of the feed supply pressure, already inside its limits (Pa, gauge)
+    U_OMEGA,  # no-load head speed of the flow command (rad/s)
+    U_P_PERC,  # command of the percussion pressure, or of the hammer inlet pressure (Pa)
     U_V_CAP,  # speed limit of the feed while the bit is on the bottom (m/s)
     U_V_FREE,  # speed limit while the bit is off the bottom (m/s)
     U_M_EFF,  # mass hanging below the force boundary (kg)
     U_ETA_TRANSFER,  # share of the blow energy that reaches the bit (eq. W2)
     U_H_STOP,  # the bottom cannot pass this depth in this step (opening or end of the plan)
     U_ETA_CLEAR,  # clearing efficiency (eq. C3)
-    U_T_EXTRA,  # torque added at the bit: debris (eq. C8) or wall contact (eq. M3)
-) = range(10)
-N_INPUT = 10
+    U_T_EXTRA,  # torque added at the bit by debris (eq. C8)
+    U_P_BACK,  # pressure behind a DTH hammer above the atmosphere (eq. D2); 0 otherwise
+    U_V_MOVE,  # speed of a prescribed move while the feed does not drive (m/s)
+) = range(12)
+N_INPUT = 12
 
 # Rock and tool at the hole bottom.
 (
@@ -78,8 +91,17 @@ N_ROCK = 8
     C_SIGMA_S,
     C_WEAR_RATE,  # k_w / E_ref, 0 without wear
     C_K_ETA,
-) = range(27)
-N_CONST = 27
+    C_LAG_FEED,  # 1 − exp(−Δt/τ) of the feed supply pressure (eq. H6)
+    C_LAG_PERC,
+    C_K_HEAD,  # K_h (eq. H7)
+    C_INERTIA,
+    C_ROT_DAMPING,
+    C_T_IDLE,
+    C_TAU_WALL,  # wall torque per metre of hole
+    C_T_MAX,  # torque limit of the head, inf without limits (eq. H5)
+    C_P_ROT_MAX,  # power limit of the rotation, inf without one
+) = range(36)
+N_CONST = 36
 
 # Outputs of a step.
 (
@@ -93,8 +115,11 @@ N_CONST = 27
     O_CAPPED,  # 1 if the feed ran at its speed limit
     O_POWER,  # power that reached the bit (W): axial, rotary and impact
     O_ETA_WEAR,
-) = range(10)
-N_OUTPUT = 10
+    O_T_HEAD,  # head torque (Nm)
+    O_T_LIMITED,  # 1 if the head ran at its available torque
+    O_DP_PERC,  # pressure that drives the hammer: percussion pressure or Δp_h (Pa)
+) = range(13)
+N_OUTPUT = 13
 
 _ROOT_TOL = 1.0e-12
 _ROOT_STEPS = 80
@@ -162,14 +187,27 @@ def solve_force(
 
 
 def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list[float]) -> None:
-    """Advance the axial state by one step and write the outputs.
+    """Advance the state by one step with the feed driving and write the outputs.
 
     ``s`` state (changed in place), ``u`` inputs, ``r`` rock and tool at the bottom,
     ``c`` constants of the hole, ``o`` outputs (written). The index names are the
     ``S_``, ``U_``, ``R_``, ``C_`` and ``O_`` constants of this module.
     """
-    x, v, h, wear, force_last = s
-    p_feed, omega, p_perc, v_cap, v_free, m_eff, eta_transfer, h_stop, eta_clear, t_extra = u
+    x, v, h, wear, force_last, omega, p_feed, p_perc = s
+    (
+        p_feed_cmd,
+        omega_cmd,
+        p_perc_cmd,
+        v_cap,
+        v_free,
+        m_eff,
+        eta_transfer,
+        h_stop,
+        eta_clear,
+        t_extra,
+        p_back,
+        _v_move,
+    ) = u
     f0, f_ref, k_cut, s_break, e_threshold, abrasivity, fracture, efficiency = r
     (
         dt,
@@ -199,7 +237,23 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
         sigma_s,
         wear_rate,
         k_eta,
+        lag_feed,
+        lag_perc,
+        k_head,
+        inertia,
+        rot_damping,
+        t_idle,
+        tau_wall,
+        t_max,
+        p_rot_max,
     ) = c
+
+    # Drive outputs follow their commands (eq. H6).
+    p_feed += lag_feed * (p_feed_cmd - p_feed)
+    p_perc += lag_perc * (p_perc_cmd - p_perc)
+    dp_perc = p_perc - p_back  # eq. D3; the back pressure is zero for a top hammer
+    if dp_perc < 0.0:
+        dp_perc = 0.0
 
     # Drive force (eqs. A1 to A3 without the contact and acceleration terms).
     f_drive = ratio_eff * (p_feed * area_a - p_return * area_b) - loss + m_eff * gravity - drag
@@ -213,8 +267,8 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
         c1, c2, c3, c4 = f0, f_ref, exp_a, sat_b
         gain = omega / TWO_PI * d0 * eta * fracture
     else:
-        if p_perc > 0.0:
-            ratio = p_perc / p_rated
+        if dp_perc > 0.0:
+            ratio = dp_perc / p_rated
             freq = f_rated * sqrt(ratio)  # eq. W5 / D8
             e_in = e_rated * ratio * eta_transfer  # eqs. W5, W2
         if freq > 0.0 and omega > 0.0:
@@ -267,7 +321,7 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
         else:
             rate = 0.0
     if capped:
-        # The cylinder held less than the commanded pressure (eqs. A1 to A3 inverted).
+        # The cylinder held less than the supplied pressure (eqs. A1 to A3 inverted).
         f_cyl = (f_held - m_eff * gravity + drag + loss) / ratio_eff
         p_feed_held = (f_cyl + p_return * area_b) / area_a
         if p_feed_held < 0.0:
@@ -288,11 +342,11 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
             d_rev = d0 * load_a / (1.0 + sat_b * load_a) * eta
         else:
             d_rev = 0.0
-        torque = mu * force * bit_d / 2.0 + k_cut * area * d_rev / TWO_PI + t_extra
+        torque = mu * force * bit_d / 2.0 + k_cut * area * d_rev / TWO_PI
         eta_contact = 0.0
         e_abs = 0.0
     else:
-        torque = mu * force * bit_d / 2.0 + t_extra
+        torque = mu * force * bit_d / 2.0
         if overlap <= 0.0:
             eta_contact = 0.0
         elif f_contact_ref <= 0.0:
@@ -300,6 +354,37 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
         else:
             eta_contact = eta_max * (1.0 - exp(-force / f_contact_ref))
         e_abs = e_in * eta_contact
+    torque += t_extra
+
+    # Head speed from the torque demand (eqs. H3, H7), implicit in the drive torque.
+    t_passive = t_idle + (tau_wall * h if h > 0.0 else 0.0)
+    t_load = torque + t_passive
+    omega_new = (inertia * omega + dt * (k_head * omega_cmd - t_load)) / (
+        inertia + dt * (k_head + rot_damping)
+    )
+    if omega_new < 0.0:
+        omega_new = 0.0
+    t_head = k_head * (omega_cmd - omega_new)
+    t_avail = t_max
+    if omega_new > 0.0 and p_rot_max / omega_new < t_max:
+        t_avail = p_rot_max / omega_new  # eq. H5
+    limited = 0.0
+    if t_head > t_avail:
+        t_head = t_avail
+        limited = 1.0
+        omega_new = (inertia * omega + dt * (t_avail - t_load)) / (inertia + dt * rot_damping)
+        if omega_new < 0.0:
+            omega_new = 0.0
+    if t_head < 0.0:
+        t_head = 0.0
+    if omega <= 0.0 and omega_new <= 0.0:
+        # At rest the bit only takes what the drive can hold against it.
+        held = t_head - t_passive
+        if held < 0.0:
+            held = 0.0
+        if torque > held:
+            torque = held
+
     power = force * rate + torque * omega + e_abs * freq  # eq. C6
     s[S_X] = x + v_new * dt
     s[S_V] = v_new
@@ -307,6 +392,9 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
     if overlap > 0.0:  # no contact, no wear
         s[S_WEAR] = wear + wear_rate * abrasivity * power * dt  # eq. C4
     s[S_FORCE] = force
+    s[S_OMEGA] = omega_new
+    s[S_P_FEED] = p_feed
+    s[S_P_PERC] = p_perc
     o[O_FORCE] = force
     o[O_RATE] = rate
     o[O_TORQUE] = torque
@@ -317,6 +405,71 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
     o[O_CAPPED] = capped
     o[O_POWER] = power
     o[O_ETA_WEAR] = eta_wear
+    o[O_T_HEAD] = t_head
+    o[O_T_LIMITED] = limited
+    o[O_DP_PERC] = dp_perc
 
 
-__all__ = ["PERCUSSIVE", "ROTARY", "solve_force", "step"]
+def idle_step(s: list[float], u: list[float], c: list[float], o: list[float]) -> None:
+    """Advance the state by one step while the feed does not drive: a rod connection,
+    flushing only, a stop, or a prescribed move of the bit off the bottom.
+
+    The hole bottom stays. The bit moves at the prescribed speed ``U_V_MOVE`` (zero
+    for a hold). The drive outputs follow their commands, so a rotation that is kept on
+    keeps turning against the idle and wall torque. Nothing reaches the bit: no force,
+    no blow energy, no wear.
+    """
+    omega = s[S_OMEGA]
+    dt = c[C_DT]
+    p_feed = s[S_P_FEED] + c[C_LAG_FEED] * (u[U_P_FEED] - s[S_P_FEED])
+    p_perc = s[S_P_PERC] + c[C_LAG_PERC] * (u[U_P_PERC] - s[S_P_PERC])
+    dp_perc = p_perc - u[U_P_BACK]
+    if dp_perc < 0.0:
+        dp_perc = 0.0
+    v_move = u[U_V_MOVE]
+    h = s[S_H]
+    t_load = c[C_T_IDLE] + (c[C_TAU_WALL] * h if h > 0.0 else 0.0)
+    k_head = c[C_K_HEAD]
+    omega_cmd = u[U_OMEGA]
+    inertia = c[C_INERTIA]
+    omega_new = (inertia * omega + dt * (k_head * omega_cmd - t_load)) / (
+        inertia + dt * (k_head + c[C_ROT_DAMPING])
+    )
+    if omega_new < 0.0:
+        omega_new = 0.0
+    t_head = k_head * (omega_cmd - omega_new)
+    t_max = c[C_T_MAX]
+    limited = 0.0
+    if t_head > t_max:
+        t_head = t_max
+        limited = 1.0
+    if t_head < 0.0:
+        t_head = 0.0
+    if omega_new <= 0.0 and t_head > t_load:
+        t_head = t_load
+    s[S_X] += v_move * dt
+    s[S_V] = v_move
+    s[S_FORCE] = 0.0
+    s[S_OMEGA] = omega_new
+    s[S_P_FEED] = p_feed
+    s[S_P_PERC] = p_perc
+    o[O_FORCE] = 0.0
+    o[O_RATE] = 0.0
+    o[O_TORQUE] = 0.0
+    o[O_E_ABS] = 0.0
+    o[O_ETA_CONTACT] = 0.0
+    o[O_FREQ] = f_blow(dp_perc, c[C_F_RATED], c[C_P_RATED]) if c[C_KIND] == PERCUSSIVE else 0.0
+    o[O_P_FEED] = p_feed
+    o[O_CAPPED] = 0.0
+    o[O_POWER] = 0.0
+    o[O_T_HEAD] = t_head
+    o[O_T_LIMITED] = limited
+    o[O_DP_PERC] = dp_perc
+
+
+def f_blow(dp_pa: float, freq_rated_hz: float, pressure_rated_pa: float) -> float:
+    """Blow frequency at a hammer pressure (eqs. W5, D8)."""
+    return freq_rated_hz * sqrt(dp_pa / pressure_rated_pa) if dp_pa > 0.0 else 0.0
+
+
+__all__ = ["PERCUSSIVE", "ROTARY", "idle_step", "solve_force", "step"]

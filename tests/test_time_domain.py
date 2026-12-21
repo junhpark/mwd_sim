@@ -18,7 +18,7 @@ from mwd_sim.config import Scenario
 from mwd_sim.contract.check import check_log
 from mwd_sim.contract.writer import write_run
 from mwd_sim.engine import RunResult, run_scenario
-from mwd_sim.engine.time_domain import HoleRun, build_plan
+from mwd_sim.engine.time_domain import HoleRun, build_plan, drive_gain_nm_s
 from mwd_sim.interaction import make_model
 
 from .conftest import KIT_ROTARY, KIT_TOP_HAMMER, SCENARIO_DIR, kit_raw
@@ -54,13 +54,28 @@ def run(raw: dict[str, Any]) -> RunResult:
     return run_scenario(Scenario.model_validate(raw), keep_steps=True)
 
 
+def samples(result: RunResult) -> pd.DataFrame:
+    """Time log and its truth side by side."""
+    key = ["hole_id", "pass_id", "t_s", "seq"]
+    return result.log["sample"].merge(result.truth["sample_truth"], on=key, validate="one_to_one")
+
+
 @cache
 def pair(method: str) -> tuple[RunResult, RunResult]:
-    """The same hole in the quasi-static and in the time-domain engine."""
+    """The same hole in the time-domain engine and in the quasi-static engine at the
+    head speed that the time-domain run really had.
+
+    The head runs below its command by the droop of the drive (eq. H7), so the
+    quasi-static engine, which takes the command as the speed, is run at the mean
+    measured speed: that is the closed-form value at the actual speed.
+    """
     raw = time_raw(METHODS[method])
+    timed = run(raw)
+    steady = timed.interval[timed.interval["from_md_m"] >= 0.5]
     static = copy.deepcopy(raw)
     static["engine"]["kind"] = "quasi_static"
-    return run(static), run(raw)
+    static["equipment"][0]["control"]["rpm"] = float(steady["rpm"].mean())
+    return run(static), timed
 
 
 # ----------------------------------------------------------------- against L0
@@ -80,6 +95,28 @@ def test_steady_drilling_matches_the_quasi_static_engine(method: str) -> None:
     # Rock truth and keys do not depend on the engine.
     for column in ("unit_name", "ucs_MPa", "void_frac"):
         assert both[f"{column}_timed"].equals(both[f"{column}_static"]), column
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_head_speed_is_below_its_command_by_the_droop(method: str) -> None:
+    """Eq. H7: the steady speed loss is the load over ``K_h``."""
+    _, timed = pair(method)
+    (rig,) = timed.rig_configs
+    dyn = rig.actual_dyn
+    sample = samples(timed)
+    steady = sample[(sample["state"] == "DRILL") & (sample["bottom_m"] > 0.5)]
+    load = (
+        steady["torque_bit_true_Nm"]
+        + dyn.idle_torque_nm
+        + dyn.wall_torque_nm_per_m * steady["h_bottom_m"]
+    )
+    gain = drive_gain_nm_s(rig)
+    command = rig.control["rot_speed_rad_s"]
+    expected = command - load / gain
+    assert steady["rot_speed_true_rad_s"].to_numpy() == pytest.approx(expected.to_numpy(), rel=1e-4)
+    assert (steady["rot_speed_true_rad_s"] < command).all()
+    assert steady["torque_head_true_Nm"].to_numpy() == pytest.approx(load.to_numpy(), rel=1e-3)
+    assert steady["rpm_cmd"].to_numpy() == pytest.approx(units.rad_s_to_rpm(command))
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -374,3 +411,104 @@ def test_speeds_above_the_feed_limit_are_an_error() -> None:
     raw["equipment"][0]["assumed"] = {"feed": {"approach_speed_m_per_min": 500.0}}
     with pytest.raises(ValueError, match="approach_speed"):
         Scenario.model_validate(raw).rig_configs()
+
+
+# ------------------------------------------------------------- rotation drive
+
+HARD_BELOW_1M = {
+    "units": {
+        "soft": {"class": "medium", "ucs_mean_mpa": 100, "ucs_cv": 0.0},
+        # The same strength, but cutting takes four times the torque (eq. M1).
+        "tough": {
+            "class": "hard",
+            "ucs_mean_mpa": 100,
+            "ucs_cv": 0.0,
+            "coefficients": {"k_cut_mpa": 430},
+        },
+    },
+    "layering": {
+        "ref_point_m": [10, 10],
+        "sequence": [{"unit": "soft", "thickness_m": 1.0}, {"unit": "tough"}],
+    },
+}
+
+
+def stall_raw(limits: bool) -> dict[str, Any]:
+    raw = time_raw(KIT_ROTARY, 1.5)
+    raw["geology"] |= copy.deepcopy(HARD_BELOW_1M)
+    raw["effects"]["limits"] = {"enabled": limits}
+    raw["engine"]["max_hole_time_s"] = 150.0
+    return raw
+
+
+def test_a_torque_demand_above_the_limit_stalls_the_rotation() -> None:
+    result = run(stall_raw(limits=True))
+    (rig,) = result.rig_configs
+    hole = result.log["hole"].iloc[0]
+    assert hole["end_reason"] == "stopped"
+    assert hole["t_end_s"] - hole["t_start_s"] == pytest.approx(150.0)
+    events = result.log["event"]
+    assert events["type"].tolist() == ["end"] and events["result"].iloc[0] == "stopped"
+
+    sample = samples(result)
+    stalled = sample[sample["t_s"] > 130.0].iloc[:-1]
+    assert (stalled["rot_speed_true_rad_s"] == 0).all() and (stalled["rpm"] == 0).all()
+    assert (stalled["rop_true_m_s"] == 0).all()
+    assert stalled["h_bottom_m"].max() < 1.05
+    # The pressure difference stays at the value of the torque limit; no rotary power.
+    torque = (stalled["p_rot_in"] - stalled["p_rot_out"]) * rig.actual.rotation.torque_per_pa
+    assert torque.to_numpy() == pytest.approx(12000.0, rel=1e-9)
+    assert (stalled["torque_head_true_Nm"] == 12000.0).all()
+    # The bit only takes what the drive holds against the idle and wall torque.
+    held = 12000.0 - rig.actual_dyn.idle_torque_nm - 10.0 * stalled["h_bottom_m"]
+    assert stalled["torque_bit_true_Nm"].to_numpy() == pytest.approx(held.to_numpy())
+    last = result.interval.iloc[-1]
+    assert last["work_rot_J"] >= 0 and np.isfinite(last["work_lost_J"])
+    assert last["t_total_s"] - last["t_valid_s"] > 30.0
+    assert result.interval["state_main"].iloc[-1] == "DRILL"
+    assert check_log(result.log).findings == ()
+
+
+def test_without_drive_limits_the_same_hole_is_drilled() -> None:
+    raw = stall_raw(limits=False)
+    raw["engine"]["max_hole_time_s"] = 600.0
+    result = run(raw)
+    assert result.log["hole"]["end_reason"].iloc[0] == "planned_depth"
+    truth = result.interval_truth
+    tough = truth[truth["unit_name"] == "tough"].iloc[2:]
+    assert (tough["torque_bit_true_Nm"] > 12000.0).all()
+    # A higher torque means a larger droop of the head speed.
+    log = result.interval
+    assert log["rpm"].iloc[-1] < log["rpm"].iloc[10] - 3.0
+
+
+def test_derived_torque_holds_the_wall_torque() -> None:
+    """The derived bit torque is the head torque less the nominal idle torque: it
+    differs from the true bit torque by the wall torque (eq. H7)."""
+    raw = time_raw(KIT_ROTARY, 3.0)
+    raw["equipment"][0]["assumed"] = {"string": {"wall_torque_nm_per_m": 200.0}}
+    result = run(raw)
+    both = result.interval.merge(result.interval_truth, on=KEY)
+    both = both[both["from_md_m"] >= 0.5]
+    depth = 0.5 * (both["from_md_m"] + both["to_md_m"])
+    difference = both["torque_bit_Nm"] - both["torque_bit_true_Nm"]
+    assert difference.to_numpy() == pytest.approx((200.0 * depth).to_numpy(), abs=3.0)
+    # An actual idle torque that the site does not know stays in the derived channel too.
+    raw["equipment"][0]["actual"] = {"rotation": {"idle_torque_nm": 500.0}}
+    other = run(raw)
+    shifted = other.interval["torque_bit_Nm"] - result.interval["torque_bit_Nm"]
+    assert shifted.iloc[20:].to_numpy() == pytest.approx(300.0, abs=3.0)
+
+
+def test_drives_follow_their_commands_with_a_lag() -> None:
+    """After the hold at the end of the hole the pressures do not drop at once (eq. H6)."""
+    raw = time_raw(KIT_TOP_HAMMER, 0.3)
+    raw["equipment"][0]["logger"]["time_rate_hz"] = 100.0
+    result = run(raw)
+    sample = result.log["sample"]
+    end = sample[sample["state"] == "END"]
+    assert len(end) == 1
+    drilling = sample[sample["state"] == "DRILL"]
+    p_last = drilling["p_perc"].iloc[-1]
+    assert 0.0 < end["p_perc"].iloc[0] < p_last
+    assert 0.0 < end["rpm"].iloc[0] < drilling["rpm"].iloc[-1]

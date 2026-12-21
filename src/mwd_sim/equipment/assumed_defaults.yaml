@@ -47,6 +47,13 @@ TH:
     contact:
       stiffness_kn_per_mm: 10.0     # bit on the hole bottom (eq. A5)
       damping_ratio: 1.0
+    rotation:                    # eq. H7
+      inertia_kgm2: 0.5
+      eff_vol: 0.95               # share of the no-load speed left at the reference torque
+      idle_torque_nm: 10.0
+      damping_nms: 0.0
+    string:
+      wall_torque_nm_per_m: 1.0   # wall contact torque per metre of hole (eq. H7)
     sensors:                     # channels that only the time-domain engine records
       md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
   # Coefficients of the simulated controller and logger (time-domain engine): generic
@@ -103,6 +110,13 @@ DTH:
     contact:
       stiffness_kn_per_mm: 30.0     # bit on the hole bottom (eq. A5)
       damping_ratio: 1.0
+    rotation:                    # eq. H7
+      inertia_kgm2: 20.0
+      eff_vol: 0.95               # share of the no-load speed left at the reference torque
+      idle_torque_nm: 100.0
+      damping_nms: 0.0
+    string:
+      wall_torque_nm_per_m: 5.0   # wall contact torque per metre of hole (eq. H7)
     sensors:                     # channels that only the time-domain engine records
       md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
   # Coefficients of the simulated controller and logger (time-domain engine): generic
@@ -151,6 +165,13 @@ ROTARY:
     contact:
       stiffness_kn_per_mm: 50.0     # bit on the hole bottom (eq. A5)
       damping_ratio: 1.0
+    rotation:                    # eq. H7
+      inertia_kgm2: 40.0
+      eff_vol: 0.95               # share of the no-load speed left at the reference torque
+      idle_torque_nm: 200.0
+      damping_nms: 0.0
+    string:
+      wall_torque_nm_per_m: 10.0   # wall contact torque per metre of hole (eq. H7)
     sensors:                     # channels that only the time-domain engine records
       md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
   # Coefficients of the simulated controller and logger (time-domain engine): generic

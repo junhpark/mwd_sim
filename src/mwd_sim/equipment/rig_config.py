@@ -131,6 +131,11 @@ class Dynamics:
     retract_speed_m_s: float
     contact_stiffness_n_per_m: float  # eq. A5
     contact_damping_ratio: float
+    rot_inertia_kgm2: float  # eq. H7
+    rot_eff_vol: float
+    idle_torque_nm: float
+    rot_damping_nms: float
+    wall_torque_nm_per_m: float
 
 
 # --------------------------------------------------------------------------- limits
@@ -355,6 +360,7 @@ def _mechanism(
 
 def _dynamics(values: dict[str, dict[str, Any]]) -> Dynamics:
     feed, contact = values["feed"], values["contact"]
+    rotation, string = values["rotation"], values["string"]
     return Dynamics(
         moving_mass_kg=feed["moving_mass_kg"],
         feed_tau_s=feed["tau_s"],
@@ -362,6 +368,11 @@ def _dynamics(values: dict[str, dict[str, Any]]) -> Dynamics:
         retract_speed_m_s=float(units.m_per_min_to_m_per_s(feed["retract_speed_m_per_min"])),
         contact_stiffness_n_per_m=float(units.kn_to_n(contact["stiffness_kn_per_mm"])) * 1.0e3,
         contact_damping_ratio=contact["damping_ratio"],
+        rot_inertia_kgm2=rotation["inertia_kgm2"],
+        rot_eff_vol=rotation["eff_vol"],
+        idle_torque_nm=rotation["idle_torque_nm"],
+        rot_damping_nms=rotation["damping_nms"],
+        wall_torque_nm_per_m=string["wall_torque_nm_per_m"],
     )
 
 

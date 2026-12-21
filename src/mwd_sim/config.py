@@ -654,6 +654,25 @@ class SensorsEntry(_Model):
     gain: dict[str, PositiveFloat] = {}  # actual gain by channel name
     calib_wob: bool = True
     calib_torque: bool = True
+    # Time-domain engine only (docs/PHYSICS.md §11.4): the channels that the logger
+    # records and the sensor chain by channel name, in the stored unit of the channel.
+    # ``range`` is what the site knows (log/); the other values are actual (truth/).
+    installed: list[str] | None = None  # None = every channel that the method makes
+    offset: dict[str, float] = {}
+    tau_s: dict[str, NonNegativeFloat] = {}
+    delay_s: dict[str, NonNegativeFloat] = {}
+    noise_cv: dict[str, NonNegativeFloat] = {}  # replaces effects.sensor_noise.noise_cv
+    range: dict[str, tuple[float, float]] = {}
+
+    @model_validator(mode="after")
+    def _check(self) -> SensorsEntry:
+        for name, (low, high) in self.range.items():
+            if high <= low:
+                raise ValueError(f"range.{name}: the upper end must be above the lower end")
+        return self
+
+
+SENSOR_CHAIN_FIELDS = ("installed", "offset", "tau_s", "delay_s", "noise_cv", "range")
 
 
 class LoggerEntry(_Model):
@@ -1069,6 +1088,9 @@ class Scenario(_Model):
                 for group, names in TIME_DOMAIN_VALUES.items():
                     for name in sorted(names & set(given.get(group, {}))):
                         found.append(f"equipment[{i}].{side}.{group}.{name}")
+            for name in SENSOR_CHAIN_FIELDS:
+                if getattr(entry.sensors, name):
+                    found.append(f"equipment[{i}].sensors.{name}")
         return found
 
     def _check_equipment(self, index: int, entry: EquipmentEntry) -> None:

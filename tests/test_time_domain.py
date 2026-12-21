@@ -457,7 +457,8 @@ def test_a_torque_demand_above_the_limit_stalls_the_rotation() -> None:
     assert stalled["h_bottom_m"].max() < 1.05
     # The pressure difference stays at the value of the torque limit; no rotary power.
     torque = (stalled["p_rot_in"] - stalled["p_rot_out"]) * rig.actual.rotation.torque_per_pa
-    assert torque.to_numpy() == pytest.approx(12000.0, rel=1e-9)
+    count_nm = rig.sensors["p_rot_in"].resolution * rig.actual.rotation.torque_per_pa
+    assert torque.to_numpy() == pytest.approx(12000.0, abs=0.51 * count_nm)  # quantized
     assert (stalled["torque_head_true_Nm"] == 12000.0).all()
     # The bit only takes what the drive holds against the idle and wall torque.
     held = 12000.0 - rig.actual_dyn.idle_torque_nm - 10.0 * stalled["h_bottom_m"]

@@ -127,7 +127,7 @@ geology/joints.py      유한 절리면과 얇은 층의 교차(G3, G4)
 | `equipment[].logger` | `time_rate_hz` | 설정판별 값. 없으면 위 값 | 2 |
 | `equipment[].assumed`, `.actual` | `feed.moving_mass_kg`, `feed.tau_s`, `feed.approach_speed_m_per_min`, `feed.retract_speed_m_per_min`, `contact.stiffness_kn_per_mm`, `contact.damping_ratio` | 식 A6, H6 | 3 |
 | | `rotation.inertia_kgm2`, `rotation.eff_vol`, `rotation.idle_torque_nm`, `rotation.damping_nms`, `string.wall_torque_nm_per_m` | 식 H7 | 4 |
-| `equipment[].sensors` | `installed`(채널 목록), `offset`, `tau_s`, `delay_s`, `noise_cv`(채널 이름별) | 설치한 채널과 센서 사슬. 사슬의 값은 실제값이고 정답 자료에만 쓴다 | 5 |
+| `equipment[].sensors` | `installed`(채널 목록), `offset`, `tau_s`, `delay_s`, `noise_cv`, `range`(채널 이름별) | 설치한 채널과 센서 사슬. 사슬의 값은 실제값이고 정답 자료에만 쓴다. `range`는 센서 범위를 바꾸는 값으로 설정판 문서(`log/`)에 적는다(포화 시험용으로 더했다) | 5 |
 | `equipment[].control` | `mode`: `const_feed_force`, `const_rop`, `const_rpm`, `rot_pressure_feed` | 제어 모드 | 6 |
 | | `rop_m_per_min`, `rot_pressure_bar`, `tuning` | 정관입률 목표, 회전압 연동의 기준 압력, 이득과 임계값 | 6 |
 | `equipment[].assumed`, `.actual` | `air.*`, `water.*` | 관로 손실, 누설, 노즐 계수, 수세 유량과 유로 저항 | 7 |
@@ -174,7 +174,7 @@ geology/joints.py      유한 절리면과 얇은 층의 교차(G3, G4)
 - [x] 작업 2: 시간 로그 계약과 시간→깊이 로거
 - [x] 작업 3: 축 방향 접촉과 굴진
 - [x] 작업 4: 회전 구동과 구동 한계
-- [ ] 작업 5: 센서 사슬과 표본
+- [x] 작업 5: 센서 사슬과 표본
 - [ ] 작업 6: 제어 모드와 상태기계 (끝나면 초안 PR)
 - [ ] 작업 7: 공압과 세척 유량
 - [ ] 작업 8: 암분, 배출, 마모

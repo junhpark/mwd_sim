@@ -56,6 +56,9 @@ TH:
       wall_torque_nm_per_m: 1.0   # wall contact torque per metre of hole (eq. H7)
     sensors:                     # channels that only the time-domain engine records
       md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+    sensor_chain:                # eq. L2: pressure and speed channels; the depth has none
+      tau_s: 0.05
+      delay_s: 0.0
   # Coefficients of the simulated controller and logger (time-domain engine): generic
   # simulation coefficients, not the settings of any real rig. A scenario replaces them
   # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
@@ -119,6 +122,9 @@ DTH:
       wall_torque_nm_per_m: 5.0   # wall contact torque per metre of hole (eq. H7)
     sensors:                     # channels that only the time-domain engine records
       md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+    sensor_chain:                # eq. L2: pressure and speed channels; the depth has none
+      tau_s: 0.05
+      delay_s: 0.0
   # Coefficients of the simulated controller and logger (time-domain engine): generic
   # simulation coefficients, not the settings of any real rig. A scenario replaces them
   # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
@@ -174,6 +180,9 @@ ROTARY:
       wall_torque_nm_per_m: 10.0   # wall contact torque per metre of hole (eq. H7)
     sensors:                     # channels that only the time-domain engine records
       md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+    sensor_chain:                # eq. L2: pressure and speed channels; the depth has none
+      tau_s: 0.05
+      delay_s: 0.0
   # Coefficients of the simulated controller and logger (time-domain engine): generic
   # simulation coefficients, not the settings of any real rig. A scenario replaces them
   # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.

@@ -184,6 +184,21 @@ class SensorSpec:
     gain: float = 1.0
     source: str = ASSUMED_SOURCE
     assumed: bool = True
+    # Sensor chain of the time-domain engine (eq. L2): actual values, truth only.
+    offset: float = 0.0
+    tau_s: float = 0.0
+    delay_s: float = 0.0
+    noise_cv: float | None = None  # None = effects.sensor_noise.noise_cv
+
+
+# Channels that each method records in the time-domain engine, in the order of the
+# sensor chain (the order in which the noise of a sample is drawn).
+_COMMON_CHANNELS = ("p_feed_A", "p_feed_B", "p_rot_in", "p_rot_out", "rpm")
+TIME_DOMAIN_CHANNELS: dict[str, tuple[str, ...]] = {
+    "TH": (*_COMMON_CHANNELS, "p_perc", "freq_hz"),
+    "DTH": (*_COMMON_CHANNELS, "air_p"),
+    "ROTARY": _COMMON_CHANNELS,
+}
 
 
 @dataclass(frozen=True)
@@ -222,6 +237,7 @@ class RigConfig:
     nominal_dyn: Dynamics | None = None
     actual_dyn: Dynamics | None = None
     tuning: dict[str, float] = field(default_factory=dict)  # controller and logger coefficients
+    installed: tuple[str, ...] = ()  # channels of the time log and of the depth log made from it
 
     @property
     def time_domain(self) -> bool:
@@ -618,6 +634,9 @@ def resolve_rig_config(
         for channel, spec in sensor_defaults.items()
         if channel != "assumed"
     }
+    installed: tuple[str, ...] = ()
+    if time_domain:
+        sensors, installed = _sensor_chains(entry, sensors)
     return RigConfig(
         config_id=entry.config_id,
         rig_id=entry.rig_id or entry.config_id,
@@ -647,4 +666,42 @@ def resolve_rig_config(
         nominal_dyn=nominal_dyn,
         actual_dyn=actual_dyn,
         tuning=tuning,
+        installed=installed,
     )
+
+
+def _sensor_chains(
+    entry: EquipmentEntry, sensors: dict[str, SensorSpec]
+) -> tuple[dict[str, SensorSpec], tuple[str, ...]]:
+    """Sensor chains (eq. L2) and installed channels of a time-domain configuration."""
+    made = TIME_DOMAIN_CHANNELS[entry.method]
+    given = entry.sensors
+    for name in ("offset", "tau_s", "delay_s", "noise_cv", "range"):
+        valid = (*made, "md_m") if name == "range" else made
+        unknown = sorted(set(getattr(given, name)) - set(valid))
+        if unknown:
+            raise EquipmentError(
+                f"sensors.{name} has channels {unknown} that method {entry.method} does not "
+                f"record; valid: {list(valid)}"
+            )
+    installed = made if given.installed is None else tuple(given.installed)
+    unknown = sorted(set(installed) - set(made))
+    if unknown:
+        raise EquipmentError(
+            f"sensors.installed has channels {unknown} that method {entry.method} does not "
+            f"record; valid: {list(made)}"
+        )
+    chain = assumed_defaults()[entry.method]["time_domain"]["sensor_chain"]
+    out = dict(sensors)
+    for name in made:
+        out[name] = replace(
+            sensors[name],
+            offset=given.offset.get(name, 0.0),
+            tau_s=given.tau_s.get(name, float(chain["tau_s"])),
+            delay_s=given.delay_s.get(name, float(chain["delay_s"])),
+            noise_cv=given.noise_cv.get(name),
+        )
+    for name, (low, high) in given.range.items():
+        out[name] = replace(out[name], range=(float(low), float(high)), source=SCENARIO_SOURCE)
+    # Keep the order of the chain, whatever the order in the scenario.
+    return out, tuple(name for name in made if name in installed)

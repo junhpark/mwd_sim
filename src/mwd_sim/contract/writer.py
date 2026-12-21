@@ -21,7 +21,7 @@ import yaml
 
 from mwd_sim import __version__, units
 from mwd_sim.contract import CONTRACT_VERSION, tables
-from mwd_sim.equipment.rig_config import Mechanism, RigConfig
+from mwd_sim.equipment.rig_config import TIME_DOMAIN_CHANNELS, Mechanism, RigConfig
 from mwd_sim.geology.grid import RockGrid
 
 if TYPE_CHECKING:
@@ -134,6 +134,17 @@ def rig_truth_document(rigs: list[RigConfig]) -> dict[str, Any]:
             # controller and the logger (assumed, docs/PHYSICS.md section 14).
             out[rig.config_id]["actual"]["time_domain"] = asdict(rig.actual_dyn)
             out[rig.config_id]["control"] = dict(rig.tuning)
+            out[rig.config_id]["sensor_chain"] = {
+                name: {
+                    "gain": spec.gain,
+                    "offset": spec.offset,
+                    "tau_s": spec.tau_s,
+                    "delay_s": spec.delay_s,
+                    "noise_cv": spec.noise_cv,
+                }
+                for name, spec in rig.sensors.items()
+                if name in TIME_DOMAIN_CHANNELS[rig.method]
+            }
     return _plain(out)
 
 
@@ -179,6 +190,10 @@ def write_run(result: RunResult, out_dir: str | Path, plots: bool | None = None)
     for rig in result.rig_configs:
         own = interval[interval["config_id"] == rig.config_id]
         installed = [c for c in own.columns if c in rig.sensors and own[c].notna().any()]
+        if rig.time_domain:
+            # The logger of the time-domain engine records what the configuration installs,
+            # the depth sensor included, whether or not a value came through.
+            installed = [*rig.installed, "md_m", "rop_m_s"]
         path = out / "log" / "rig_config" / f"{rig.config_id}.yaml"
         _write_yaml(rig_config_document(rig, installed), path)
         paths[f"rig_config/{rig.config_id}"] = path

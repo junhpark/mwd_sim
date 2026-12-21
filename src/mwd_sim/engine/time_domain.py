@@ -32,7 +32,7 @@ from mwd_sim.engine import step as st
 from mwd_sim.engine.controls import control_names, generate_controls
 from mwd_sim.engine.quasi_static import _geology_events, _injected_efficiency, _runs
 from mwd_sim.engine.run import PASS_ID, ConfigState, HoleOutput, HoleRngs
-from mwd_sim.equipment.rig_config import RigConfig
+from mwd_sim.equipment.rig_config import TIME_DOMAIN_CHANNELS, RigConfig
 from mwd_sim.geology.grid import RockGrid, RockSamples
 from mwd_sim.interaction import InteractionModel
 from mwd_sim.interaction.energy import se_bin_pa
@@ -46,6 +46,14 @@ from mwd_sim.measurement.logger import (
     IntervalRow,
     RecordGroups,
     depth_step_limit_m,
+)
+from mwd_sim.measurement.sensors import (
+    FAULT_NAMES,
+    FAULT_NONE,
+    SampleNoise,
+    SampleStage,
+    SensorChain,
+    quantize,
 )
 from mwd_sim.mechanics import axial, impact, rotation
 
@@ -77,6 +85,7 @@ _OUT_OF_HOLE = (POSITION, APPROACH, END)
 MODE_DRIVE, MODE_HOLD = 0, 1
 
 _DEPTH_TOL_M = 1.0e-12
+_ATM_PA = float(units.ATM_PA)
 _BITS = (int(q.QualityBit.DEPTH_ERROR), int(q.QualityBit.SATURATED),
          int(q.QualityBit.CONTROL_INTERVENTION), int(q.QualityBit.REENTRY))  # fmt: skip
 
@@ -86,17 +95,15 @@ _BITS = (int(q.QualityBit.DEPTH_ERROR), int(q.QualityBit.SATURATED),
     A_TORQUE,
     A_E_ABS,
     A_ETA_CONTACT,
-    A_P_FEED,
-    A_OMEGA,
-    A_P_PERC,
-    A_FREQ,
     A_ENERGY,  # energy at the bit while the bottom advances (J)
     A_ROCK,  # rock broken (m)
     A_TIME,  # time in which the bottom advanced (s)
-    A_T_HEAD,
     A_DP_PERC,
-) = range(13)
-N_ACC = 13
+) = range(8)
+N_ACC = 8
+_RPM_PER_RAD_S = 60.0 / (2.0 * pi)
+# Derived channels of a sample; the depth log averages them like the measured channels.
+DERIVED_MEANS = ("wob_N", "torque_bit_Nm")
 
 # Truth values of a sample that the depth aggregation averages (after the channels) ...
 TRUTH_MEANS = (
@@ -304,13 +311,9 @@ def drive_gain_nm_s(rig: RigConfig) -> float:
 
 
 def measured_channels(rig: RigConfig) -> tuple[str, ...]:
-    """Measured channels of a method in the time-domain engine, in contract order."""
-    names = {"p_feed_A", "p_feed_B", "p_rot_in", "p_rot_out", "rpm"}
-    if rig.method == "TH":
-        names |= {"p_perc", "freq_hz"}
-    elif rig.method == "DTH":
-        names |= {"air_p"}
-    return tuple(name for name in ch.MEASURED_ORDER if name in names)
+    """Channels that a method records in the time-domain engine, in the order of the
+    sensor chain."""
+    return TIME_DOMAIN_CHANNELS[rig.method]
 
 
 @dataclass
@@ -400,9 +403,44 @@ class HoleRun:
         self._cmd = 0  # piece that the commands are read from
         self._ending = False
 
+        # Sensors (eq. L2): every channel of the method has a chain, whether the logger
+        # records it or not; the controller reads the chains.
+        self.chain_names = measured_channels(rig)
+        specs = [rig.sensors[name] for name in self.chain_names]
+        self.chain = SensorChain(
+            [spec.gain for spec in specs],
+            [spec.offset for spec in specs],
+            [spec.tau_s for spec in specs],
+            [spec.delay_s for spec in specs],
+            self.dt,
+        )
+        noise_cfg = eff.sensor_noise
+        self.stage = SampleStage(
+            [spec.range[0] for spec in specs],
+            [spec.range[1] for spec in specs],
+            [spec.resolution for spec in specs],
+            [noise_cfg.noise_cv if spec.noise_cv is None else spec.noise_cv for spec in specs],
+            noise_cfg,
+            SampleNoise(rngs.sensor, len(specs), noise_cfg) if noise_cfg.enabled else None,
+        )
+        n_chain = len(specs)
+        self._tv = [0.0] * n_chain  # true values of the channels in one step
+        self._means = [0.0] * n_chain
+        self._scale = [1.0] * n_chain
+        self._ix = {name: i for i, name in enumerate(self.chain_names)}
+        # Torque noise grows in fractured rock, as in the quasi-static engine.
+        self._rot_noise_gain = eff.fracture.noise_gain if eff.fracture.enabled else 0.0
+        self._fracture_index = plan.rock.fracture_index.tolist()
+        self._faults: dict[int, list[Any]] = {}  # open random faults by channel
+        drive = rig.actual.rotation
+        self._per_torque_pa = 1.0 / drive.torque_per_pa
+        self._p_feed_b = self._p_rot_out = 0.0
+        self._extra = {"TH": 1, "DTH": 2}.get(rig.method, 0)
+
         # Logger.
-        self.channels = measured_channels(rig)
-        self._feed_nominal = rig.nominal.feed
+        self.channels = rig.installed
+        self._logged = [self._ix[name] for name in self.channels]
+        self._derive = _Deriver(rig, plan.hole.theta_deg)
         resolution = rig.sensors["md_m"].resolution
         self._md_resolution = resolution
         self.tracker = DepthTracker(
@@ -411,7 +449,7 @@ class HoleRun:
         self.aggregator = DepthAggregator(
             rig.logger.depth_interval_m,
             plan.length_m,
-            n_channels=len(self.channels) + len(TRUTH_MEANS),
+            n_channels=len(self.channels) + len(DERIVED_MEANS) + len(TRUTH_MEANS),
             n_work=len(ch.WORK_COLUMNS),
             n_states=len(STATES),
             n_truth=len(TRUTH_SUMS),
@@ -430,6 +468,8 @@ class HoleRun:
         self._s[st.S_P_FEED] = self._u[st.U_P_FEED]
         self._s[st.S_P_PERC] = self._u[st.U_P_PERC]
         self._s[st.S_OMEGA] = self._u[st.U_OMEGA]
+        self._true_values()
+        self.chain.prime(self._tv)
 
     # ------------------------------------------------------------------ physics
 
@@ -474,6 +514,9 @@ class HoleRun:
         s, u, c, o, acc = self._s, self._u, self._c, self._o, self._acc
         n_control, n_sample = self.n_control, self.n_sample
         step, idle_step = st.step, st.idle_step
+        tv, chain_step, extra = self._tv, self.chain.step, self._extra
+        per_torque_pa = self._per_torque_pa
+        p_feed_b, p_rot_out = self._p_feed_b, self._p_rot_out
         i = self._i
         mode = self.mode
         while i < n_until:
@@ -481,6 +524,7 @@ class HoleRun:
                 self._i = i
                 self._control()
                 mode = self.mode
+                p_feed_b, p_rot_out = self._p_feed_b, self._p_rot_out
             if mode == MODE_DRIVE:
                 if s[2] >= self._edge_m or s[2] >= self._gap_m - _DEPTH_TOL_M:
                     self._move_bottom()
@@ -499,12 +543,20 @@ class HoleRun:
                     self._regain()
             else:  # the feed does not drive: the bottom stays
                 idle_step(s, u, c, o)
-            acc[A_P_FEED] += o[6]
-            acc[A_OMEGA] += s[5]
-            acc[A_P_PERC] += s[7]
-            acc[A_FREQ] += o[5]
-            acc[A_T_HEAD] += o[10]
             acc[A_DP_PERC] += o[12]
+            # True values of the channels (inverse of eqs. A1 and H1 with the actual
+            # mechanism), then one step of the sensor chains.
+            tv[0] = o[6]
+            tv[1] = p_feed_b
+            tv[2] = p_rot_out + o[10] * per_torque_pa
+            tv[3] = p_rot_out
+            tv[4] = s[5] * _RPM_PER_RAD_S
+            if extra == 1:
+                tv[5] = s[7]
+                tv[6] = o[5]
+            elif extra == 2:
+                tv[5] = s[7] + _ATM_PA  # the supply air is stored as an absolute pressure
+            chain_step(tv)
             i += 1
             if i % n_sample == 0:
                 self._i = i
@@ -594,6 +646,10 @@ class HoleRun:
             u[st.U_P_FEED] = plan.p_feed_cmd_pa[k]
             u[st.U_OMEGA] = plan.omega_cmd_rad_s[k]
             u[st.U_P_PERC] = plan.p_perc_cmd_pa[k]
+        # The return lines carry their set pressure while the drive is on.
+        rig = self.rig
+        self._p_feed_b = rig.actual.feed.return_pressure_pa if u[st.U_P_FEED] > 0.0 else 0.0
+        self._p_rot_out = rig.actual.rotation.return_pressure_pa if u[st.U_OMEGA] > 0.0 else 0.0
         if self.state == APPROACH:
             u[st.U_V_CAP] = u[st.U_V_FREE] = self._v_approach
         else:
@@ -613,70 +669,54 @@ class HoleRun:
 
     # ------------------------------------------------------------------- logger
 
-    def _channel_values(self, n: int) -> dict[str, float]:
-        """True value of every channel of this method, averaged over the sample."""
-        acc, rig = self._acc, self.rig
-        feed, drive = rig.actual.feed, rig.actual.rotation
-        driving = self.mode == MODE_DRIVE
-        p_perc = acc[A_P_PERC] / n
-        return {
-            "p_feed_A": acc[A_P_FEED] / n,
-            "p_feed_B": feed.return_pressure_pa if driving else 0.0,
-            # The inlet pressure carries the head torque (inverse of eq. H1).
-            "p_rot_in": (drive.return_pressure_pa if driving else 0.0)
-            + acc[A_T_HEAD] / n / drive.torque_per_pa,
-            "p_rot_out": drive.return_pressure_pa if driving else 0.0,
-            "rpm": acc[A_OMEGA] / n * 60.0 / (2.0 * pi),
-            "p_perc": p_perc,
-            "freq_hz": acc[A_FREQ] / n,
-            # The supply air drives the hammer: stored as an absolute pressure.
-            "air_p": p_perc + units.ATM_PA,
-        }
+    def _true_values(self) -> None:
+        """True values of the channels for the state as it is (start of a hole)."""
+        tv, s, o = self._tv, self._s, self._o
+        tv[0] = s[st.S_P_FEED]
+        tv[1] = self._p_feed_b
+        tv[2] = self._p_rot_out + o[st.O_T_HEAD] * self._per_torque_pa
+        tv[3] = self._p_rot_out
+        tv[4] = s[st.S_OMEGA] * _RPM_PER_RAD_S
+        if self._extra == 1:
+            tv[5] = s[st.S_P_PERC]
+            tv[6] = st.f_blow(s[st.S_P_PERC], self._c[st.C_F_RATED], self._c[st.C_P_RATED])
+        elif self._extra == 2:
+            tv[5] = s[st.S_P_PERC] + _ATM_PA
 
-    def _sample_works(self, values: dict[str, float], new_m: float, bottom_m: float) -> list[float]:
-        """Axial, rotary and impact work of one sample from its measured values with
-        the nominal mechanism (docs/DATA_CONTRACT.md §3.7). NaN where the channel or
-        the calibration is missing."""
-        rig, nan = self.rig, float("nan")
-        nominal = rig.nominal
-        period = self.period_s
-        work_axial = work_rot = work_impact = nan
-        if rig.logger.calib_wob and "p_feed_A" in values and "p_feed_B" in values:
-            wob = float(
-                ch.derive_wob_n(
-                    values["p_feed_A"],
-                    values["p_feed_B"],
-                    nominal,
-                    self.hole.theta_deg,
-                    self.rod_count,
-                    bottom_m,
+    def _track_faults(self, bottom_m: float) -> None:
+        """Random faults of the sensors as truth events; samples in a row are one event."""
+        fault, factor = self.stage.fault, self.stage.factor
+        open_faults = self._faults
+        for i in range(len(fault)):
+            kind = fault[i]
+            entry = open_faults.get(i)
+            if entry is not None and entry[0] != kind:
+                self._truth_events.append(
+                    {
+                        "md_start_m": entry[1],
+                        "md_end_m": entry[2],
+                        "type": "sensor_fault",
+                        "cause": FAULT_NAMES[entry[0]],
+                        "channel": self.chain_names[i],
+                        "magnitude": entry[3],
+                    }
                 )
-            )
-            work_axial = wob * new_m
-        if rig.logger.calib_torque and {"p_rot_in", "p_rot_out", "rpm"} <= values.keys():
-            torque = (
-                values["p_rot_in"] - values["p_rot_out"]
-            ) * nominal.rotation.torque_per_pa - self._idle_nominal_nm
-            work_rot = torque * values["rpm"] * 2.0 * pi / 60.0 * period
-        spec = nominal.impact
-        if rig.method == "TH" and spec is not None and "p_perc" in values:
-            p = values["p_perc"]
-            energy = impact.blow_energy_float_j(p, spec.energy_rated_j, spec.pressure_rated_pa)
-            freq = (
-                values["freq_hz"]
-                if "freq_hz" in values
-                else impact.blow_freq_float_hz(p, spec.freq_rated_hz, spec.pressure_rated_pa)
-            )
-            work_impact = energy * freq * period
-        return [work_axial, work_rot, work_impact]
+                del open_faults[i]
+                entry = None
+            if kind != FAULT_NONE:
+                if entry is None:
+                    open_faults[i] = [kind, bottom_m, bottom_m, factor[i]]
+                else:
+                    entry[2] = bottom_m
+                    if factor[i] > entry[3]:
+                        entry[3] = factor[i]
 
     def _close_sample(self) -> None:
         """Write one sample of the time log and pass it on to the depth log."""
         n, acc, s, o = self.n_sample, self._acc, self._s, self._o
         state = self.state
         t = self.t_s
-        resolution = self._md_resolution
-        md = round(s[st.S_X] / resolution) * resolution  # depth sensor: quantization only
+        md = quantize(s[st.S_X], self._md_resolution)  # depth sensor: quantization only
         tracker = self.tracker
         length = self.plan.length_m
         before = min(tracker.bottom_m, length)
@@ -687,15 +727,37 @@ class HoleRun:
             self._last_advance_i = self._i
         drilling = _NEW_DEPTH[state] and self._i - self._last_advance_i <= self._hold_steps
 
-        true_values = self._channel_values(n)
-        values = {name: true_values[name] for name in self.channels}
-        works = self._sample_works(values, new_m, bottom)
-        bits = int(q.QualityBit.DEPTH_ERROR) if depth_error else 0
+        # Sensors: sample means, then noise, saturation and quantization (eq. L2).
+        k = self._piece
+        plan = self.plan
+        stage, means = self.stage, self._means
+        self.chain.close(n, means)
+        scale = None
+        if stage.noise is not None:
+            scale = self._scale
+            scale[2] = 1.0 + self._rot_noise_gain * self._fracture_index[k]
+        saturated = stage.apply(means, scale)
+        if stage.noise is not None:
+            self._track_faults(bottom)
+        chain_values = stage.values
+        values = [chain_values[i] for i in self._logged]
+        nan = float("nan")
+        cut = stage.saturated
+        usable = {
+            name: nan if cut[self._ix[name]] else chain_values[self._ix[name]]
+            for name in self.channels
+        }
+        wob, torque, works = self._derive.sample(
+            usable, new_m, bottom, self.rod_count, self.period_s
+        )
+        bits = 0 if drilling else int(q.QualityBit.NON_DRILLING)
+        if depth_error:
+            bits |= int(q.QualityBit.DEPTH_ERROR)
+        if saturated and any(cut[i] for i in self._logged):
+            bits |= int(q.QualityBit.SATURATED)
         if state in (LIMIT, ANTI_JAM):
             bits |= int(q.QualityBit.CONTROL_INTERVENTION)
 
-        k = self._piece
-        plan = self.plan
         truth_means = (
             acc[A_FORCE] / n,
             acc[A_TORQUE] / n,
@@ -718,9 +780,9 @@ class HoleRun:
                 before,
                 bottom,
                 drilling,
-                (*values.values(), *truth_means),
+                (*values, wob, torque, *truth_means),
                 works,
-                bits,
+                bits & ~int(q.QualityBit.NON_DRILLING),
                 state,
                 self.rod_count,
                 truth_sums,
@@ -740,8 +802,8 @@ class HoleRun:
                 self.rod_count,
                 state,
                 u[st.U_P_FEED],
-                u[st.U_OMEGA] * 60.0 / (2.0 * pi),
-                *values.values(),
+                u[st.U_OMEGA] * _RPM_PER_RAD_S,
+                *values,
                 rop,
                 bits,
             )
@@ -772,7 +834,7 @@ class HoleRun:
                     "md_m": md,
                     "bottom_m": tracker.bottom_m,
                     "state": STATES[state],
-                    **values,
+                    **dict(zip(self.channels, values, strict=True)),
                     "rop_m_s": rop,
                     "quality": bits,
                 }
@@ -784,6 +846,9 @@ class HoleRun:
         if not self._ending:  # out of time between two controller periods
             self._i = i
             self._end("stopped")
+        # Faults that are still open end with the hole.
+        self.stage.fault[:] = [FAULT_NONE] * len(self.stage.fault)
+        self._track_faults(self.tracker.bottom_m)
         self.aggregator.close()
         self.done = True
         totals = self.totals
@@ -813,15 +878,22 @@ class HoleRun:
         t_total = np.array([row.t_total_s for row in rows])
         rod_count = np.array([row.rod_count for row in rows], dtype=int)
         n_ch = len(self.channels)
-        means = np.array(
-            [[row.channel_mean(i) for i in range(n_ch + len(TRUTH_MEANS))] for row in rows]
-        ).reshape(len(rows), n_ch + len(TRUTH_MEANS))
+        n_mean = n_ch + len(DERIVED_MEANS) + len(TRUTH_MEANS)
+        means = np.array([[row.channel_mean(i) for i in range(n_mean)] for row in rows]).reshape(
+            len(rows), n_mean
+        )
         measured = {name: means[:, i] for i, name in enumerate(self.channels)}
-        truth_mean = {name: means[:, n_ch + i] for i, name in enumerate(TRUTH_MEANS)}
+        for name, values in measured.items():
+            # The mean of values cut at the top of the range is the top of the range,
+            # whatever the rounding of the weighted sum.
+            high = rig.sensors[name].range[1]
+            measured[name] = np.where(np.isclose(values, high, rtol=1e-12, atol=0.0), high, values)
+        derived = {name: means[:, n_ch + i] for i, name in enumerate(DERIVED_MEANS)}
+        n_ch2 = n_ch + len(DERIVED_MEANS)
+        truth_mean = {name: means[:, n_ch2 + i] for i, name in enumerate(TRUTH_MEANS)}
         sums = np.array([row.truth for row in rows]).reshape(len(rows), len(TRUTH_SUMS))
         with np.errstate(divide="ignore", invalid="ignore"):
             rop = np.where(t_valid > 0, new_length / t_valid, 0.0)
-        derived = interval_derived(rig, measured, hole.theta_deg, rod_count, mid_md)
         works = {
             name: np.array([row.work(j) for row in rows]) for j, name in enumerate(ch.WORK_COLUMNS)
         }
@@ -1013,30 +1085,78 @@ def plan_grid_names(cfg: Scenario) -> Any:
     return SimpleNamespace(unit_names=plan_unit_names(cfg))
 
 
-def interval_derived(
-    rig: RigConfig,
-    measured: dict[str, np.ndarray],
-    theta_deg: float,
-    rod_count: np.ndarray,
-    md_m: np.ndarray,
-) -> dict[str, np.ndarray]:
-    """Derived channels of a depth log from its interval means with the nominal
-    mechanism (eqs. A1 to A4, H1). NaN without the channels or the calibration."""
-    nan = np.full(len(md_m), np.nan)
-    wob = torque = nan
-    if rig.logger.calib_wob and {"p_feed_A", "p_feed_B"} <= measured.keys():
-        wob = ch.derive_wob_n(
-            measured["p_feed_A"], measured["p_feed_B"], rig.nominal, theta_deg, rod_count, md_m
-        )
-    if rig.logger.calib_torque and {"p_rot_in", "p_rot_out"} <= measured.keys():
-        # Head torque with the nominal drive less the nominal idle torque (eq. H7): the
-        # wall torque and the acceleration stay in it.
-        assert rig.nominal_dyn is not None
-        torque = (
-            ch.derive_torque_nm(measured["p_rot_in"], measured["p_rot_out"], rig.nominal.rotation)
-            - rig.nominal_dyn.idle_torque_nm
-        )
-    return {"wob_N": wob, "torque_bit_Nm": torque}
+class _Deriver:
+    """Derived channels and works of one sample from its measured values with the
+    nominal mechanism (eqs. A1 to A4, H1, W5; docs/DATA_CONTRACT.md §3.7).
+
+    A value is NaN if a channel it needs is not recorded, blank or saturated, or if
+    the configuration has no calibration for it. Float arithmetic of
+    ``measurement.channels.derive_wob_n`` and ``derive_torque_nm``.
+    """
+
+    def __init__(self, rig: RigConfig, theta_deg: float) -> None:
+        nominal, dyn = rig.nominal, rig.nominal_dyn
+        assert dyn is not None
+        feed, string = nominal.feed, nominal.string
+        self.calib_wob, self.calib_torque = rig.logger.calib_wob, rig.logger.calib_torque
+        self.area_a, self.area_b = feed.area_a_m2, feed.area_b_m2
+        self.ratio_eff, self.loss = feed.ratio * feed.efficiency, feed.loss_n
+        self.gravity = 0.0 if feed.includes_weight else units.G_M_S2 * cos(radians(theta_deg))
+        self.drag = string.drag_n
+        self.first, self.rod = string.first_rod_length_m, string.rod_length_m
+        self.rod_mass = string.rod_mass_kg_per_m
+        self.tool_mass = string.bit_mass_kg + string.hammer_mass_kg
+        self.torque_per_pa = nominal.rotation.torque_per_pa
+        self.idle = dyn.idle_torque_nm
+        self.impact = nominal.impact if rig.method == "TH" else None
+
+    def mass_kg(self, rod_count: int, md_m: float) -> float:
+        """Nominal mass below the force boundary (``m_eff`` of eq. A3)."""
+        if self.rod is None or self.first is None:
+            length = md_m
+        else:
+            length = self.first + (rod_count - 1) * self.rod
+        return length * self.rod_mass + self.tool_mass
+
+    def sample(
+        self,
+        values: dict[str, float],
+        new_m: float,
+        md_m: float,
+        rod_count: int,
+        period_s: float,
+    ) -> tuple[float, float, list[float]]:
+        """``wob_N``, ``torque_bit_Nm`` and the axial, rotary and impact work."""
+        nan = float("nan")
+        wob = torque = work_rot = work_impact = nan
+        if self.calib_wob and "p_feed_A" in values and "p_feed_B" in values:
+            f_cyl = values["p_feed_A"] * self.area_a - values["p_feed_B"] * self.area_b
+            wob = (
+                self.ratio_eff * f_cyl
+                - self.loss
+                + self.mass_kg(rod_count, md_m) * self.gravity
+                - self.drag
+            )
+            if wob < 0.0:  # eq. A4 (a NaN stays a NaN)
+                wob = 0.0
+        if self.calib_torque and "p_rot_in" in values and "p_rot_out" in values:
+            # Head torque with the nominal drive less the nominal idle torque (eq. H7):
+            # the wall torque and the acceleration stay in it.
+            torque = (values["p_rot_in"] - values["p_rot_out"]) * self.torque_per_pa - self.idle
+            if "rpm" in values:
+                work_rot = torque * values["rpm"] / _RPM_PER_RAD_S * period_s
+        spec = self.impact
+        if spec is not None and "p_perc" in values:
+            p = values["p_perc"]
+            if p == p:
+                energy = impact.blow_energy_float_j(p, spec.energy_rated_j, spec.pressure_rated_pa)
+                freq = (
+                    values["freq_hz"]
+                    if "freq_hz" in values
+                    else impact.blow_freq_float_hz(p, spec.freq_rated_hz, spec.pressure_rated_pa)
+                )
+                work_impact = energy * freq * period_s
+        return wob, torque, [wob * new_m, work_rot, work_impact]
 
 
 def specific_energy_pa(

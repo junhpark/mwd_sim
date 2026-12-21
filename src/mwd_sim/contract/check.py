@@ -28,6 +28,7 @@ from mwd_sim.contract.reader import RunData, read_run
 from mwd_sim.contract.writer import write_table
 from mwd_sim.measurement import quality as q
 from mwd_sim.measurement.channels import CHANNELS, MEASURED_ORDER, SENSOR_CHANNELS
+from mwd_sim.measurement.logger import depth_jump_flags, depth_step_limit_m
 
 Severity = Literal["error", "warning"]
 
@@ -215,6 +216,7 @@ def _check_references(log: dict[str, pd.DataFrame], out: _Collector) -> None:
         ("survey", "hole_id", "hole"),
         ("tool_run", "config_id", "rig_config"),
         ("label", "hole_id", "hole"),
+        ("sample", "hole_id", "hole"),
     )
     for table, column, parent in links:
         if table not in log or parent not in log:
@@ -435,6 +437,132 @@ def _event_sequence(log: dict[str, pd.DataFrame], out: _Collector) -> None:
     out.add("sequence_gap", "error", "event", missing, "event_id values are missing")
 
 
+# -------------------------------------------------------------------- time log
+
+
+@dataclass(frozen=True)
+class SampleFlags:
+    """What the time log says about each sample (rows of ``sample``)."""
+
+    clock_reset_holes: set[str]
+    depth_error: np.ndarray
+    saturated: np.ndarray
+
+
+def _sample_config(log: dict[str, pd.DataFrame]) -> np.ndarray:
+    """``config_id`` of each sample through the hole table (None where unknown)."""
+    sample = log["sample"]
+    hole = log.get("hole")
+    if hole is None or not {"hole_id", "config_id"} <= set(hole.columns):
+        return np.full(len(sample), None, dtype=object)
+    lookup = dict(zip(hole["hole_id"], hole["config_id"], strict=True))
+    return sample["hole_id"].map(lookup).to_numpy(dtype=object)
+
+
+def _depth_rule(document: dict[str, Any] | None, period_s: float) -> tuple[float, float] | None:
+    """Step limit and resolution of the depth sensor of a configuration, or None if its
+    document does not give the feed speed limit."""
+    limits = (document or {}).get("limits") or {}
+    speed = limits.get("feed_speed_max_m_s")
+    if speed is None or not np.isfinite(period_s) or period_s <= 0:
+        return None
+    channel = ((document or {}).get("channels") or {}).get("md_m") or {}
+    resolution = float(channel.get("resolution") or 0.0)
+    return depth_step_limit_m(float(speed), period_s, resolution), resolution
+
+
+def _check_samples(
+    log: dict[str, pd.DataFrame],
+    rig_documents: dict[str, dict[str, Any]],
+    ranges: dict[str, dict[str, tuple[float, float]]],
+    out: _Collector,
+) -> SampleFlags | None:
+    """Checks of the time log (docs/DATA_CONTRACT.md §9): the clock, the sequence number
+    and the depth of the samples, hole by hole in row order."""
+    sample = log.get("sample")
+    needed = {"hole_id", "t_s", "seq", "md_m", "bottom_m"}
+    if sample is None or not needed <= set(sample.columns) or sample.empty:
+        return None
+    n = len(sample)
+    holes = sample["hole_id"].to_numpy()
+    by_hole = sample.groupby("hole_id", sort=False)
+    time_step = by_hole["t_s"].diff().to_numpy(dtype=float)
+    reset = time_step < 0
+    out.add_by_hole("clock_reset", "error", "sample", reset, holes, "t_s goes backwards in a hole")
+    reset_holes = {str(h) for h in holes[reset]}
+
+    config = _sample_config(log)
+    seq = pd.to_numeric(sample["seq"], errors="coerce")
+    seq_step = seq.groupby(pd.Series(config).fillna("").to_numpy(), sort=False).diff()
+    seq_step = seq_step.to_numpy(dtype=float)
+    out.add_by_hole(
+        "sequence_gap", "error", "sample", seq_step > 1, holes, "seq values are missing"
+    )
+    out.add_by_hole(
+        "duplicate", "error", "sample", seq_step <= 0, holes, "seq repeats or goes backwards"
+    )
+
+    bottom_step = by_hole["bottom_m"].diff().to_numpy(dtype=float)
+    out.add_by_hole(
+        "bottom_decrease",
+        "error",
+        "sample",
+        bottom_step < -DEPTH_TOL_M,
+        holes,
+        "bottom_m decreases in a hole",
+    )
+
+    depth_error = np.zeros(n, dtype=bool)
+    saturated = np.zeros(n, dtype=bool)
+    md = sample["md_m"].to_numpy(dtype=float)
+    for index in by_hole.indices.values():
+        config_id = config[index[0]]
+        steps = time_step[index]
+        period = float(np.nanmedian(steps[steps > 0])) if np.any(steps > 0) else float("nan")
+        rule = _depth_rule(rig_documents.get(config_id), period)
+        if rule is not None:
+            depth_error[index] = depth_jump_flags(md[index], *rule)
+        for name, (_, high) in ranges.get(config_id, {}).items():
+            if name in sample.columns and name != "md_m":
+                saturated[index] |= sample[name].to_numpy(dtype=float)[index] >= high
+    out.add_by_hole(
+        "depth_jump",
+        "warning",
+        "sample",
+        depth_error,
+        holes,
+        "md_m changes by more than the feed speed limit allows in one sample",
+    )
+    return SampleFlags(reset_holes, depth_error, saturated)
+
+
+def _interval_rows(interval: pd.DataFrame, sample: pd.DataFrame, flags: np.ndarray) -> np.ndarray:
+    """Depth intervals that hold a flagged sample: same hole and pass, ``bottom_m``
+    inside ``[from_md_m, to_md_m)`` (the last interval of a pass takes its end too)."""
+    out = np.zeros(len(interval), dtype=bool)
+    if not flags.any() or interval.empty:
+        return out
+    keys = ["hole_id", "pass_id"]
+    if not set(keys) <= set(interval.columns) or not set(keys) <= set(sample.columns):
+        return out
+    groups = interval.groupby(keys, sort=False).indices
+    flagged = sample.loc[flags, [*keys, "bottom_m"]]
+    start = interval["from_md_m"].to_numpy(dtype=float)
+    end = interval["to_md_m"].to_numpy(dtype=float)
+    for key, own in flagged.groupby(keys, sort=False):
+        rows = groups.get(key)
+        if rows is None:
+            continue
+        order = rows[np.argsort(start[rows], kind="stable")]
+        bottom = own["bottom_m"].to_numpy(dtype=float)
+        position = np.searchsorted(start[order], bottom + DEPTH_TOL_M, side="right") - 1
+        position = np.clip(position, 0, len(order) - 1)
+        hit = order[position]
+        inside = (bottom >= start[hit] - DEPTH_TOL_M) & (bottom <= end[hit] + DEPTH_TOL_M)
+        out[hit[inside]] = True
+    return out
+
+
 # ------------------------------------------------------------------ quality bits
 
 
@@ -442,11 +570,17 @@ def quality_fractions(
     log: dict[str, pd.DataFrame],
     ranges: dict[str, dict[str, tuple[float, float]]],
     clock_reset_holes: set[str] | None = None,
+    samples: SampleFlags | None = None,
 ) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray]]:
     """Fraction of each interval under each checkable bit, and which rows are decided.
 
     Saturation (bit 16) needs the sensor ranges of the configuration; rows of a
     configuration without them stay undecided and keep their stored value.
+
+    In a hole with a time log, a depth error (bit 2) or a saturated channel (bit 16)
+    lasts for single samples: the mean of the interval need not show it. For these holes
+    the checker only adds the two bits, from the interval and from the samples, and
+    leaves the stored ones as they are.
     """
     interval = log["interval"]
     n = len(interval)
@@ -478,6 +612,24 @@ def quality_fractions(
         decided[int(bit.SATURATED)] = (
             interval["config_id"].isin([c for c, r in ranges.items() if r]).to_numpy()
         )
+    sample = log.get("sample")
+    if samples is not None and sample is not None:
+        timed = holes.isin(set(sample["hole_id"].astype(str))).to_numpy()
+        stored = (
+            pd.to_numeric(interval["quality"], errors="coerce").fillna(0).to_numpy(dtype=np.int64)
+            if "quality" in interval.columns
+            else np.zeros(n, dtype=np.int64)
+        )
+        found = {
+            int(bit.DEPTH_ERROR): _interval_rows(interval, sample, samples.depth_error),
+            int(bit.SATURATED): _interval_rows(interval, sample, samples.saturated),
+        }
+        for value, rows in found.items():
+            computed = np.maximum(fractions.get(value, np.zeros(n)), rows.astype(float))
+            before = decided.get(value, np.zeros(n, dtype=bool))
+            new = (computed > 0) & ((stored & value) == 0)
+            fractions[value] = computed
+            decided[value] = np.where(timed, new, before)
     return fractions, decided
 
 
@@ -528,6 +680,9 @@ def check_log(
     _check_ranges(log, ranges, out)
     reset_holes = _clock_reset_holes(log, out)
     _event_sequence(log, out)
+    samples = _check_samples(log, rig_documents or {}, ranges, out)
+    if samples is not None:
+        reset_holes |= samples.clock_reset_holes
 
     interval = log.get("interval")
     usable = interval is not None and {"hole_id", "from_md_m", "to_md_m"} <= set(interval.columns)
@@ -548,7 +703,7 @@ def check_log(
         holes,
         "an interval overlaps the previous one, runs backwards or has no length",
     )
-    fractions, decided = quality_fractions(log, ranges, reset_holes)
+    fractions, decided = quality_fractions(log, ranges, reset_holes, samples)
     long_gap = fractions[int(q.QualityBit.LONG_GAP)] > 0
     out.add_by_hole(
         "long_gap",

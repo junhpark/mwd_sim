@@ -28,13 +28,21 @@ if TYPE_CHECKING:
     from mwd_sim.engine.run import RunResult
 
 FLOAT_FORMAT = "%.6g"  # six significant digits
+TIME_FORMAT = "%.3f"  # elapsed time of the time log: the sample spacing must survive
 
 
 def write_table(name: str, frame: pd.DataFrame, root: Path) -> Path:
-    """Write one table of the contract below ``root`` and return its path."""
+    """Write one table of the contract below ``root`` and return its path.
+
+    The elapsed time ``t_s`` of the time log is written with three decimals: with six
+    significant digits a spacing of 0.1 s would vanish after 100,000 s.
+    """
     path = root / tables.SCHEMAS[name].file
     path.parent.mkdir(parents=True, exist_ok=True)
-    tables.conform(name, frame).to_csv(
+    frame = tables.conform(name, frame)
+    if "t_s" in frame.columns:
+        frame["t_s"] = frame["t_s"].map(lambda value: TIME_FORMAT % value)
+    frame.to_csv(
         path, index=False, float_format=FLOAT_FORMAT, lineterminator="\n", encoding="utf-8"
     )
     return path

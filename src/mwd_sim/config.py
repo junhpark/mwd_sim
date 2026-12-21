@@ -629,6 +629,7 @@ class SensorsEntry(_Model):
 class LoggerEntry(_Model):
     log_mode: Literal["depth", "time+depth"] = "depth"
     depth_interval_m: PositiveFloat | None = None  # None = logging.depth_interval_m
+    time_rate_hz: PositiveFloat | None = None  # None = logging.time_rate_hz
     exports_state: bool = True
 
 
@@ -808,6 +809,7 @@ class InteractionConfig(_Model):
 
 class LoggingConfig(_Model):
     depth_interval_m: PositiveFloat = 0.05
+    time_rate_hz: PositiveFloat = 10.0  # samples of the time log per second (time domain)
 
 
 class LoggingConfigV1(_Model):
@@ -1011,6 +1013,16 @@ class Scenario(_Model):
                     f"got interaction.model '{self.interaction.model}' (Phase 3 design, "
                     "docs/PHASE3.md)"
                 )
+            for i, entry in enumerate(self.equipment):
+                rate = self.rate_for(entry)
+                assert rate is not None
+                steps = 1.0 / (rate * self.engine.dt_s)
+                if steps < 1 - _RATIO_TOL or abs(steps - round(steps)) > _RATIO_TOL * steps:
+                    raise ValueError(
+                        f"equipment[{i}] ({entry.config_id}): the sample period of the time "
+                        f"log (1 / time_rate_hz = {1.0 / rate:g} s) must be a whole multiple "
+                        f"of engine.dt_s ({self.engine.dt_s} s)"
+                    )
             return
         for where in self._time_domain_only():
             raise ValueError(
@@ -1027,7 +1039,9 @@ class Scenario(_Model):
         from mwd_sim.equipment.rig_config import resolve_rig_config
 
         try:
-            resolve_rig_config(entry, self.interaction.model, self.interval_for(entry))
+            resolve_rig_config(
+                entry, self.interaction.model, self.interval_for(entry), self.rate_for(entry)
+            )
         except ValueError as error:
             raise ValueError(f"equipment[{index}] ({entry.config_id}): {error}") from error
 
@@ -1036,7 +1050,9 @@ class Scenario(_Model):
         from mwd_sim.equipment.rig_config import resolve_rig_config
 
         return [
-            resolve_rig_config(entry, self.interaction.model, self.interval_for(entry))
+            resolve_rig_config(
+                entry, self.interaction.model, self.interval_for(entry), self.rate_for(entry)
+            )
             for entry in self.equipment
         ]
 
@@ -1053,6 +1069,14 @@ class Scenario(_Model):
         """Depth interval of the log of one equipment configuration."""
         own = entry.logger.depth_interval_m
         return own if own is not None else self.logging.depth_interval_m
+
+    def rate_for(self, entry: EquipmentEntry) -> float | None:
+        """Sample rate of the time log of one configuration; None in the quasi-static
+        engine, which has no time samples."""
+        if not self.engine.time_domain:
+            return None
+        own = entry.logger.time_rate_hz
+        return own if own is not None else self.logging.time_rate_hz
 
     def samples_per_record(self, entry: EquipmentEntry) -> int:
         return round(self.interval_for(entry) / self.engine.dz_m)

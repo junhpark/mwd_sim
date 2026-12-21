@@ -407,6 +407,7 @@ def resolve_rig_config(
     entry: EquipmentEntry,
     model: Literal["kit_v1", "simple_v0"] = "kit_v1",
     depth_interval_m: float = 0.05,
+    time_rate_hz: float | None = None,
 ) -> RigConfig:
     """Build the configuration for an equipment entry and check its limit region.
 
@@ -579,6 +580,7 @@ def resolve_rig_config(
             exports_state=entry.logger.exports_state,
             calib_wob=entry.sensors.calib_wob,
             calib_torque=entry.sensors.calib_torque,
+            time_rate_hz=time_rate_hz,
         ),
         provenance=provenance,
         entry=entry,

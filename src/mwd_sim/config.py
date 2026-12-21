@@ -414,9 +414,38 @@ class HoleListPattern(_Model):
         return self
 
 
+class FanPattern(_Model):
+    """Fan (ring) holes: from one point, in one plane, at several angles.
+
+    The plane holds the horizontal direction ``plane_az_deg`` and, with
+    ``plane_tilt_deg`` 0, the vertical. ``angles_deg`` are measured in the plane from
+    its downward direction towards ``plane_az_deg``: 0 is down, 90 along
+    ``plane_az_deg``, 180 up, negative values the other side. The tilt leans the plane
+    from the vertical towards the azimuth ``plane_az_deg + 90``.
+    """
+
+    type: Literal["fan"]
+    collar_m: Vec3
+    plane_az_deg: Azimuth = 90.0
+    plane_tilt_deg: Annotated[float, Field(gt=-90, lt=90)] = 0.0
+    angles_deg: Annotated[list[Annotated[float, Field(ge=-180, le=180)]], Field(min_length=1)]
+    hole_length_m: PositiveFloat | None = None
+    lengths_m: list[PositiveFloat] | None = None
+    assignment: Assignment = "round_robin"
+
+    @model_validator(mode="after")
+    def _check(self) -> FanPattern:
+        if (self.hole_length_m is None) == (self.lengths_m is None):
+            raise ValueError("give either hole_length_m or lengths_m")
+        if self.lengths_m is not None and len(self.lengths_m) != len(self.angles_deg):
+            raise ValueError("lengths_m needs one length per angle of angles_deg")
+        return self
+
+
 PatternConfigV1 = Annotated[BenchGridPatternV1 | FaceParallelPatternV1, Field(discriminator="type")]
 PatternConfig = Annotated[
-    BenchGridPattern | FaceParallelPattern | HoleListPattern, Field(discriminator="type")
+    BenchGridPattern | FaceParallelPattern | HoleListPattern | FanPattern,
+    Field(discriminator="type"),
 ]
 
 
@@ -636,6 +665,7 @@ _TOGGLES = (
     "rod_change",
     "sensor_noise",
     "cuttings",
+    "deviation",
 )
 
 
@@ -644,6 +674,29 @@ class CuttingsEffectConfig(_Model):
     off, the clearing efficiency is 1 and the cuttings add no torque."""
 
     enabled: bool = True
+
+
+class DeviationConfig(_Model):
+    """Deviation of the true hole path from the plan (docs/PHYSICS.md §12): a direction
+    error at the collar and a bend at a constant rate, both drawn per hole from the
+    operation seed. Off by default: the true path is the plan."""
+
+    enabled: bool = False
+    collar_sigma_deg: NonNegativeFloat = 0.5
+    bend_sigma_deg_per_m: NonNegativeFloat = 0.03
+    station_m: PositiveFloat = 1.0  # spacing of the stations of the true path
+
+
+class MeasuredSurveyConfig(_Model):
+    """A survey of every hole after drilling: ``survey`` rows of version ``measured``."""
+
+    enabled: bool = False
+    station_m: PositiveFloat = 3.0
+    sigma_deg: NonNegativeFloat = 0.1  # error of a station reading, across the hole
+
+
+class SurveyConfig(_Model):
+    measured: MeasuredSurveyConfig = MeasuredSurveyConfig()
 
 
 ABORT_REASONS = ("stopped", "fault", "data_loss")
@@ -688,6 +741,7 @@ class EffectsConfig(_Model):
     rod_change: RodChangeConfig = RodChangeConfig()
     sensor_noise: SensorNoiseConfig = SensorNoiseConfig()
     cuttings: CuttingsEffectConfig = CuttingsEffectConfig()
+    deviation: DeviationConfig = DeviationConfig()
     injections: list[InjectionConfig] = []
 
     @classmethod
@@ -1232,6 +1286,7 @@ class Scenario(_Model):
     interaction: InteractionConfig = InteractionConfig()
     effects: EffectsConfig = EffectsConfig()
     operation: OperationConfig = OperationConfig()
+    survey: SurveyConfig = SurveyConfig()
     logging: LoggingConfig = LoggingConfig()
     labels: list[LabelSpec] = []
     output: OutputConfig = OutputConfig()

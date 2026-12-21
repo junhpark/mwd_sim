@@ -89,6 +89,10 @@
 `version`은 `plan` 또는 `measured`이다. 열은 `md_m`, `theta_deg`, `az_deg`, `e_m`, `n_m`, `u_m`, `sigma_deg`.
 실측이 없으면 `plan`만 쓴다.
 
+- `plan` 행은 공구와 공저 두 점이고 `sigma_deg`는 빈칸이다.
+- `measured` 행은 시나리오의 `survey.measured`를 켰을 때만 있다. 공구에서 공저까지 `station_m` 간격의 측점이고, `theta_deg`와 `az_deg`는 읽은 값, 좌표는 최소곡률(식 T2)로 쌓은 값, `sigma_deg`는 읽기 오차의 표준편차다. 표에는 `plan` 행 전체 다음에 `measured` 행을 둔다.
+- `interval`의 좌표(`e_m`, `n_m`, `u_m`)는 구간 가운데 심도의 좌표다. 실측이 있으면 실측 궤적, 없으면 계획 직선에서 구한다.
+
 ### 3.4 `tool_run` — 키 `run_id`
 
 `run_id`, `config_id`, `bit_serial`, `bit_type`, `t_start_s`, `t_end_s`, `hole_first`, `hole_last`, `drilled_m`, `regrind_count`, `bit_d_measured_m`, `change_reason`.
@@ -259,7 +263,7 @@
 - `interval_truth.csv`의 구간 평균은 표본마다 로거의 신규 길이로 가중한다(신규 길이가 없으면 시간). 접촉이 끊긴 구간의 `wob_true_N`은 0이다.
 - `interval_truth.csv`에 `rock_length_m`(구간에서 실제로 암반을 깬 길이), `dp_hammer_Pa`(DTH 해머의 유효 차압), `u_return_m_s`(귀환 유속)를 더한다. 두 값은 피드가 구동한 걸음의 평균이다. 해당하지 않는 방식의 열은 쓰지 않는다. `rop_true_m_s`와 `se_true_MPa`는 `rock_length_m`과 그 체적으로 계산한다.
 - `sample_truth.csv`의 열: `hole_id`, `pass_id`, `t_s`, `seq`, `x_bit_m`(실제 비트 위치), `h_bottom_m`(실제 공저), `wob_true_N`, `torque_bit_true_Nm`, `torque_head_true_Nm`, `rot_speed_true_rad_s`, `rop_true_m_s`, `e_abs_J`, `eta_contact`, `eta_clear`, `m_cut_kg`, `wear_w`, `dp_hammer_Pa`, `state_true`. 값은 표본 시각의 순간값이다. `sample.csv`를 쓰는 설정판에만 쓴다.
-- `survey_truth.csv`: 궤적 편차를 켰을 때의 실제 궤적. 열은 `survey`와 같고 `version`이 없다.
+- `survey_truth.csv`: 궤적 편차(`effects.deviation`)를 켰을 때의 실제 궤적. 열은 `survey`와 같고 `version`이 없다. 측점은 편차 모형의 `station_m` 간격이고 `sigma_deg`는 빈칸이다. 암반과 절리면 교차는 이 궤적에서 구한 것이다.
 - `joints.csv`의 열: `joint_id`, `kind`(`joint`, `thin_layer`), `center_e_m`, `center_n_m`, `center_u_m`, `normal_e`, `normal_n`, `normal_u`, `radius_m`, `thickness_m`(개구 또는 층 두께), `filling`, `unit_name`.
 - 공과 절리면의 교차는 `event_truth.csv`에 `joint_cross`로 적는다. `md_start_m`과 `md_end_m`의 차이가 겉보기 길이(식 G4)다. `cause`는 `joint_id`, `magnitude`는 법선 방향 두께(m)다. 접촉이 끊긴 구간은 `contact_loss`와 `contact_regain`으로 적는다(`cause`는 `void` 또는 `joint`).
 - 절리면이나 얇은 층이 지나는 구간의 `interval_truth.csv` 암반 열(`unit_id`, `ucs_MPa`, `abrasivity`, `fracture_index`, 모형 계수)은 길이로 가중한 평균이다. 충전된 절리면 구간의 `ucs_MPa`에는 `strength_factor`를 곱한다. 개구 구간은 `void_frac`에 들어간다.

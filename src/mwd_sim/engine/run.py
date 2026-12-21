@@ -24,7 +24,7 @@ from mwd_sim.geology.labels import make_labels
 from mwd_sim.interaction import make_model
 from mwd_sim.measurement import channels as ch
 from mwd_sim.measurement import quality as q
-from mwd_sim.trajectory.plan import plan_survey
+from mwd_sim.trajectory.plan import measured_survey, plan_survey, true_survey, with_paths
 
 # Independent random streams, keyed so that changing the number or order of holes
 # does not change the geology (docs/ARCHITECTURE.md §8).
@@ -307,7 +307,13 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
     simulate_hole = _hole_engine(cfg.engine.kind)
     seeds = cfg.seeds
     rigs = cfg.rig_configs()
-    holes = generate_holes(cfg.pattern, cfg.config_ids)
+    holes = with_paths(
+        generate_holes(cfg.pattern, cfg.config_ids),
+        cfg.effects.deviation,
+        cfg.survey.measured,
+        lambda index: _rng(seeds.operation, _STREAM_HOLE, index, 3),
+        lambda index: _rng(seeds.sensor, _STREAM_HOLE, index, 4),
+    )
     check_holes_in_grid(holes, cfg.geology.grid)
     _check_hole_ids(cfg, {hole.hole_id for hole in holes})
     grid = build_grid(cfg.geology, _rng(seeds.geology, _STREAM_GEOLOGY))
@@ -381,6 +387,10 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
             run_truths.append(run_truth)
 
     survey = plan_survey(holes)
+    if cfg.survey.measured.enabled:
+        survey = pd.concat(
+            [survey, measured_survey(holes, cfg.survey.measured.sigma_deg)], ignore_index=True
+        )
     interval = pd.concat(intervals, ignore_index=True) if intervals else pd.DataFrame()
     if len(interval):
         interval = apply_quality(
@@ -418,6 +428,8 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
     planes = planes_from_config(cfg.geology.features)
     if planes:
         truth["joints"] = joints_table(planes)
+    if cfg.effects.deviation.enabled:
+        truth["survey_truth"] = true_survey(holes)
     return RunResult(
         scenario=cfg,
         grid=grid,

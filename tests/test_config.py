@@ -138,7 +138,7 @@ def test_dump_round_trip(bench_raw: dict[str, Any]) -> None:
 def test_all_effects_can_be_disabled() -> None:
     effects = EffectsConfig.all_disabled()
     toggles = [name for name in EffectsConfig.model_fields if name != "injections"]
-    assert len(toggles) == 9
+    assert len(toggles) == 10
     assert not any(getattr(effects, name).enabled for name in toggles)
     assert effects.injections == []
 

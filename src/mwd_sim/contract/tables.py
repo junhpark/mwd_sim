@@ -392,6 +392,24 @@ SAMPLE_TRUTH = TableSchema(
     ),
 )
 
+# True hole paths, written when the deviation is on (docs/DATA_CONTRACT.md §4).
+SURVEY_TRUTH = TableSchema(
+    "survey_truth",
+    "truth",
+    "truth/survey_truth.csv",
+    ("hole_id", "md_m"),
+    (
+        _key("hole_id"),
+        _key("md_m", "float", "m"),
+        _c("theta_deg", unit="deg"),
+        _c("az_deg", unit="deg"),
+        _c("e_m", unit="m"),
+        _c("n_m", unit="m"),
+        _c("u_m", unit="m"),
+        _c("sigma_deg", unit="deg"),
+    ),
+)
+
 JOINT_KINDS = ("joint", "thin_layer")
 
 # Finite joint planes and thin layers placed analytically (docs/DATA_CONTRACT.md §4).
@@ -446,10 +464,12 @@ SCHEMAS: dict[str, TableSchema] = {
         SAMPLE,
         SAMPLE_TRUTH,
         JOINTS,
+        SURVEY_TRUTH,
     )
 }
-# Tables that only some runs write: the time log and what the time-domain engine adds.
-TIME_TABLES: tuple[str, ...] = ("sample", "sample_truth", "joints")
+# Tables that only some runs write: the time log, what the time-domain engine adds and
+# the true paths of a run with deviation.
+TIME_TABLES: tuple[str, ...] = ("sample", "sample_truth", "joints", "survey_truth")
 LOG_TABLES: tuple[str, ...] = tuple(
     n for n, s in SCHEMAS.items() if s.side == "log" and n not in TIME_TABLES
 )

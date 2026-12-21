@@ -203,7 +203,7 @@ def build_plan(
     dz = cfg.engine.dz_m
     n = max(1, round(hole.length_m / dz))
     md = (np.arange(n) + 0.5) * dz
-    rock = grid.sample(hole.points(md), md)
+    rock = grid.sample(hole.rock_points(md), md)
     coefficients = map_coefficients(
         rock,
         rig.bit_d_m,
@@ -280,7 +280,7 @@ def build_plan(
     overlays: list[Overlay] = []
     if planes:
         ends = np.array([0.0, n * dz])
-        crossings = jt.hole_crossings(planes, ends, hole.points(ends))
+        crossings = jt.hole_crossings(planes, ends, hole.rock_points(ends))
         opened = [
             (c.md_start_m, c.md_end_m, "joint")
             for c in crossings
@@ -1571,7 +1571,7 @@ class HoleRun:
         from_md = index * per * plan.dz_m
         to_md = np.minimum((index + 1) * per, plan.n) * plan.dz_m
         mid_md = 0.5 * (from_md + to_md)
-        xyz = hole.points(mid_md)
+        xyz = hole.log_points(mid_md)
         new_length = np.array([row.new_length_m for row in rows])
         t_valid = np.array([row.t_valid_s for row in rows])
         t_total = np.array([row.t_total_s for row in rows])

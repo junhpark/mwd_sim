@@ -7,11 +7,21 @@ clockwise from north, coordinates east-north-up.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from mwd_sim.config import BenchGridPattern, FaceParallelPattern, GridConfig, HoleListPattern
-from mwd_sim.conventions import tangent
+from mwd_sim.config import (
+    BenchGridPattern,
+    FaceParallelPattern,
+    FanPattern,
+    GridConfig,
+    HoleListPattern,
+)
+from mwd_sim.conventions import tangent, wrap_azimuth
+
+if TYPE_CHECKING:
+    from mwd_sim.trajectory.curvature import Trajectory
 
 _EDGE_TOL = 1e-9
 
@@ -32,6 +42,10 @@ class Hole:
     az_deg: float
     config_id: str
     order: int
+    # The path that the hole really took (None: the plan) and the path that the
+    # measured data are placed on (a measured survey; None: the plan).
+    true_path: Trajectory | None = None
+    log_path: Trajectory | None = None
 
     @property
     def toe_m(self) -> tuple[float, float, float]:
@@ -43,6 +57,19 @@ class Hole:
     def points(self, depth_m: np.ndarray) -> np.ndarray:
         """Coordinates (n, 3) of points at the given depths along the hole axis."""
         return np.asarray(self.collar_m) + np.outer(depth_m, self.direction)
+
+    def rock_points(self, depth_m: np.ndarray) -> np.ndarray:
+        """Coordinates (n, 3) of points on the true path: where the bit meets rock."""
+        if self.true_path is None:
+            return self.points(depth_m)
+        return self.true_path.points(depth_m)
+
+    def log_points(self, depth_m: np.ndarray) -> np.ndarray:
+        """Coordinates (n, 3) that the measured data give to depths along the hole:
+        on the measured survey if there is one, on the plan otherwise."""
+        if self.log_path is None:
+            return self.points(depth_m)
+        return self.log_path.points(depth_m)
 
 
 def assign_rigs(
@@ -128,8 +155,56 @@ def _hole_list(pattern: HoleListPattern, config_ids: list[str]) -> list[Hole]:
     return holes
 
 
+def fan_directions(pattern: FanPattern) -> np.ndarray:
+    """Unit directions (n, 3) of the holes of a fan, all in one plane: the plane of the
+    horizontal direction ``plane_az_deg`` and of the downward direction tilted by
+    ``plane_tilt_deg`` towards the azimuth ``plane_az_deg + 90``."""
+    az = np.deg2rad(pattern.plane_az_deg)
+    tilt = np.deg2rad(pattern.plane_tilt_deg)
+    along = np.array([np.sin(az), np.cos(az), 0.0])
+    across = np.array([np.cos(az), -np.sin(az), 0.0])
+    down = -np.cos(tilt) * np.array([0.0, 0.0, 1.0]) + np.sin(tilt) * across
+    angles = np.deg2rad(np.asarray(pattern.angles_deg, dtype=float))
+    directions = np.outer(np.cos(angles), down) + np.outer(np.sin(angles), along)
+    return np.where(np.abs(directions) < 1e-15, 0.0, directions)
+
+
+def _fan(pattern: FanPattern, config_ids: list[str]) -> list[Hole]:
+    from mwd_sim.trajectory.curvature import angles_deg
+
+    directions = fan_directions(pattern)
+    n = len(directions)
+    lengths = pattern.lengths_m or [pattern.hole_length_m] * n
+    theta, az = angles_deg(directions)
+    cols = np.arange(n)
+    assigned = assign_rigs(np.zeros(n, dtype=int), cols, n, config_ids, pattern.assignment)
+    width = max(3, len(str(n)))
+    next_order = dict.fromkeys(config_ids, 0)
+    holes: list[Hole] = []
+    for i, config_id in enumerate(assigned):
+        d = directions[i]
+        holes.append(
+            Hole(
+                hole_id=f"H{i + 1:0{width}d}",
+                index=i,
+                row=0,
+                col=i,
+                collar_m=pattern.collar_m,
+                direction=(float(d[0]), float(d[1]), float(d[2])),
+                length_m=float(lengths[i]),  # type: ignore[arg-type]
+                theta_deg=float(theta[i]),
+                az_deg=wrap_azimuth(float(az[i])),
+                config_id=config_id,
+                order=next_order[config_id],
+            )
+        )
+        next_order[config_id] += 1
+    return holes
+
+
 def generate_holes(
-    pattern: BenchGridPattern | FaceParallelPattern | HoleListPattern, config_ids: list[str]
+    pattern: BenchGridPattern | FaceParallelPattern | HoleListPattern | FanPattern,
+    config_ids: list[str],
 ) -> list[Hole]:
     """All holes of a pattern in pattern order, with configuration and drilling order.
 
@@ -138,11 +213,14 @@ def generate_holes(
     - ``face_parallel``: parallel holes spread evenly over the face rectangle,
       including its edges. Rows run upward, columns across the face.
     - ``hole_list``: the holes as listed, each with its own attitude.
+    - ``fan``: holes from one point in one plane, one per angle (:func:`fan_directions`).
 
     Each configuration drills its holes in pattern order.
     """
     if isinstance(pattern, HoleListPattern):
         return _hole_list(pattern, config_ids)
+    if isinstance(pattern, FanPattern):
+        return _fan(pattern, config_ids)
     rows, cols, collars, n_cols = _grid_positions(pattern)
     direction = tangent(pattern.theta_deg, pattern.az_deg)
     assigned = assign_rigs(rows, cols, n_cols, config_ids, pattern.assignment)
@@ -174,7 +252,10 @@ def check_holes_in_grid(holes: list[Hole], grid: GridConfig) -> None:
     lower = np.asarray(grid.origin_m)
     upper = lower + np.asarray(grid.size_m)
     for hole in holes:
-        for label, point in (("collar", hole.collar_m), ("toe", hole.toe_m)):
+        ends: list[tuple[str, tuple[float, ...]]] = [("collar", hole.collar_m), ("toe", hole.toe_m)]
+        if hole.true_path is not None:
+            ends.append(("true toe", tuple(hole.true_path.xyz_m[-1])))
+        for label, point in ends:
             p = np.asarray(point)
             if np.any(p < lower - _EDGE_TOL) or np.any(p > upper + _EDGE_TOL):
                 raise ValueError(

@@ -444,7 +444,7 @@ def simulate_hole(
     dz = cfg.engine.dz_m
     n = max(1, round(hole.length_m / dz))
     md = (np.arange(n) + 0.5) * dz
-    rock = grid.sample(hole.points(md), md)
+    rock = grid.sample(hole.rock_points(md), md)
 
     setpoints = {name: rig.control[name] for name in control_names(rig.method, rig.control)}
     commands = generate_controls(setpoints, md, dz, eff, rngs.controls, operator_factors)
@@ -463,7 +463,7 @@ def simulate_hole(
     from_md = groups.starts * dz
     to_md = (groups.starts + groups.counts) * dz
     mid_md = groups.mean(md)
-    xyz = hole.points(mid_md)
+    xyz = hole.log_points(mid_md)
     new_length = groups.sum(np.where(rop > 0, dz, 0.0))
     rop_true = interval_rate_m_s(new_length, groups.sum(dt))
     true_values = {"rop_m_s": rop_true}

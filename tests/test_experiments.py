@@ -1,6 +1,7 @@
 """Virtual experiments of docs/SCENARIOS.md that the quasi-static engine covers in
 Phase 2: T01, T02, T03, T05 and T09 (different booms). One scenario file and one test
-group per experiment. Results are judged on the truth side."""
+group per experiment. Results are judged on the truth side. T12, the dataset bundle of
+Phase 4, is at the end: its file is a bundle specification, not a scenario."""
 
 from __future__ import annotations
 
@@ -288,3 +289,132 @@ def test_t09_measured_values_differ_by_configuration() -> None:
     assert b["p_rot_in"].to_numpy() == pytest.approx(
         0.95 * (b["torque_bit_true_Nm"] / a["torque_bit_true_Nm"] * (a["p_rot_in"] - 5e5) + 5e5)
     )
+
+
+# ----------------------------------------------------------------------------- T12
+
+T12_SPEC = SCENARIO_DIR / "bundles" / "T12_holdout.yaml"
+T12_TOOL = "RR_200-229_X60S60"  # the withheld tool
+T12_UNIT, T12_SHARE = "soft", 0.05  # the withheld rock unit
+
+
+def build_t12(out: Path, **split: object) -> pd.DataFrame:
+    from mwd_sim.dataset import bundle
+
+    spec = bundle.load_spec(T12_SPEC)
+    if split:
+        spec = spec.model_copy(update={"split": spec.split.model_copy(update=split)})
+    paths = bundle.build(spec, T12_SPEC.parent, out)
+    return pd.read_csv(paths["splits"], keep_default_na=False)
+
+
+@pytest.fixture(scope="module")
+def t12(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, pd.DataFrame]:
+    out = tmp_path_factory.mktemp("t12") / "bundle"
+    return out, build_t12(out)
+
+
+def t12_holes(root: Path) -> pd.DataFrame:
+    """Tool and share of the withheld unit of every hole, read from the runs."""
+    from mwd_sim.contract.reader import read_run
+
+    rows = []
+    for run_dir in sorted((root / "runs").iterdir()):
+        data = read_run(run_dir)
+        rig = data.log["rig_config"]
+        tools = dict(zip(rig["config_id"], rig["bit_type"], strict=True))
+        truth = data.truth["interval_truth"]
+        length = truth["to_md_m"] - truth["from_md_m"]
+        soft = length.where(truth["unit_name"] == T12_UNIT, 0.0).groupby(truth["hole_id"]).sum()
+        total = length.groupby(truth["hole_id"]).sum()
+        for hole in data.log["hole"].itertuples():
+            rows.append(
+                {
+                    "variant_id": run_dir.name,
+                    "hole_id": hole.hole_id,
+                    "bit_type": tools[hole.config_id],
+                    "share": float(soft[hole.hole_id] / total[hole.hole_id]),
+                    "intervals": int((data.log["interval"]["hole_id"] == hole.hole_id).sum()),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def test_t12_layout_two_tools_three_benches(t12: tuple[Path, pd.DataFrame]) -> None:
+    root, splits = t12
+    assert sorted(p.name for p in root.iterdir()) == [
+        "bundle.yaml",
+        "runs",
+        "splits.csv",
+        "variants.csv",
+    ]
+    variants = pd.read_csv(root / "variants.csv")
+    assert variants["variant_id"].tolist() == sorted(p.name for p in (root / "runs").iterdir())
+    assert sorted(variants["seed_geology"].unique()) == [11, 12, 13]
+    assert sorted(variants["equipment"].unique()) == ["tool_a", "tool_b"]
+    assert list(splits.columns) == ["variant_id", "hole_id", "site", "bench", "split", "reason"]
+    assert set(splits["site"]) == {"bench_rotary"} and set(splits["bench"]) == {"g11", "g12", "g13"}
+    # splits.csv is made with truth data: it is not on the measured side of a run.
+    assert not list(root.glob("runs/*/log/splits.csv"))
+    for run_dir in (root / "runs").iterdir():
+        assert (run_dir / "log" / "interval.csv").is_file()
+        assert (run_dir / "truth" / "interval_truth.csv").is_file()
+        assert (run_dir / "scenario.yaml").is_file()
+
+
+def test_t12_a_hole_and_a_bench_are_in_one_split(t12: tuple[Path, pd.DataFrame]) -> None:
+    root, splits = t12
+    holes = t12_holes(root)
+    # Every hole of every run is listed once: its intervals cannot be in two splits.
+    assert not splits.duplicated(["variant_id", "hole_id"]).any()
+    merged = holes.merge(splits, on=["variant_id", "hole_id"], how="outer", indicator=True)
+    assert (merged["_merge"] == "both").all() and (merged["intervals"] > 0).all()
+    # group_by: bench - what is left of a bench after the holdouts is in one split.
+    kept = splits[splits["split"].isin(["train", "val", "test"])]
+    assert (kept.groupby("bench")["split"].nunique() == 1).all()
+    assert sorted(kept.groupby("bench")["split"].first()) == ["test", "train", "val"]
+
+
+def test_t12_withheld_tool_and_rock_are_only_in_their_own_splits(
+    t12: tuple[Path, pd.DataFrame],
+) -> None:
+    root, splits = t12
+    merged = t12_holes(root).merge(splits, on=["variant_id", "hole_id"])
+    assert set(merged["split"]) == {"train", "val", "test", "ood_tool", "ood_rock"}
+    other_tool = merged["bit_type"] == "X60/S60"
+    in_soft = merged["share"] > T12_SHARE
+    kept = merged["split"].isin(["train", "val", "test"])
+    assert kept.sum() > 0
+    assert not (kept & other_tool).any() and not (kept & in_soft).any()
+    assert other_tool[merged["split"] == "ood_tool"].all()
+    rock = merged["split"] == "ood_rock"
+    assert in_soft[rock].all() and not other_tool[rock].any()
+    assert (merged["split"] == "ood_tool").sum() == other_tool.sum()
+    assert (merged.loc[merged["split"] == "ood_tool", "reason"] == f"tool {T12_TOOL}").all()
+    assert merged.loc[rock, "reason"].str.match(r"unit soft 0\.\d{4}$").all()
+    assert (merged.loc[kept, "reason"] == "").all()
+
+
+def test_t12_the_same_specification_gives_the_same_bundle(
+    t12: tuple[Path, pd.DataFrame], tmp_path: Path
+) -> None:
+    root, _ = t12
+    build_t12(tmp_path / "again")
+    files = sorted(p.relative_to(root) for p in root.rglob("*.csv"))
+    assert len(files) > 6 * 5 and Path("splits.csv") in files
+    for name in files:
+        assert (tmp_path / "again" / name).read_bytes() == (root / name).read_bytes(), name
+    assert (tmp_path / "again" / "bundle.yaml").read_bytes() == (root / "bundle.yaml").read_bytes()
+
+
+def test_t12_grouping_by_hole_keeps_a_hole_together_across_variants(tmp_path: Path) -> None:
+    splits = build_t12(tmp_path / "by_hole", group_by="hole", holdout=[])
+    assert set(splits["split"]) == {"train", "val", "test"}
+    # The same hole of the same bench, drilled with either tool, is in one split.
+    assert (splits.groupby(["bench", "hole_id"])["split"].nunique() == 1).all()
+    assert (splits.groupby("bench")["split"].nunique() > 1).all()
+    counts = splits.drop_duplicates(["bench", "hole_id"])["split"].value_counts()
+    assert counts.to_dict() == {"train": 12, "val": 12, "test": 12}
+    # Another seed shuffles the groups another way.
+    other = build_t12(tmp_path / "other", group_by="hole", holdout=[], seed=5)
+    assert other["split"].tolist() != splits["split"].tolist()

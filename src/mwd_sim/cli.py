@@ -64,6 +64,55 @@ def version() -> None:
 
 
 @app.command()
+def bundle(
+    spec: Annotated[Path, typer.Argument(help="Bundle specification (YAML)", show_default=False)],
+    out: Annotated[Path, typer.Option("--out", help="Output directory of the bundle")],
+) -> None:
+    """Run the variants of a scenario and write the runs with a list of splits."""
+    from pydantic import ValidationError
+
+    from mwd_sim.dataset import bundle as bundles
+
+    try:
+        if not spec.is_file():
+            raise ValueError(f"bundle specification {spec} not found")
+        loaded = bundles.load_spec(spec)
+    except ValidationError as error:
+        lines = [f"{spec}: {error.error_count()} invalid field(s)"]
+        for item in error.errors():
+            location = ".".join(str(part) for part in item["loc"]) or "(bundle)"
+            lines.append(f"  {location}: {item['msg']}")
+        raise _fail("\n".join(lines)) from None
+    except (ValueError, OSError) as error:
+        raise _fail(str(error)) from None
+
+    def progress(done: int, total: int, name: str) -> None:
+        if name:
+            typer.echo(f"  [{done + 1}/{total}] {name}")
+
+    started = time.perf_counter()
+    try:
+        paths = bundles.build(loaded, spec.parent, out, progress)
+    except (ValueError, OSError) as error:
+        raise _fail(str(error)) from None
+    counts = _split_counts(paths["splits"])
+    typer.echo(f"wrote {out}/: bundle.yaml, variants.csv, splits.csv, runs/")
+    typer.echo("holes by split: " + ", ".join(f"{name} {n}" for name, n in counts.items()))
+    typer.echo(f"done in {time.perf_counter() - started:.1f} s")
+
+
+def _split_counts(path: Path) -> dict[str, int]:
+    """Number of holes of each split in a ``splits.csv``, in the order of the file."""
+    import csv
+
+    counts: dict[str, int] = {}
+    with path.open(encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            counts[row["split"]] = counts.get(row["split"], 0) + 1
+    return counts
+
+
+@app.command()
 def run(
     scenario: ScenarioArg,
     out: Annotated[Path, typer.Option("--out", help="Output directory")],

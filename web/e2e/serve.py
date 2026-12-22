@@ -8,6 +8,9 @@ Runs (the run id is the name):
   drift_percussive_time  time-domain example, six top-hammer holes
   bench_rotary           quasi-static example, 96 holes
   imported               the imported example log (no truth data)
+
+Scenarios kept in the workspace (they are presets of the scenario screen):
+  small_time             bench_rotary_time with one 3 m hole, quick to run
 """
 
 from __future__ import annotations
@@ -17,13 +20,14 @@ import shutil
 from pathlib import Path
 
 import uvicorn
+import yaml
 
 from mwd_sim.api.app import create_app
 from mwd_sim.config import load_scenario
 from mwd_sim.contract.importer import import_csv, load_mapping
 from mwd_sim.contract.writer import write_run
 from mwd_sim.engine import run_scenario
-from mwd_sim.store import Workspace
+from mwd_sim.store import Workspace, dump_yaml
 
 WEB = Path(__file__).resolve().parents[1]
 REPO = WEB.parent
@@ -41,6 +45,10 @@ def build(root: Path) -> Workspace:
     import_csv(
         example / "vendor_log.csv", load_mapping(example / "mapping.yaml"), ws.runs_dir / "imported"
     )
+    small = yaml.safe_load((REPO / "scenarios" / "bench_rotary_time.yaml").read_text("utf-8"))
+    small["name"] = "small_time"
+    small["pattern"] |= {"cols": 1, "hole_length_m": 3.0}
+    ws.save_scenario("small_time", dump_yaml(small))
     return ws
 
 

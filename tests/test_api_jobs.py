@@ -95,6 +95,49 @@ def test_a_valid_scenario_comes_back_filled_in(client: TestClient) -> None:
     assert rows["control.feed_pressure_bar"]["low"] < rows["control.feed_pressure_bar"]["high"]
 
 
+def test_validate_takes_a_mapping_and_gives_both_forms(client: TestClient) -> None:
+    # From text: the mapping as read (no defaults) comes back with the text.
+    result = validate(client, BENCH)
+    assert result["yaml"] == BENCH
+    raw = result["raw"]
+    assert raw == yaml.safe_load(BENCH)
+    assert "max_hole_time_s" not in raw["engine"]  # defaults are in "scenario" only
+    assert result["scenario"]["engine"]["max_hole_time_s"] > 0
+
+    # From the mapping (what a form edits): written as YAML with the keys in order.
+    raw["pattern"]["cols"] = 3
+    response = client.post("/api/scenarios/validate", json={"scenario": raw})
+    assert response.status_code == 200
+    again = response.json()
+    assert again["ok"] and again["holes"] == 3
+    assert yaml.safe_load(again["yaml"]) == raw
+    assert list(yaml.safe_load(again["yaml"])["geology"]["units"]) == ["soft", "medium", "hard"]
+    assert again["yaml"].index("schema_version") < again["yaml"].index("geology")
+    assert validate(client, again["yaml"])["scenario"] == again["scenario"]
+
+    # A mapping with a problem: the forms come back with the errors.
+    raw["pattern"]["cols"] = 0
+    bad = client.post("/api/scenarios/validate", json={"scenario": raw}).json()
+    assert not bad["ok"] and bad["raw"]["pattern"]["cols"] == 0
+    assert [item["loc"] for item in bad["errors"]] == ["pattern.bench_grid.cols"]
+
+    # Text that is not YAML has no mapping; either form must be given, not both.
+    broken = validate(client, "name: [unclosed\n")
+    assert broken["raw"] is None and broken["yaml"] == "name: [unclosed\n"
+    for body in ({}, {"yaml": BENCH, "scenario": raw}):
+        response = client.post("/api/scenarios/validate", json=body)
+        assert response.status_code == 422 and detail(response)["code"] == "invalid_request"
+
+
+def test_equipment_lists_the_choices_of_enumerated_fields(client: TestClient) -> None:
+    options = client.get("/api/equipment").json()["options"]
+    assert options["pattern_types"] == ["bench_grid", "face_parallel", "fan", "hole_list"]
+    assert options["feature_types"] == ["fracture_zone", "void", "joint", "thin_layer"]
+    assert options["engine_kinds"] == ["quasi_static", "time_domain"]
+    assert options["unit_classes"] == ["soft", "medium", "hard"]
+    assert options["log_modes"] == ["depth", "time+depth"]
+
+
 @pytest.mark.parametrize(
     ("path", "value", "loc", "words"),
     [

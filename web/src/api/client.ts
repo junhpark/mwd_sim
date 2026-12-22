@@ -99,4 +99,15 @@ export const api = {
   run: (runId: string) => get<RunSummary>(`/runs/${encodeURIComponent(runId)}`),
   deleteRun: (runId: string) => del(`/runs/${encodeURIComponent(runId)}`),
   downloadUrl: (runId: string) => apiUrl(`/runs/${encodeURIComponent(runId)}/download`),
+  presets: () => get<Schemas["PresetList"]>("/presets"),
+  preset: (name: string) => get<Schemas["Preset"]>(`/presets/${encodeURIComponent(name)}`),
+  savePreset: (name: string, yaml: string) =>
+    put<Schemas["PresetInfo"]>(`/presets/${encodeURIComponent(name)}`, { yaml }),
+  equipment: () => get<Schemas["EquipmentCatalog"]>("/equipment"),
+  validate: (body: { yaml: string } | { scenario: unknown }) =>
+    post<Schemas["Validation"]>("/scenarios/validate", body),
+  geologyPreview: (yaml: string) =>
+    post<Schemas["GeologyPreview"]>("/scenarios/geology-preview", { yaml }),
+  startRun: (yaml: string, name?: string) => post<Schemas["Job"]>("/runs", { yaml, name }),
+  job: (jobId: string) => get<Schemas["Job"]>(`/jobs/${encodeURIComponent(jobId)}`),
 };

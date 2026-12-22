@@ -454,6 +454,10 @@ export interface paths {
          * Validate
          * @description Check a scenario: problems with their field paths, or the scenario with defaults
          *     filled in, its number of holes and the operating limits of every configuration.
+         *
+         *     The scenario comes as YAML text or as a mapping. The answer carries both forms as
+         *     they were read (``yaml``, ``raw``), so that a form and a text editor can work on
+         *     the same scenario; a mapping is written as YAML with its keys in their order.
          */
         post: operations["validate_api_scenarios_validate_post"];
         delete?: never;
@@ -489,6 +493,18 @@ export interface components {
             offset: number;
             /** Unit */
             unit: string;
+        };
+        /**
+         * CheckBody
+         * @description A scenario as YAML text, or as the mapping that the form edits (one of the two).
+         */
+        CheckBody: {
+            /** Scenario */
+            scenario?: {
+                [key: string]: unknown;
+            } | null;
+            /** Yaml */
+            yaml?: string | null;
         };
         /** Colors */
         Colors: {
@@ -610,6 +626,10 @@ export interface components {
             control_modes: string[];
             /** Methods */
             methods: string[];
+            /** Options */
+            options: {
+                [key: string]: string[];
+            };
             /** Profiles */
             profiles: components["schemas"]["Profile"][];
             /** Tools */
@@ -1186,10 +1206,16 @@ export interface components {
             limits: components["schemas"]["ConfigLimits"][];
             /** Ok */
             ok: boolean;
+            /** Raw */
+            raw?: {
+                [key: string]: unknown;
+            } | null;
             /** Scenario */
             scenario?: {
                 [key: string]: unknown;
             } | null;
+            /** Yaml */
+            yaml?: string | null;
         };
     };
     responses: never;
@@ -2803,7 +2829,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ScenarioBody"];
+                "application/json": components["schemas"]["CheckBody"];
             };
         };
         responses: {

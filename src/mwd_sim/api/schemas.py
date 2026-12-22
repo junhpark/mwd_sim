@@ -357,6 +357,7 @@ class EquipmentCatalog(_Model):
     tools: list[Tool]
     methods: list[str]
     control_modes: list[str]
+    options: dict[str, list[str]]  # choices of the other enumerated scenario fields
 
 
 class SettingLimit(_Model):
@@ -389,6 +390,8 @@ class Validation(_Model):
     scenario: dict[str, Any] | None = None
     holes: int | None = None
     limits: list[ConfigLimits]
+    yaml: str | None = None  # the scenario as text: as given, or written from the mapping
+    raw: dict[str, Any] | None = None  # the scenario as read, without defaults
 
 
 class GeologyPreview(Geology):

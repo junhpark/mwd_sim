@@ -669,4 +669,41 @@ def equipment_catalog() -> dict[str, Any]:
         "tools": tools,
         "methods": list(get_args(Method)),
         "control_modes": list(get_args(ControlMode)),
+        "options": scenario_options(),
+    }
+
+
+def scenario_options() -> dict[str, list[str]]:
+    """Choices of the enumerated fields of a scenario, read from its models."""
+    from typing import get_args
+
+    from mwd_sim import config
+
+    def choices(model: Any, field: str) -> list[str]:
+        return [str(v) for v in get_args(model.model_fields[field].annotation)]
+
+    return {
+        "unit_classes": choices(config.UnitConfig, "rock_class"),
+        "feature_types": [
+            choices(model, "type")[0]
+            for model in (
+                config.FractureZoneConfig,
+                config.VoidConfig,
+                config.JointConfig,
+                config.ThinLayerConfig,
+            )
+        ],
+        "pattern_types": [
+            choices(model, "type")[0]
+            for model in (
+                config.BenchGridPattern,
+                config.FaceParallelPattern,
+                config.FanPattern,
+                config.HoleListPattern,
+            )
+        ],
+        "assignments": [str(v) for v in get_args(config.Assignment)],
+        "engine_kinds": choices(config.EngineConfig, "kind"),
+        "log_modes": choices(config.LoggerEntry, "log_mode"),
+        "interaction_models": choices(config.InteractionConfig, "model"),
     }

@@ -24,7 +24,7 @@ from mwd_sim.api.errors import ApiError
 from mwd_sim.api.jobs import Jobs, Report
 from mwd_sim.config import GeologyConfig, Scenario, Seeds
 from mwd_sim.report import view
-from mwd_sim.store import Workspace, slug
+from mwd_sim.store import Workspace, dump_yaml, slug
 from mwd_sim.validation import (
     MAX_SCENARIO_BYTES,
     ScenarioCheck,
@@ -50,6 +50,13 @@ class _Body(BaseModel):
 
 class ScenarioBody(_Body):
     yaml: YamlText
+
+
+class CheckBody(_Body):
+    """A scenario as YAML text, or as the mapping that the form edits (one of the two)."""
+
+    yaml: YamlText | None = None
+    scenario: dict[str, Any] | None = None
 
 
 class RunBody(_Body):
@@ -113,24 +120,38 @@ def equipment() -> Response:
 
 
 @router.post("/scenarios/validate", response_model=schemas.Validation, tags=["scenarios"])
-def validate(body: ScenarioBody) -> Response:
+def validate(body: CheckBody) -> Response:
     """Check a scenario: problems with their field paths, or the scenario with defaults
-    filled in, its number of holes and the operating limits of every configuration."""
-    check = check_scenario(body.yaml)
-    if not check.ok:
-        return fast_json(
-            {"ok": False, "errors": check.errors, "scenario": None, "holes": None, "limits": []}
-        )
-    assert check.cfg is not None and check.holes is not None and check.rigs is not None
-    return fast_json(
-        {
-            "ok": True,
-            "errors": [],
+    filled in, its number of holes and the operating limits of every configuration.
+
+    The scenario comes as YAML text or as a mapping. The answer carries both forms as
+    they were read (``yaml``, ``raw``), so that a form and a text editor can work on
+    the same scenario; a mapping is written as YAML with its keys in their order."""
+    if (body.yaml is None) == (body.scenario is None):
+        raise ApiError(422, "invalid_request", "give either 'yaml' or 'scenario'")
+    text = body.yaml if body.yaml is not None else dump_yaml(body.scenario)
+    try:
+        raw = parse_yaml(text)
+    except ValueError:
+        raw = None  # check_scenario reports why
+    check = check_scenario(text)
+    answer: dict[str, Any] = {
+        "ok": check.ok,
+        "errors": check.errors,
+        "scenario": None,
+        "holes": None,
+        "limits": [],
+        "yaml": text,
+        "raw": raw,
+    }
+    if check.ok:
+        assert check.cfg is not None and check.holes is not None and check.rigs is not None
+        answer |= {
             "scenario": check.cfg.to_dict(),
             "holes": len(check.holes),
             "limits": [config_limits(rig) for rig in check.rigs],
         }
-    )
+    return fast_json(answer)
 
 
 # ---------------------------------------------------------------- rock preview

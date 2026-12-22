@@ -186,7 +186,9 @@ src/mwd_sim/
 │  ├─ tracks.py             #    트랙의 순서, 색, 단위, 표시 계수
 │  ├─ view.py               #    공별 깊이 로그·시간 로그·사건·구간 상세·궤적·암반 단면
 │  ├─ kpi.py                #    운전 지표(굴진, 시간 구성, 생산성, 에너지, 개입 횟수)
-│  └─ compare.py            #    전략 비교: 변형 적용(점으로 이은 경로), 변형별 지표
+│  ├─ compare.py            #    전략 비교: 변형 적용(점으로 이은 경로), 변형별 지표
+│  ├─ site.py               #    5: 현장과 장비의 형상 설명(3차원 장면용)
+│  └─ console.py            #    5: 계기의 구성(범위, 한계 띠)
 ├─ dataset/bundle.py        # 있음: 묶음 명세, 변형 실행, 분할 목록(T12)
 ├─ store.py                 # 있음: 작업 공간(runs/, scenarios/, compare/), 경로 검사, 실행 목록
 ├─ validation.py            # 있음: 시나리오 검증 결과를 필드별 문제 목록으로
@@ -208,6 +210,7 @@ web/                        # 있음(저장소 최상위): Vite + React + TypeSc
 ├─ src/pages/               #    실행 목록, 보기, 시나리오, 수동 조작, 전략 비교
 ├─ src/tracks/              #    캔버스 로그 트랙(깊이 축, 시간 축, 재생)
 ├─ src/scene/               #    3차원 화면(궤적, 암반 단면)
+├─ src/rig/                 #    5: 장비 모형과 자세(도형으로 조립, 순수 함수)
 ├─ src/scenario/, manual/, compare/   # 폼의 모형, 세션 상태, 비교 구성
 ├─ src/api/                 #    서버 호출과 응답 형(schema.d.ts는 서버에서 생성)
 ├─ src/strings.ts           #    화면의 문구(한국어)는 이 파일 하나에 둔다

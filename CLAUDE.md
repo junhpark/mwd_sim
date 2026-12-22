@@ -14,7 +14,7 @@
 4. `docs/DATA_CONTRACT.md` — 표, 채널 사전, 품질 비트
 5. `docs/EQUIPMENT.md`, `docs/SCENARIOS.md` — 장비 프로파일, 가상 실험
 6. `docs/USER_GUIDE.md` — 설치와 실행, 화면, 시나리오와 장비 설정판 만들기
-7. 단계별 작업 지시서. Phase 4(`docs/PHASE4.md`)까지 끝났다. 다음 단계의 작업 지시서는 아직 없다.
+7. 현재 단계의 작업 지시서(`docs/PHASE5.md`). Phase 4(`docs/PHASE4.md`)까지 끝났다.
 
 `simple_v0` 모형과 스키마 1판(`scenarios/v0/`)의 기준은 `docs/v0/`에 있다.
 

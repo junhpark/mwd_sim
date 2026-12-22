@@ -53,6 +53,19 @@ export const SIZES = {
   },
 };
 
+/**
+ * The size to lay the tracks out in, from the content box of their frame.
+ *
+ * The box can end on a fraction of a pixel (a display scale of 125% or 150%, a width given
+ * in percent). Rounded up, a layout that should just fit is a fraction of a pixel larger
+ * than its frame. That brings scrollbars, which make the frame smaller, the layout follows,
+ * the scrollbars go, and the frame keeps flipping between the two sizes. Rounded down, the
+ * layout never overflows a frame it fits in.
+ */
+export function frameSize(box: { width: number; height: number }): { w: number; h: number } {
+  return { w: Math.floor(box.width), h: Math.floor(box.height) };
+}
+
 function fixedSize(track: Track, axis: Axis): number | null {
   if (axis === "depth") {
     const s = SIZES.depth;

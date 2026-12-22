@@ -15,6 +15,8 @@ async function rate(page: Page): Promise<number> {
 }
 
 async function removeRun(page: Page): Promise<string> {
+  // The viewer has read the run before it is removed.
+  await expect(page.getByTestId("tracks")).toBeVisible();
   const runId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop()!);
   await page.request.delete(`/api/runs/${runId}`);
   return runId;

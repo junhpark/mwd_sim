@@ -1388,3 +1388,165 @@ p {
   flex: 1;
   min-height: 250px;
 }
+
+/* ------------------------------------------------------- strategy comparison */
+
+.compare {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 100%;
+  padding: 8px 12px 10px;
+}
+.compare > .notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+}
+.compare progress {
+  flex: 1;
+  max-width: 360px;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.compare-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 900px;
+  padding: 14px 18px 16px;
+}
+.compare-builder h2,
+.compare-builder p {
+  margin: 0;
+}
+.compare-builder h2 {
+  font-size: 16px;
+}
+.variant-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.variant .change {
+  gap: 6px;
+  margin-top: 4px;
+}
+.change-path {
+  flex: 1 1 340px;
+  font-size: 12.5px;
+}
+.change-value {
+  flex: 0 1 180px;
+}
+.compare-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.compare-panel {
+  padding: 10px 14px 12px;
+  min-width: 0;
+}
+.compare-panel h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.compare-table {
+  white-space: nowrap;
+}
+.compare-table th.num,
+.compare-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.compare-table th {
+  vertical-align: bottom;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.compare-table td.num {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.compare-table td:first-child {
+  max-width: 300px;
+  white-space: normal;
+}
+.variant-cell {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.swatch {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.compare-lower {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.compare-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bar-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.bar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.bar-track {
+  display: block;
+  min-width: 0;
+  border-left: 1px solid var(--line-strong);
+}
+.bar {
+  display: block;
+  height: 18px;
+  border-radius: 0 4px 4px 0;
+}
+.bar-value {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.compare-overlay {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.compare-overlay .legend {
+  gap: 12px;
+}
+.compare-overlay .legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.compare-tracks {
+  display: flex;
+  flex-direction: column;
+  height: 470px;
+}

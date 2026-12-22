@@ -143,7 +143,8 @@ function drawSeries(
 
   ctx.strokeStyle = color;
   // The measured line is the widest: a truth line that lies on it leaves it visible.
-  ctx.lineWidth = series.role === "measured" ? 2.4 : series.role === "bottom" ? 1.8 : 1.1;
+  ctx.lineWidth =
+    series.role === "measured" ? 2.4 : series.role === "bottom" || series.role === "variant" ? 1.8 : 1.1;
   ctx.setLineDash(series.role === "command" ? [5, 3] : []);
   ctx.lineJoin = "round";
   ctx.beginPath();

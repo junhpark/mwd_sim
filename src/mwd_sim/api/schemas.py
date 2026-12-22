@@ -415,6 +415,51 @@ class JobList(_Model):
     jobs: list[Job]
 
 
+class CompareVariant(_Model):
+    name: str
+    changes: dict[str, Any]
+
+
+class CompareExample(_Model):
+    name: str
+    base: str  # a preset
+    note: str
+    variants: list[CompareVariant]
+
+
+class CompareInfo(_Model):
+    compare_id: str
+    name: str
+    created_utc: str | None = None
+    variants: list[str]
+
+
+class CompareList(_Model):
+    comparisons: list[CompareInfo]
+    examples: list[CompareExample]
+
+
+class CompareRow(_Model):
+    name: str
+    changes: dict[str, Any]
+    run_id: str
+    missing: bool  # the run has been removed
+    methods: list[str] | None = None
+    kpi: dict[str, Cell] | None = None
+
+
+class Comparison(_Model):
+    compare_id: str
+    name: str
+    created_utc: str | None = None
+    has_truth: bool
+    yaml: str  # the base scenario
+    metrics: list[Metric]
+    rows: list[CompareRow]
+    holes: list[str]  # the holes that every run has
+    notes: list[str]
+
+
 class SessionInfo(_Model):
     session_id: str
     name: str

@@ -110,6 +110,11 @@ export const api = {
     post<Schemas["GeologyPreview"]>("/scenarios/geology-preview", { yaml }),
   startRun: (yaml: string, name?: string) => post<Schemas["Job"]>("/runs", { yaml, name }),
   job: (jobId: string) => get<Schemas["Job"]>(`/jobs/${encodeURIComponent(jobId)}`),
+  comparisons: () => get<Schemas["CompareList"]>("/compare"),
+  comparison: (compareId: string, truth: boolean) =>
+    get<Schemas["Comparison"]>(`/compare/${encodeURIComponent(compareId)}`, { truth }),
+  startComparison: (yaml: string, variants: Schemas["CompareVariant"][], name?: string) =>
+    post<Schemas["Job"]>("/compare", { yaml, variants, name }),
   openSession: (yaml: string, truth: boolean) =>
     post<Schemas["SessionInfo"]>("/sessions", { yaml, truth }),
 };

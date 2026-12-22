@@ -239,7 +239,11 @@ class Workspace:
             if cached is not None and cached[0] == stamp:
                 self._cache.move_to_end(run_id)
                 return cached[1]
-        data = read_run(path)
+        try:
+            data = read_run(path)
+        except FileNotFoundError:
+            # A file that was listed is gone: the run was removed while it was read.
+            raise NotInStore(f"run '{run_id}' is not in the workspace") from None
         with self._lock:
             self._cache[run_id] = (stamp, data)
             self._cache.move_to_end(run_id)

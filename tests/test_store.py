@@ -204,3 +204,18 @@ def test_the_manifest_holds_the_kind_and_the_commands(tmp_path: Path) -> None:
     write_run(example("drift_percussive_time"), tmp_path / "plain", plots=False)
     plain = json.loads((tmp_path / "plain" / "manifest.json").read_text())
     assert plain["kind"] == "simulated" and "commands" not in plain
+
+
+def test_a_run_that_is_removed_while_it_is_read_is_not_found(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mwd_sim import store
+
+    run_id = add_run(workspace)
+
+    def vanish(path: Path) -> None:
+        raise FileNotFoundError(path / "truth" / "tool_truth.csv")
+
+    monkeypatch.setattr(store, "read_run", vanish)
+    with pytest.raises(NotInStore, match="not in the workspace"):
+        workspace.read(run_id)

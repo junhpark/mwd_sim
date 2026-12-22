@@ -22,7 +22,7 @@ import { bitsPresent, hasBit, type QualityBit } from "./quality";
 import { type Domain, niceDomain } from "./scale";
 
 export type Axis = "depth" | "time";
-export type Role = "measured" | "truth" | "command" | "bottom" | "prediction";
+export type Role = "measured" | "truth" | "command" | "bottom" | "prediction" | "variant";
 
 /** Where the rows of a series lie on the main axis. */
 export type Geometry =
@@ -38,7 +38,7 @@ export interface Series {
   upper?: Float64Array;
   notes?: string[]; // per row: why a prediction was withheld
   model?: string; // model_id of a prediction
-  slot?: number; // colour slot of a prediction
+  slot?: number; // colour slot of a prediction, or of a run among several
 }
 
 export interface CurveTrack {
@@ -409,6 +409,56 @@ export function depthTracks(tables: HoleTables, options: BuildOptions): TrackSet
 
   const range = extent(from, to) ?? [0, 1];
   return { axis: "depth", tracks, extent: [Math.min(0, range[0]), range[1]], rows };
+}
+
+/**
+ * Depth tracks of the same hole in several runs: one line per run in every track, in
+ * the colour slot of the run (strategy comparison).
+ */
+export function overlayTracks(tables: { name: string; columns: Columns }[], meta: Meta): TrackSet {
+  const channels = new Map(meta.channels.map((c) => [c.name, c]));
+  const geometries = tables.map(({ columns }) => {
+    const rows = columns.from_md_m?.length ?? 0;
+    const geometry: Geometry = {
+      kind: "steps",
+      from: numbers(columns.from_md_m, rows),
+      to: numbers(columns.to_md_m, rows),
+      pass: numbers(columns.pass_id, rows),
+    };
+    return { rows, geometry };
+  });
+  const tracks: Track[] = [];
+  for (const spec of meta.tracks.depth) {
+    const unit = unitOf(channels, spec.channel);
+    const series: Series[] = [];
+    tables.forEach(({ name, columns }, slot) => {
+      if (!hasValues(columns[spec.channel])) return;
+      const { rows, geometry } = geometries[slot]!;
+      series.push({
+        role: "variant",
+        name,
+        values: toDisplay(numbers(columns[spec.channel], rows), unit),
+        geometry,
+        slot,
+      });
+    });
+    if (series.length === 0) continue;
+    tracks.push({
+      type: "curve",
+      key: spec.channel,
+      title: titleOf(channels, spec.channel),
+      unit: unit.unit,
+      series,
+      domain: curveDomain(series, false),
+      reversed: false,
+    });
+  }
+  const bounds = geometries
+    .map(({ geometry }) => (geometry.kind === "steps" ? extent(geometry.from, geometry.to) : null))
+    .filter((found): found is [number, number] => found !== null);
+  const low = Math.min(0, ...bounds.map((b) => b[0]));
+  const high = bounds.length ? Math.max(...bounds.map((b) => b[1])) : 1;
+  return { axis: "depth", tracks, extent: [low, high], rows: Math.max(0, ...geometries.map((g) => g.rows)) };
 }
 
 /** Tracks of the time log of a hole: time runs to the right, tracks stacked. */

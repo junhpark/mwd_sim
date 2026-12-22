@@ -5,6 +5,7 @@ import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 
 import { ErrorBar } from "./components/ErrorBar";
 import { Placeholder } from "./components/Placeholder";
+import { Compare } from "./pages/Compare";
 import { Manual } from "./pages/Manual";
 import { Scenario } from "./pages/Scenario";
 import { Runs } from "./pages/Runs";
@@ -98,7 +99,8 @@ export function App() {
             <Route path="/scenario" element={<Scenario />} />
             <Route path="/manual" element={<Manual />} />
             <Route path="/manual/:sessionId" element={<Manual />} />
-            <Route path="/compare" element={<Placeholder title={S.nav.compare} />} />
+            <Route path="/compare" element={<Compare />} />
+            <Route path="/compare/:compareId" element={<Compare />} />
             <Route path="*" element={<Placeholder title={S.common.notFound} text="" />} />
           </Routes>
         </Boundary>

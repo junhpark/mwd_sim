@@ -129,7 +129,7 @@ docs/USER_GUIDE.md
 | `GET /runs/{id}/paths` | 3차원용: 공별 구간 중심 좌표와 고른 채널의 값 |
 | `GET /runs/{id}/geology`, `GET /runs/{id}/geology/{field}.bin` | 격자의 원점·간격·크기·암종 이름과 구조 목록, 필드 하나의 원시 배열(리틀 엔디언, C 순서, `unit_id`와 `is_void`는 uint8, 나머지는 float32) |
 | `GET /runs/{id}/kpi` | 운전 지표(설계 6) |
-| `POST /compare` → `GET /compare/{id}` | 기준 시나리오와 변형 목록을 실행하고 지표를 모은다 |
+| `POST /compare` → `GET /compare/{id}` | 기준 시나리오와 변형 목록을 실행하고 지표를 모은다. `GET /compare`는 지난 비교와 예시 구성의 목록 |
 | `POST /imports` | CSV와 대응표를 올려 실행 디렉터리로 만든다 |
 | `POST /sessions`, `WS /sessions/{id}/ws`, `POST /sessions/{id}/finish` | 수동 조작(설계 5) |
 
@@ -296,7 +296,7 @@ split:
 - [x] 작업 8: 보기 화면 — 3차원 (끝나면 초안 PR)
 - [x] 작업 9: 시나리오 화면
 - [x] 작업 10: 수동 조작 화면
-- [ ] 작업 11: 전략 비교
+- [x] 작업 11: 전략 비교
 - [ ] 작업 12: 실제 로그 가져오기와 재생
 - [ ] 작업 13: 데이터셋 묶음(T12)
 - [ ] 작업 14: 배포, 설명서, 문서
@@ -514,6 +514,15 @@ split:
 - `routes_compare.py`: 기준 시나리오와 변형 목록을 차례로 실행해 지표를 모은다. 전략 비교 화면.
 - 예시로 `scenarios/compare/`에 비교 구성 하나를 둔다(같은 암반에 정피드, 정관입률, 회전압 연동 피드).
 - 테스트: 변형들의 `geology.npz`가 같다. 지표 표의 값이 `report/kpi.py`를 직접 부른 값과 같다. 화면에 변형 수만큼 행이 나온다.
+- 구현하면서 정한 것
+  - `POST /compare`는 `{yaml, variants: [{name, changes}], name}`을 받아 작업(`kind: compare`)으로 돌리고, 작업의 `result_id`가 비교의 id다. 기준(`base`)과 변형을 차례로 실행해 실행마다 작업 공간에 `<비교 이름>-<변형 이름>`으로 넣고, `compare/<id>.json`에 기준 시나리오와 실행 목록을 적는다.
+  - 변형은 1~4개를 받는다(화면은 예시의 2개에서 시작한다). 변형은 `geology`, `pattern`, `seed(s)`, `schema_version`을 바꿀 수 없다(422). 같은 암반, 같은 공, 같은 난수로 뚫어야 비교가 되기 때문이다. 변형이 유효한 시나리오가 아니면 실행하기 전에 `variants.<i>: <필드 경로>`로 알린다.
+  - 지표는 저장하지 않는다. `GET /compare/{id}`가 읽을 때마다 실행에서 `report/kpi.py`로 계산한다(`report/compare.py`의 `table`). 마모는 `truth=1`일 때만 싣는다. 지워진 실행은 `missing`으로 표시한 행이 남는다.
+  - 표에 없던 경로 `GET /compare`를 더했다: 작업 공간의 비교 목록과 예시 구성(`scenarios/compare/*.yaml`, 작업 공간의 `scenarios/compare/`).
+  - 예시 구성 파일은 `name`, `base`(프리셋 이름), `note`, `variants`를 가진다(`scenarios/compare/bench_modes.yaml`: 정피드 기준에 정관입률, 회전압 연동 피드).
+  - 화면: 주소가 `/compare`(구성)와 `/compare/<id>`(결과)다. 변형의 값은 글로 받아 숫자, `true`/`false`, JSON 목록, 그 밖에는 문자열로 읽는다. 지표 표는 실행마다 한 행이고, 막대 그림은 고른 지표 하나를 그린다. 겹쳐 보기는 깊이 로그의 트랙마다 실행별 선을 그린다(트랙 그리기에 역할 `variant`를 더했다).
+  - 실행의 색은 표, 막대, 겹쳐 보기에서 같다(서버 색표의 범주색 3번째부터, 예측과 같은 규칙). 측정값이 여러 개라 "측정은 파랑" 대신 실행별 색을 쓰고 범례를 둔다.
+  - 방식이 다른 실행이 섞이면 에너지가 같은 기준이 아니라는 글을 표 위에 적는다(`notes`).
 
 ### 작업 12. 실제 로그 가져오기와 재생
 

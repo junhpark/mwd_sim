@@ -4,6 +4,53 @@
  */
 
 export interface paths {
+    "/api/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Comparisons
+         * @description The comparisons of the workspace, newest first, and the example comparisons.
+         */
+        get: operations["list_comparisons_api_compare_get"];
+        put?: never;
+        /**
+         * Start Comparison
+         * @description Run the scenario and its variants (the same rock, holes and seeds; a variant
+         *     changes values of the scenario by dotted path). Follow the job with
+         *     ``GET /jobs/{job_id}``; its ``result_id`` is the id of the comparison.
+         */
+        post: operations["start_comparison_api_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compare/{compare_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Comparison
+         * @description The figures of the runs of a comparison, one row per variant (the first is the
+         *     scenario as it is). The wear needs truth data.
+         */
+        get: operations["comparison_api_compare__compare_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/equipment": {
         parameters: {
             query?: never;
@@ -596,6 +643,96 @@ export interface components {
             taken: boolean;
             /** Type */
             type: string;
+        };
+        /** CompareBody */
+        CompareBody: {
+            /** Name */
+            name?: string | null;
+            /** Variants */
+            variants: components["schemas"]["Variant"][];
+            /**
+             * Yaml
+             * @description Scenario as YAML
+             */
+            yaml: string;
+        };
+        /** CompareExample */
+        CompareExample: {
+            /** Base */
+            base: string;
+            /** Name */
+            name: string;
+            /** Note */
+            note: string;
+            /** Variants */
+            variants: components["schemas"]["CompareVariant"][];
+        };
+        /** CompareInfo */
+        CompareInfo: {
+            /** Compare Id */
+            compare_id: string;
+            /** Created Utc */
+            created_utc?: string | null;
+            /** Name */
+            name: string;
+            /** Variants */
+            variants: string[];
+        };
+        /** CompareList */
+        CompareList: {
+            /** Comparisons */
+            comparisons: components["schemas"]["CompareInfo"][];
+            /** Examples */
+            examples: components["schemas"]["CompareExample"][];
+        };
+        /** CompareRow */
+        CompareRow: {
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            };
+            /** Kpi */
+            kpi?: {
+                [key: string]: number | string | boolean | null;
+            } | null;
+            /** Methods */
+            methods?: string[] | null;
+            /** Missing */
+            missing: boolean;
+            /** Name */
+            name: string;
+            /** Run Id */
+            run_id: string;
+        };
+        /** CompareVariant */
+        CompareVariant: {
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+        };
+        /** Comparison */
+        Comparison: {
+            /** Compare Id */
+            compare_id: string;
+            /** Created Utc */
+            created_utc?: string | null;
+            /** Has Truth */
+            has_truth: boolean;
+            /** Holes */
+            holes: string[];
+            /** Metrics */
+            metrics: components["schemas"]["Metric"][];
+            /** Name */
+            name: string;
+            /** Notes */
+            notes: string[];
+            /** Rows */
+            rows: components["schemas"]["CompareRow"][];
+            /** Yaml */
+            yaml: string;
         };
         /** ConfigLimits */
         ConfigLimits: {
@@ -1290,6 +1427,15 @@ export interface components {
             /** Yaml */
             yaml?: string | null;
         };
+        /** Variant */
+        Variant: {
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -1299,6 +1445,210 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_comparisons_api_compare_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareList"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_comparison_api_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompareBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    comparison_api_compare__compare_id__get: {
+        parameters: {
+            query?: {
+                /** @description Send the truth data along (1 or true) */
+                truth?: boolean;
+            };
+            header?: never;
+            path: {
+                compare_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     equipment_api_equipment_get: {
         parameters: {
             query?: never;

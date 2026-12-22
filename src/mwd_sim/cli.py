@@ -190,6 +190,92 @@ def presets(
         typer.echo(f"{path.stem}\t{path}\t{note}".rstrip())
 
 
+def _build_ui(web_dir: Path) -> None:
+    """Build the web UI (``npm ci`` and ``npm run build`` in ``web/``)."""
+    import shutil
+    import subprocess
+
+    npm = shutil.which("npm")
+    if npm is None:
+        raise _fail("--build needs Node.js (npm) on the PATH")
+    if not (web_dir / "package.json").is_file():
+        raise _fail(
+            f"--build: {web_dir} has no package.json (run from a checkout of the repository)"
+        )
+    for args in (["ci"], ["run", "build"]):
+        shown = "npm " + " ".join(args)
+        typer.echo(f"$ {shown}  (in {web_dir})")
+        if subprocess.run([npm, *args], cwd=web_dir, check=False).returncode != 0:
+            raise _fail(f"--build: '{shown}' failed")
+
+
+@app.command()
+def serve(
+    dirs: Annotated[
+        Optional[list[Path]],  # noqa: UP045
+        typer.Argument(help="Run directories, or directories of them, to list read-only"),
+    ] = None,
+    workspace: Annotated[
+        Path, typer.Option("--workspace", help="Workspace directory (runs, scenarios, compare)")
+    ] = Path("workspace"),
+    host: Annotated[str, typer.Option("--host", help="Address to bind to")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", min=1, max=65535)] = 8000,
+    scenarios: Annotated[
+        Optional[Path],  # noqa: UP045
+        typer.Option("--scenarios", help="Directory with preset scenarios"),
+    ] = None,
+    static: Annotated[
+        Optional[Path],  # noqa: UP045
+        typer.Option("--static", help="Directory with the built web UI (default: web/dist)"),
+    ] = None,
+    build: Annotated[
+        bool, typer.Option("--build", help="Build the web UI first if it is not built")
+    ] = False,
+    open_browser: Annotated[
+        bool, typer.Option("--open", help="Open the UI in the browser")
+    ] = False,
+) -> None:
+    """Serve the web UI and its API for a workspace on this computer."""
+    try:
+        import uvicorn
+
+        from mwd_sim.api.app import create_app, default_static_dir
+    except ImportError as error:
+        raise _fail(
+            f"mwd-sim serve needs the web packages ({error.name} is missing). Install them with:\n"
+            '  pip install "mwd-sim[web]"      (from a checkout: pip install -e ".[web]")'
+        ) from error
+    from mwd_sim.store import Workspace
+
+    for path in dirs or []:
+        if not path.is_dir():
+            raise _fail(f"{path}: not a directory")
+    static_dir = static or default_static_dir()
+    if build and not (static_dir / "index.html").is_file():
+        _build_ui(static_dir.parent)
+    preset_dir = _scenario_dir(scenarios)
+    if scenarios is not None and preset_dir is None:
+        raise _fail(f"{scenarios}: not a directory")
+    store = Workspace(
+        workspace,
+        extra=list(dirs or []),
+        scenario_dirs=[preset_dir] if preset_dir else [],
+    )
+    url = f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}/"
+    typer.echo(f"workspace {store.root} ({len(store.list_runs())} runs)")
+    if not (static_dir / "index.html").is_file():
+        typer.echo(f"no web UI in {static_dir}: the API runs alone (build it with --build)")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        typer.echo("warning: the server has no authentication; it is open to whoever reaches it")
+    typer.echo(f"serving on {url}")
+    if open_browser:
+        import threading
+        import webbrowser
+
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    uvicorn.run(create_app(store, static_dir), host=host, port=port, log_level="warning")
+
+
 def _cell(value: float | None, scale: float = 1.0) -> str:
     return "" if value is None else f"{value * scale:.6g}"
 

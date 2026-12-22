@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import type { Meta } from "../api/client";
 import { drawCrosshair, type DrawText, drawTracks, type Scene } from "./draw";
-import { inSpan, type Layout, layoutTracks } from "./layout";
+import { frameSize, inSpan, type Layout, layoutTracks } from "./layout";
 import type { TrackSet } from "./model";
 import { type Domain, invert, panDomain, zoomDomain } from "./scale";
 
@@ -70,9 +70,15 @@ export function TrackView({
   useLayoutEffect(() => {
     const element = frame.current;
     if (!element) return;
-    const measure = () => setSize({ w: element.clientWidth, h: element.clientHeight });
-    measure();
-    const observer = new ResizeObserver(measure);
+    // Not clientWidth and clientHeight: they are whole pixels and may be rounded up
+    // (see frameSize). The observer reports the content box with its fraction, and it
+    // reports once when it starts, before the first paint.
+    const observer = new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1]?.contentRect;
+      if (!box) return;
+      const next = frameSize(box);
+      setSize((size) => (size.w === next.w && size.h === next.h ? size : next));
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);

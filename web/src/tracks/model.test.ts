@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Meta } from "../api/client";
-import { boxAt, inSpan, layoutTracks, SIZES } from "./layout";
+import { boxAt, frameSize, inSpan, layoutTracks, SIZES } from "./layout";
 import {
   type BandTrack,
   type CurveTrack,
@@ -321,6 +321,28 @@ describe("layoutTracks", () => {
     expect(boxAt(layout, 5, 300)).toBeNull();
     expect(inSpan(layout, layout.boxes[1]!.plot.x + 5, 300)).toBe(true);
     expect(inSpan(layout, layout.boxes[1]!.plot.x + 5, 10)).toBe(false);
+  });
+
+  it("fits in a frame whose size ends on a fraction of a pixel", () => {
+    // Frames as a display scale of 125% and 150% gives them. A layout of 1350 px in a
+    // frame of 1349.6 px brings scrollbars, and with them a frame that never settles.
+    const depth = depthTracks(tables, { ...options, truth: true });
+    const time = timeTracks(tables, { ...options, axis: "time", truth: true });
+    for (const box of [
+      { width: 1349.6, height: 1100.4 },
+      { width: 1328.667, height: 1101.167 },
+      { width: 1400, height: 1106.8 },
+    ]) {
+      const size = frameSize(box);
+      expect(size).toEqual({ w: Math.floor(box.width), h: Math.floor(box.height) });
+      for (const layout of [
+        layoutTracks(depth.tracks, "depth", size.w, size.h),
+        layoutTracks(time.tracks, "time", size.w, size.h),
+      ]) {
+        expect(layout.width).toBeLessThanOrEqual(box.width);
+        expect(layout.height).toBeLessThanOrEqual(box.height);
+      }
+    }
   });
 
   it("grows wider than the frame when the tracks do not fit", () => {

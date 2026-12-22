@@ -16,7 +16,7 @@
 
 ```
 <실행 디렉터리>/
-├─ manifest.json        # 패키지 판, 계약 판, 시드, 생성 시각, 파일별 행 수와 해시
+├─ manifest.json        # 패키지 판, 계약 판, 종류(kind), 시드, 생성 시각, 파일별 행 수와 해시
 ├─ scenario.yaml        # 기본값을 채운 실행 시나리오
 ├─ log/                 # 측정 자료
 │  ├─ rig_config.csv    # 장비 설정판 요약
@@ -37,12 +37,16 @@
 │  ├─ survey_truth.csv
 │  ├─ event_truth.csv
 │  └─ tool_truth.csv
+├─ prediction/          # 저장소 밖의 도구가 쓰는 표 (§3.9). 시뮬레이터는 만들지 않는다
+│  └─ <이름>.csv
 └─ plots/               # 그림 (output.plots, --no-plots)
    ├─ section.png       # 단면도 (정답 자료가 있을 때)
    ├─ plan.png          # 평면도
    ├─ hole_<hole_id>.png  # 공별 깊이 로그
    └─ time_<hole_id>.png  # 공별 시간 로그 (sample.csv가 있을 때)
 ```
+
+`manifest.json`의 `kind`는 실행의 종류다: `simulated`(시나리오 실행), `manual`(수동 조작), `imported`(가져온 로그). `kind`가 없는 옛 실행은 정답 자료가 있으면 `simulated`, 없으면 `imported`로 읽는다. 시각으로 준 명령(`operation.commands`)이 있었으면 `commands`에 명령마다 `hole_id`, `t_s`, `type`, 받았는지(`taken`), 버린 이유(`note`)를 적는다.
 
 파일은 UTF-8 CSV다. 부동소수는 유효숫자 6자리로 쓴다. 시간 로그의 `t_s`는 예외로 소수 셋째 자리까지 쓴다(경과 시간이 길어져도 표본 간격이 남아야 한다). 같은 시나리오와 시드는 바이트 단위로 같은 CSV를 만든다.
 
@@ -230,9 +234,22 @@
 
 ### 3.9 `prediction` — 키 `(model_id, hole_id, pass_id, from_md_m, to_md_m, target)`
 
-이 저장소 밖의 도구가 쓰는 표다. 형식만 정의하고, 화면에서 정답과 겹쳐 볼 때 읽는다.
+이 저장소 밖의 도구가 쓰는 표다. 형식만 정의하고, 화면에서 측정값이나 정답과 겹쳐 볼 때 읽는다. 시뮬레이터는 이 표를 만들지 않고 값을 평가하지도 않는다.
 
-`model_id`, `hole_id`, `pass_id`, `from_md_m`, `to_md_m`, `target`, `value`, `lower`, `upper`, `out_of_range`, `withheld_reason`, `input_version`.
+실행 디렉터리의 `prediction/` 아래에 CSV 파일을 몇 개든 둘 수 있다. 읽을 때는 모든 파일의 행을 하나로 합친다.
+
+| 열 | 형 | 내용 |
+|---|---|---|
+| `model_id` | 문자열 | 표를 쓴 도구나 모형의 이름 |
+| `hole_id`, `pass_id`, `from_md_m`, `to_md_m` | | 깊이 구간. `interval`의 구간과 같을 필요는 없다 |
+| `target` | 문자열 | 값의 이름. 측정 채널이나 정답 열의 이름과 같으면 화면이 그 트랙에 겹쳐 그린다 |
+| `value` | 실수 | 값. 보류한 구간은 비운다 |
+| `lower`, `upper` | 실수 | 값의 범위 (선택) |
+| `out_of_range` | 참·거짓 | 입력이 도구가 다루는 범위 밖인지 (선택) |
+| `withheld_reason` | 문자열 | 값을 내지 않은 이유 (선택) |
+| `input_version` | 문자열 | 입력으로 쓴 자료의 판 (선택) |
+
+검사기는 열 이름과 형, 키의 중복, `hole_id`가 `hole` 표에 있는지만 본다.
 
 ## 4. 정답 자료의 표
 
@@ -448,6 +465,7 @@
 | `depth_jump` | 경고 | 시간 로그에서 `md_m`이 한 표본 사이에 갈 수 있는 거리보다 크게 바뀜. 품질 비트 2를 세운다 |
 
 - 행의 순서를 로그의 순번으로 본다. 키가 같은 행은 `duplicate`로만 세고 깊이 검사에서는 건너뛴다.
+- `prediction/`에 표가 있으면 형식만 본다(§3.9): 모르는 열·빠진 필수 열·형 불일치·키 중복은 `schema`, `hole` 표에 없는 `hole_id`는 `reference` 오류다. 값은 보지 않는다.
 - 품질 비트: 1은 `clock_reset`이 난 공의 구간, 2는 `depth_jump` 구간, 8은 앞선 통과가 이미 지난 깊이 안의 구간, 4·16·256·1024는 §6의 규칙이다.
 - 설정판 문서가 없어 센서 범위를 모르면 16을, `new_length_m`이 비어 있으면 4를 판정하지 않고 저장된 값을 둔다.
 - 시간 로그의 깊이 점프는 로거와 같은 규칙으로 판정한다([PHYSICS.md](PHYSICS.md) §11.4). 한 표본의 허용 변화는 `1.5 × 이송 속도 상한 × 표본 주기 + 2 × md_m 분해능`이고, 표본 주기는 공 안 `t_s` 간격의 중앙값이다. 설정판 문서에 이송 속도 상한이 없으면 판정하지 않는다.
@@ -457,7 +475,7 @@
 
 ## 10. 외부 로그 가져오기
 
-`mwd-sim import-csv FILE --mapping MAP.yaml --out DIR`는 현장 CSV의 깊이 로그를 `DIR/log/`(`interval`, `hole`, `rig_config`)와 `manifest.json`으로 바꾼다. 정답 자료는 만들지 않는다.
+`mwd-sim import-csv FILE --mapping MAP.yaml --out DIR`는 현장 CSV의 깊이 로그를 `DIR/log/`(`interval`, `hole`, `rig_config`)와 `manifest.json`으로 바꾼다. 시간 로그도 가져온다(§10.1). 정답 자료는 만들지 않는다.
 예시는 `examples/import/`에 있다.
 
 ```yaml
@@ -481,4 +499,76 @@ hole: {site: example}
 - `hole` 표는 원본에 나온 순서대로 공을 한 줄씩 만든다. `rig_config` 표는 `rig_config`의 값으로 설정판마다 한 줄을 만든다. `log_mode`는 `depth`, 교정 여부는 따로 주지 않으면 거짓이다.
 - 품질 비트는 검사기의 규칙으로 채운다. 여기에 `run_id`가 없으면 64, 교정이 없으면 128을 더한다. 좌표가 없으면 1024가 선다.
 - `contract.importer.write_source_csv`는 같은 대응표를 거꾸로 써서 깊이 로그를 현장 단위 CSV로 내보낸다.
+- 화면의 가져오기 창(`POST /api/imports`)은 같은 대응표를 받는다. 가져온 뒤 검사기를 돌려 결과를 보이고, 오류가 없을 때 작업 공간에 실행으로 넣는다.
 - 실제 현장 자료는 이 저장소 밖에 둔다. 저장소의 예시는 시뮬레이터 출력으로 만든 가상 자료다.
+
+### 10.1 시간 로그
+
+대응표에 `table: sample`을 적으면 원본을 시간 로그로 읽는다. `log/`에 `sample`과, 거기서 만든 깊이 로그 `interval`, 그리고 `hole`, `rig_config`를 쓴다(`examples/import/mapping_time.yaml`).
+
+```yaml
+table: sample
+fixed: {config_id: RIG-A}        # 파일 하나에 설정판 하나. run_id도 여기에 줄 수 있다
+columns:                         # sample 표의 열: 원본 열
+  hole_id: "Hole"
+  t_s: "Time [s]"                # 또는 t_utc: 시각 열
+  md_m: "Depth [m]"              # 표본 시각의 비트 깊이
+  state: "State"                 # 없어도 된다
+  p_feed_A: {source: "Feed pressure [bar]", scale: 1.0e5}
+sample:
+  depth_interval_m: 0.05         # 만들 깊이 로그의 구간 길이
+  valid_hold_s: 1.0              # 마지막 전진 뒤 굴진으로 보는 시간(§3.7)
+  depth_step_limit_m: 0.5        # 없어도 된다. 한 표본에서 이보다 크게 바뀌면 깊이 점프
+  states: {Drilling: DRILL}      # 원본의 상태 말 → 계약의 상태
+rig_config: {method: ROTARY, bit_d_nominal_m: 0.229}
+hole: {plan_theta_deg: 0.0}
+```
+
+- `hole_id`, `fixed.config_id`, `columns.md_m`, 그리고 `columns.t_s`나 `columns.t_utc`가 꼭 있어야 한다. `t_utc`만 있으면 `t_s`는 파일의 첫 시각부터 센 초다. `depth`는 쓰지 않는다.
+- 가져오기가 만드는 열: `seq`(파일 순서대로 1부터), `bottom_m`, 표본의 `rop_m_s`(앞 표본 뒤로 늘어난 `bottom_m` ÷ 지난 시간), `quality`. 이 열은 대응표로 줄 수 없다.
+- `bottom_m`은 `md_m`의 가장 깊은 값을 따라간다. `state`가 있으면 신규 심도가 느는 상태(`COLLAR`, `DRILL`, `LIMIT`, `REAM`)에서만 늘고, 없으면 모든 표본에서 늘 수 있다. `depth_step_limit_m`을 주면 로거의 규칙([PHYSICS.md](PHYSICS.md) §11.4)으로 깊이 점프를 걷어내고 비트 2를 세운다. 주지 않으면 점프를 찾지 않는다.
+- 깊이 로그는 로거의 집계기(식 L1, §3.7)로 만든다. 굴진 시간의 규칙도 같다: 신규 심도가 느는 상태에 있고 마지막 전진 뒤 `valid_hold_s`가 지나지 않은 표본이 굴진 중이다. `state`가 있으면 `POSITION`, `APPROACH`, `END`의 표본은 구간에 넣지 않고, 없으면 첫 전진 앞의 표본을 넣지 않는다. 구간은 계획 길이(`hole.plan_length_m`)까지, 없으면 공저가 든 구간까지 만든다.
+- 표본의 품질 비트는 4(비굴진), 2(깊이 점프), 8(`REENTRY` 상태이거나 뒤 통과가 앞 통과의 깊이 안에 있을 때), 32(`LIMIT`, `ANTI_JAM` 상태)다. 센서 범위를 모르므로 16은 세우지 않는다. 구간에는 여기에 1(시각이 거꾸로 간 공), 64, 128, 256, 1024를 깊이 로그 가져오기와 같은 규칙으로 더한다.
+- 환산 채널은 `rig_config`에 공칭 치수가 있을 때만 만든다. 없으면 비운다.
+  - `wob_N`(식 A1~A4): `feed_area_A_m2`, `feed_area_B_m2`, `feed_ratio`, `feed_eff`, `rod_mass_kg_per_m`, `hole.plan_theta_deg`와 채널 `p_feed_A`, `p_feed_B`. 스트링 길이는 `rod_count`와 `rod_length_m`이 있으면 그 곱, 없으면 `md_m`이다.
+  - `torque_bit_Nm`(식 H1): `rot_disp_m3_per_rev`, `rot_ratio`와 채널 `p_rot_in`, `p_rot_out`.
+  - `volume_new_m3`은 `bit_d_nominal_m`, `se_MPa`(식 S4)는 축일과 회전일(타격식은 타격일도)이 모두 있을 때. 타격일은 만들지 않으므로 `TH`의 `se_MPa`는 빈다.
+  - 설정판 표에는 피드 손실, 벽 마찰, 공회전 토크의 열이 없다. 가져오기는 이 항들을 빼지 않는다. 시뮬레이터가 같은 로그에서 낸 값과 그만큼 다르다.
+  - `calib_wob`, `calib_torque`는 환산을 했는지를 적는다. 치수가 있어도 대응표에 `false`로 적으면 환산하지 않는다.
+- `rig_config`의 `log_mode`는 `time+depth`, `time_rate_hz`는 표본 간격의 중앙값에서, `depth_interval_m`은 `sample`에서 온다. `hole`의 `t_start_s`, `t_end_s`는 그 공의 첫 표본과 끝 표본의 시각이다. 사건 표는 만들지 않는다.
+- `write_source_csv`는 시간 로그의 표본도 대응표를 거꾸로 써서 현장 단위 CSV로 내보낸다.
+
+## 11. 묶음
+
+`mwd-sim bundle SPEC.yaml --out DIR`는 한 시나리오의 변형을 실행해 묶음 하나로 쓴다(`dataset/bundle.py`). 실행 하나하나는 이 문서의 형식 그대로다.
+
+```
+<DIR>/
+├─ bundle.yaml          # 기본값을 채운 명세
+├─ variants.csv         # 변형마다 한 줄
+├─ splits.csv           # (변형, 공)마다 한 줄
+└─ runs/<variant_id>/   # 변형마다 실행 하나 (§2의 디렉터리, 그림 없음)
+```
+
+`variants.csv` — 키 `variant_id`
+
+| 열 | 형 | 내용 |
+|---|---|---|
+| `variant_id` | 문자열 | `g<지질 시드>-o<운전 시드>-s<센서 시드>`에 장비와 기록 변형의 이름을 붙인 것. `runs/` 아래 디렉터리 이름 |
+| `seed_geology`, `seed_operation`, `seed_sensor` | 정수 | 그 변형의 세 시드 |
+| `equipment`, `logging` | 문자열 | 장비 변형과 기록 변형의 이름. 없으면 비운다 |
+
+`splits.csv` — 키 `(variant_id, hole_id)`
+
+| 열 | 형 | 내용 |
+|---|---|---|
+| `variant_id`, `hole_id` | 문자열 | 실행과 공 |
+| `site` | 문자열 | 기준 시나리오의 이름 |
+| `bench` | 문자열 | `g<지질 시드>`. 같은 벤치의 공은 같은 암반에 있다 |
+| `split` | 문자열 | `train`, `val`, `test` 또는 따로 둔 분할의 이름 |
+| `reason` | 문자열 | 따로 둔 이유: `tool <공구 id>`, `unit <암상> <지난 길이의 비율>`. 따로 두지 않았으면 비운다 |
+
+- 한 공은 한 줄이므로 한 공의 구간은 모두 같은 분할에 있다. `group_by: bench`이면 한 벤치의 공 가운데 따로 두지 않은 것이 모두 같은 분할에 있다.
+- `splits.csv`는 정답 자료(`interval_truth`의 `unit_name`)로 만든다. 그래서 측정 자료(`log/`) 안에 두지 않는다.
+- 같은 명세는 바이트 단위로 같은 `splits.csv`, `variants.csv`와 실행의 CSV를 만든다.
+- `mwd-sim check`는 묶음이 아니라 그 안의 실행(`runs/<variant_id>`)에 쓴다.

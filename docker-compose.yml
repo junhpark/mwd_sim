@@ -1,0 +1,13 @@
+# docker compose up   ->  http://localhost:8000/
+# The server has no authentication: the port is published to this computer only.
+services:
+  mwd-sim:
+    build: .
+    image: mwd-sim:local
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - workspace:/workspace      # runs, saved scenarios and comparisons
+
+volumes:
+  workspace:

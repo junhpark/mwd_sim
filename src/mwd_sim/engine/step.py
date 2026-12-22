@@ -302,6 +302,7 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
     # Contact force and advance of the bottom, solved together (eq. A6).
     overlap = x - h
     capped = 0.0
+    blocked = 0.0
     f_held = 0.0
     p_feed_held = p_feed
     if overlap <= 0.0:
@@ -311,6 +312,11 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
         if v_new > v_free:
             v_new = v_free
             capped = 1.0
+            f_held = mass * (v_new - v) / dt
+        elif v_new < 0.0:
+            # The feed cylinder does not give way while it drives forward.
+            v_new = 0.0
+            blocked = 1.0
             f_held = mass * (v_new - v) / dt
     else:
         k_step = stiffness * dt + damping
@@ -326,6 +332,15 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
             rhs = stiffness * overlap + k_step * v_cap
             force = solve_force(kind, c1, c2, c3, c4, gain, 1.0, k_step, rhs, force)
             f_held = force + mass * (v_new - v) / dt
+        elif v_new < 0.0:
+            # The contact spring would push the bit back (after a pause, while the feed
+            # ramps up): the cylinder holds its place and the contact is solved again
+            # at rest, as at the speed limit.
+            v_new = 0.0
+            blocked = 1.0
+            rhs = stiffness * overlap
+            force = solve_force(kind, c1, c2, c3, c4, gain, 1.0, k_step, rhs, force)
+            f_held = force + mass * (v_new - v) / dt
         if force > 0.0:
             rate = rate_m_s(kind, force, c1, c2, c3, c4, gain)
         elif rhs > 0.0:
@@ -337,7 +352,7 @@ def step(s: list[float], u: list[float], r: list[float], c: list[float], o: list
                 rate = limit
         else:
             rate = 0.0
-    if capped:
+    if capped or blocked:
         # The cylinder held less than the supplied pressure (eqs. A1 to A3 inverted).
         f_cyl = (f_held - m_eff * gravity + drag + loss) / ratio_eff
         p_feed_held = (f_cyl + p_return * area_b) / area_a

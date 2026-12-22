@@ -29,6 +29,15 @@ class RunData:
     grid: RockGrid | None = None
     manifest: dict[str, Any] = field(default_factory=dict)
     rig_documents: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Rows of every file below prediction/ (docs/DATA_CONTRACT.md §3.9), or None.
+    prediction: pd.DataFrame | None = None
+
+    @property
+    def kind(self) -> str:
+        """``simulated``, ``manual`` or ``imported``. Runs written before the manifest
+        held it are imported if they have no truth data."""
+        default = "simulated" if self.truth or self.grid is not None else "imported"
+        return str(self.manifest.get("kind", default))
 
 
 def read_table(name: str, path: str | Path) -> pd.DataFrame:
@@ -51,7 +60,9 @@ def read_table(name: str, path: str | Path) -> pd.DataFrame:
         if column is None:
             continue
         if column.dtype == "bool":
-            frame[col_name] = frame[col_name].map(_BOOL).astype(bool)
+            flags = frame[col_name].map(_BOOL)
+            # A blank stays blank where the column allows it.
+            frame[col_name] = flags.astype("boolean" if flags.isna().any() else bool)
         elif column.dtype == "str":
             frame[col_name] = frame[col_name].astype(object).where(frame[col_name].notna(), None)
     return frame
@@ -86,8 +97,12 @@ def read_run(root: str | Path) -> RunData:
     truth: dict[str, pd.DataFrame] = {}
     for name, schema in tables.SCHEMAS.items():
         path = root / schema.file
-        if path.is_file():
+        if schema.side != "prediction" and path.is_file():
             (log if schema.side == "log" else truth)[name] = read_table(name, path)
+    predictions = [
+        read_table("prediction", path)
+        for path in sorted((root / tables.PREDICTION_DIR).glob("*.csv"))
+    ]
     manifest_path = root / "manifest.json"
     manifest = (
         json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
@@ -105,4 +120,5 @@ def read_run(root: str | Path) -> RunData:
         grid=read_geology(geology) if geology.is_file() else None,
         manifest=manifest,
         rig_documents=documents,
+        prediction=pd.concat(predictions, ignore_index=True) if predictions else None,
     )

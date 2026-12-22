@@ -17,7 +17,7 @@ from mwd_sim.measurement.channels import CHANNELS, MEASURED_ORDER, SENSOR_CHANNE
 from mwd_sim.measurement.quality import QFRAC_COLUMNS
 
 DType = Literal["str", "int", "float", "bool"]
-Side = Literal["log", "truth"]
+Side = Literal["log", "truth", "prediction"]
 
 
 @dataclass(frozen=True)
@@ -448,6 +448,30 @@ TOOL_TRUTH = TableSchema(
     ),
 )
 
+# Written by tools outside this repository (docs/DATA_CONTRACT.md §3.9): the format
+# only. Every CSV file below ``prediction/`` holds rows of this table.
+PREDICTION_DIR = "prediction"
+PREDICTION = TableSchema(
+    "prediction",
+    "prediction",
+    f"{PREDICTION_DIR}/*.csv",
+    ("model_id", "hole_id", "pass_id", "from_md_m", "to_md_m", "target"),
+    (
+        _key("model_id"),
+        _key("hole_id"),
+        _key("pass_id", "int"),
+        _key("from_md_m", "float", "m"),
+        _key("to_md_m", "float", "m"),
+        _key("target"),
+        _c("value"),
+        _c("lower", required=False),
+        _c("upper", required=False),
+        _c("out_of_range", "bool", required=False),
+        _c("withheld_reason", "str", required=False),
+        _c("input_version", "str", required=False),
+    ),
+)
+
 SCHEMAS: dict[str, TableSchema] = {
     s.name: s
     for s in (
@@ -465,6 +489,7 @@ SCHEMAS: dict[str, TableSchema] = {
         SAMPLE_TRUTH,
         JOINTS,
         SURVEY_TRUTH,
+        PREDICTION,
     )
 }
 # Tables that only some runs write: the time log, what the time-domain engine adds and

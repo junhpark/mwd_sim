@@ -1,0 +1,14 @@
+# 전략 비교 예시: 같은 암반과 시드에서 제어 모드만 바꿔 뚫는다. 기준은 정피드(피드 힘 일정)이고,
+# 변형은 정관입률과 회전압 연동 피드다. 숫자는 모두 합성 시험용이다.
+name: bench_modes
+base: bench_rotary_time
+note: 정피드, 정관입률, 회전압 연동 피드
+variants:
+  - name: const_rop
+    changes:
+      equipment.0.control.mode: const_rop
+      equipment.0.control.rop_m_per_min: 0.8
+  - name: rot_pressure_feed
+    changes:
+      equipment.0.control.mode: rot_pressure_feed
+      equipment.0.control.rot_pressure_bar: 90

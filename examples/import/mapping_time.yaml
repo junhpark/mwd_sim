@@ -1,0 +1,46 @@
+# Mapping for the virtual time log vendor_time_log.csv (docs/DATA_CONTRACT.md §10).
+# table: sample brings in a time log; the importer makes the depth log from it.
+name: example_time_import
+table: sample
+read:
+  delimiter: ";"
+fixed:
+  config_id: RIG-A                 # one configuration per file
+columns:
+  hole_id: "Hole"
+  t_s: "Time [s]"                  # or t_utc: a column of time stamps
+  md_m: "Depth [m]"                # depth of the bit at the sample
+  state: "State"                   # optional: without it every sample may make new depth
+  rod_count: "Rods"
+  p_feed_A: {source: "Feed pressure [bar]", scale: 1.0e5}
+  p_feed_B: {source: "Feed return [bar]", scale: 1.0e5}
+  p_rot_in: {source: "Rotation pressure [bar]", scale: 1.0e5}
+  p_rot_out: {source: "Rotation return [bar]", scale: 1.0e5}
+  rpm: "Rotation speed [rpm]"
+  # The source is a gauge pressure; the channel air_p is stored as an absolute pressure.
+  air_p: {source: "Air pressure [bar g]", scale: 1.0e5, pressure: gauge}
+sample:
+  depth_interval_m: 0.05           # length of the intervals of the depth log
+  valid_hold_s: 1.0                # still drilling for this long after the last advance
+  states:                          # words of the source for the states of the contract
+    Approach: APPROACH
+    Collaring: COLLAR
+    Drilling: DRILL
+rig_config:
+  method: ROTARY
+  flushing: air
+  # Nominal dimensions (virtual values). With them the importer derives wob_N,
+  # torque_bit_Nm and se_MPa; without them these columns stay blank.
+  bit_d_nominal_m: 0.229
+  feed_area_A_m2: 0.02
+  feed_area_B_m2: 0.012
+  feed_ratio: 0.5
+  feed_eff: 0.9
+  rot_disp_m3_per_rev: 0.00025
+  rot_ratio: 13.4
+  rod_length_m: 10.0
+  rod_mass_kg_per_m: 80.0
+hole:
+  site: example
+  crs: "local ENU, m"
+  plan_theta_deg: 0.0

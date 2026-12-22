@@ -26,54 +26,29 @@ from mwd_sim import units
 from mwd_sim.conventions import tangent
 from mwd_sim.geology.grid import RockGrid
 from mwd_sim.measurement.channels import field_unit
+from mwd_sim.report.tracks import (
+    AXIS,
+    GRID,
+    INK,
+    INK_SECONDARY,
+    NEW_DEPTH_STATES,
+    SEQUENTIAL_STOPS,
+    SERIES,
+    SERIES_2,
+    STATE_DRILL,
+    STATE_NEW_DEPTH,
+    STATE_OTHER,
+    SURFACE,
+    TIME_TRACKS,
+    TRACKS,
+    VOID_FILL,
+)
 
 matplotlib.use("Agg")  # file output only; no display needed
 
-# Ink and chrome.
-INK = "#191919"
-INK_SECONDARY = "#666666"
-GRID = "#e7e7e7"
-AXIS = "#c2c2c2"
-SURFACE = "#ffffff"
-SERIES = "#257de0"
-VOID_FILL = "#c2c2c2"
 # One-hue sequential ramp, light to dark.
-SEQUENTIAL = LinearSegmentedColormap.from_list(
-    "mwd_blue",
-    ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"],
-)
+SEQUENTIAL = LinearSegmentedColormap.from_list("mwd_blue", list(SEQUENTIAL_STOPS))
 RIG_MARKERS = ("o", "s", "^", "D", "v", "P")
-SERIES_2 = "#f47230"  # second categorical slot: the trusted bottom on the depth track
-# Fills of the state band: drilling, other states that make new depth, the rest.
-# The name is written on every segment, so the fill only groups the states.
-STATE_DRILL = "#9dc8f7"
-STATE_NEW_DEPTH = "#cce3fd"
-STATE_OTHER = "#e7e7e7"
-NEW_DEPTH_STATES = ("COLLAR", "LIMIT", "REAM")
-
-# Tracks of a time log, in order: channel, label, command column, truth column.
-TIME_TRACKS: tuple[tuple[str, str, str | None, str | None], ...] = (
-    ("p_feed_A", "Feed pressure", "feed_cmd", None),
-    ("rpm", "Rotation speed", "rpm_cmd", None),
-    ("p_rot_in", "Rotation pressure", None, None),
-    ("p_perc", "Percussion pressure", None, None),
-    ("air_p", "Air pressure", None, None),
-    ("rop_m_s", "Penetration rate", None, "rop_true_m_s"),
-)
-
-# Tracks of a hole log, in order: channel, label, truth column drawn on top of it.
-TRACKS: tuple[tuple[str, str, str | None], ...] = (
-    ("rop_m_s", "Penetration rate", "rop_true_m_s"),
-    ("p_perc", "Percussion pressure", None),
-    ("p_feed_A", "Feed pressure", None),
-    ("p_rot_in", "Rotation pressure", None),
-    ("rpm", "Rotation speed", None),
-    ("p_damp", "Damping pressure", None),
-    ("air_p", "Air pressure", None),
-    ("freq_hz", "Blow frequency", None),
-    ("wob_N", "Bit force", "wob_true_N"),
-    ("torque_bit_Nm", "Bit torque", "torque_bit_true_Nm"),
-)
 
 
 class Run(Protocol):

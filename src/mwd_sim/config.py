@@ -727,8 +727,83 @@ class ActionConfig(_Model):
         return self.config_id in (None, config_id) and self.hole_id in (None, hole_id)
 
 
+COMMAND_TYPES = ("set", "mode", "flush_only", "stop", "reenter", "abort")
+# Fields that each type of command takes besides hole_id, t_s and type.
+_COMMAND_FIELDS: dict[str, tuple[str, ...]] = {
+    "set": ("feed_pressure_bar", "rpm", "percussion_pressure_bar"),
+    "mode": ("mode", "rop_m_per_min", "rot_pressure_bar"),
+    "flush_only": ("duration_s",),
+    "stop": ("duration_s",),
+    "reenter": (),
+    "abort": ("reason",),
+}
+
+
+class CommandConfig(_Model):
+    """One command of the operator at a time on the clock of its hole (docs/PHASE4.md,
+    design 5): what manual control records and what a re-run plays back. ``t_s`` counts
+    from the start of the hole; the command takes effect at the first controller period
+    at or after it. Time-domain engine only.
+
+    - ``set``: new settings of the feed supply pressure, the rotation speed command and
+      the percussion (or supply air) pressure; they replace the planned commands from
+      then on and are cut to the operating limits.
+    - ``mode``: another control mode, with its target where the mode needs one.
+    - ``flush_only``, ``stop``, ``reenter``, ``abort``: as the actions by depth.
+    """
+
+    hole_id: str
+    t_s: NonNegativeFloat
+    type: Literal["set", "mode", "flush_only", "stop", "reenter", "abort"]
+    feed_pressure_bar: PositiveFloat | None = None
+    rpm: PositiveFloat | None = None
+    percussion_pressure_bar: PositiveFloat | None = None
+    mode: Literal["const_feed_force", "const_rop", "const_rpm", "rot_pressure_feed"] | None = None
+    rop_m_per_min: PositiveFloat | None = None
+    rot_pressure_bar: PositiveFloat | None = None
+    duration_s: PositiveFloat | None = None
+    reason: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> CommandConfig:
+        allowed = _COMMAND_FIELDS[self.type]
+        given = [
+            name
+            for names in _COMMAND_FIELDS.values()
+            for name in names
+            if getattr(self, name) is not None
+        ]
+        extra = sorted(set(given) - set(allowed))
+        if extra:
+            raise ValueError(f"a command of type {self.type} does not take {extra}")
+        if self.type == "set" and not given:
+            raise ValueError(f"a command of type set needs one of {list(allowed)}")
+        if self.type == "mode" and self.mode is None:
+            raise ValueError("a command of type mode needs mode")
+        if self.type in ("flush_only", "stop") and self.duration_s is None:
+            raise ValueError(f"a command of type {self.type} needs duration_s")
+        if self.type == "abort" and self.reason not in ABORT_REASONS:
+            raise ValueError(f"reason of an abort must be one of {list(ABORT_REASONS)}")
+        return self
+
+    def values(self) -> dict[str, float]:
+        """The numbers of the command in SI units, by the names that the engine uses."""
+        from mwd_sim import units
+
+        pairs = (
+            ("feed_pressure_pa", self.feed_pressure_bar, units.bar_to_pa),
+            ("omega_rad_s", self.rpm, units.rpm_to_rad_s),
+            ("percussion_pressure_pa", self.percussion_pressure_bar, units.bar_to_pa),
+            ("rop_m_s", self.rop_m_per_min, units.m_per_min_to_m_per_s),
+            ("rot_pressure_pa", self.rot_pressure_bar, units.bar_to_pa),
+            ("duration_s", self.duration_s, float),
+        )
+        return {name: float(convert(value)) for name, value, convert in pairs if value is not None}
+
+
 class OperationConfig(_Model):
     actions: list[ActionConfig] = []
+    commands: list[CommandConfig] = []
 
 
 class EffectsConfig(_Model):
@@ -1403,6 +1478,8 @@ class Scenario(_Model):
                 found.append(f"effects.injections[{i}] (type {injection.type})")
         for i, action in enumerate(self.operation.actions):
             found.append(f"operation.actions[{i}] (type {action.type})")
+        for i, command in enumerate(self.operation.commands):
+            found.append(f"operation.commands[{i}] (type {command.type})")
         for i, feature in enumerate(self.geology.features):
             if feature.type in ANALYTIC_FEATURES:
                 found.append(f"geology.features[{i}] (type {feature.type})")

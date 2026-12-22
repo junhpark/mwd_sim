@@ -9,14 +9,14 @@ A forward simulator that generates Measurement-While-Drilling logs (penetration 
 
 엔진이 둘 있습니다. 준정적 엔진은 심도 방향으로 계산해 공 수백 개의 깊이 로그를 빠르게 만들고, 시간 영역 엔진(Phase 3)은 상태기계, 제어 모드, 구동, 암분, 센서와 로거를 시간 순서로 계산해 시간 로그와 깊이 로그를 함께 만듭니다.
 시나리오 YAML 하나로 가상 암반과 천공 로그를 만들어 계약 형식의 CSV와 그림으로 내보내고, 검사기로 확인합니다.
-다음 단계에서 웹 화면을 올립니다.
+웹 화면(Phase 4)에서는 실행을 깊이 축과 시간 축으로 보고, 시나리오를 고쳐 실행하고, 공을 직접 뚫어 보고, 같은 암반에서 운전 전략을 비교합니다.
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | Phase 1 | 준정적 엔진과 CLI | 완료 |
 | Phase 2 | 기반 정렬: 규약, 장비 프로파일, 데이터 계약, `kit_v1` 모형 | 완료 |
 | Phase 3 | 시간 영역 엔진: 상태기계, 제어, 구동, 암분, 센서와 로거 | 완료 |
-| Phase 4 | 화면과 활용: 웹 시뮬레이터, 전략 비교, 데이터셋 묶음 | 준비 완료, 구현 전 |
+| Phase 4 | 화면과 활용: 웹 시뮬레이터, 전략 비교, 데이터셋 묶음 | 완료 |
 
 ## 입력과 출력
 
@@ -36,7 +36,47 @@ A forward simulator that generates Measurement-While-Drilling logs (penetration 
 천공 로그에서 암반 물성을 추정하는 방법은 이 저장소의 범위가 아닙니다.
 지질, 운전 조건, 제원표에 없는 기구 치수와 효율은 모두 가상값이거나 가정값입니다.
 
-## 시작하기
+## 화면으로 시작하기
+
+Docker가 있으면 명령 하나로 뜹니다. 브라우저에서 <http://localhost:8000/>을 엽니다.
+
+```bash
+docker compose up
+```
+
+파이썬으로 띄우려면(화면을 빌드할 Node.js 22가 필요합니다):
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[web]"
+mwd-sim serve --build --examples --open
+```
+
+처음 뜰 때 예시 시나리오 넷을 실행해 두므로 실행 목록에서 바로 열어 볼 수 있습니다.
+서버는 자기 컴퓨터에서 혼자 쓰는 도구입니다. 주소는 `127.0.0.1`이고 인증은 없습니다.
+화면별 사용법, 시나리오와 장비 설정판을 만드는 법은 [사용 설명서](docs/USER_GUIDE.md)에 있습니다.
+
+보기 화면입니다. 왼쪽은 공의 궤적과 암반 단면, 오른쪽은 고른 공의 깊이 로그입니다. 점선은 명령, 파란 선은 측정값, 검은 선은 정답입니다. 정답을 끄면 서버가 정답을 보내지 않습니다.
+
+![보기 화면: 깊이 로그와 3차원](docs/images/ui_viewer_depth.png)
+
+축을 시간으로 바꾸면 사건, 운전 상태, 깊이, 채널별 곡선이 나오고 재생할 수 있습니다. 현장 장비의 로그도 대응표로 가져와 같은 화면에서 봅니다.
+
+![보기 화면: 시간 로그](docs/images/ui_viewer_time.png)
+
+시나리오 화면입니다. 프리셋에서 시작해 지질, 장비와 제어, 패턴을 고치면 서버가 검증하고 암반을 미리 보여 줍니다.
+
+![시나리오 화면](docs/images/ui_scenario.png)
+
+수동 조작 화면입니다. 시간 영역 엔진의 공을 직접 뚫습니다. 준 명령은 실행의 시나리오에 남아, 다시 실행하면 같은 로그가 나옵니다.
+
+![수동 조작 화면](docs/images/ui_manual.png)
+
+전략 비교 화면입니다. 같은 암반과 시드에서 제어 모드나 설정값만 바꾼 변형의 운전 지표를 나란히 놓습니다.
+
+![전략 비교 화면](docs/images/ui_compare.png)
+
+## 명령 줄로 시작하기
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -55,6 +95,8 @@ mwd-sim check out/bench_rotary                                          # 데이
 mwd-sim run scenarios/drift_percussive_time.yaml --out out/drift_time   # 시간 영역: 탑해머 붐 하나, 4 m 공 6개
 mwd-sim run scenarios/bench_rotary_time.yaml --out out/bench_time       # 시간 영역: 회전식 15 m 공 2개, 파이프 연결과 공동
 mwd-sim equipment --scenario scenarios/bench_rotary.yaml                # 설정판별 운전 한계와 출처
+mwd-sim bundle scenarios/bundles/T12_holdout.yaml --out out/T12         # 데이터셋 묶음: 변형 6개와 분할 목록
+mwd-sim serve out/                                                      # 위에서 만든 실행을 화면으로 본다
 ```
 
 엔진은 시나리오의 `engine.kind`(`quasi_static` 또는 `time_domain`)로 고릅니다.
@@ -96,7 +138,9 @@ result.log.get("sample") # 시간 로그 (시간 영역 엔진에서만)
 
 - `scenarios/experiments/`: 원인을 하나씩 바꾸는 [가상 실험](docs/SCENARIOS.md) T01~T11. 준정적 엔진의 실험과 시간 영역 엔진의 실험이 함께 있습니다
 - `scenarios/v0/`: Phase 1 형식(스키마 1판)의 같은 두 예시. `simple_v0` 모형으로 실행되고 회귀 시험에 씁니다.
-- `examples/import/`: 현장 단위의 CSV를 계약 형식으로 가져오는 예시(`mwd-sim import-csv`)
+- `scenarios/compare/`: 전략 비교의 예시 구성(같은 암반에서 제어 모드만 바꾼 변형)
+- `scenarios/bundles/`: 데이터셋 묶음의 명세(T12: 공구와 암상을 따로 둔 분할)
+- `examples/import/`: 현장 단위의 CSV(깊이 로그, 시간 로그)를 계약 형식으로 가져오는 예시(`mwd-sim import-csv`, 화면의 "로그 가져오기")
 
 ## 출력 예시
 
@@ -128,6 +172,7 @@ result.log.get("sample") # 시간 로그 (시간 영역 엔진에서만)
 
 ## 문서
 
+- [사용 설명서](docs/USER_GUIDE.md): 설치와 실행, 화면, 시나리오·지질·장비 설정판 만들기, 로그 가져오기, 묶음
 - [아키텍처](docs/ARCHITECTURE.md): 범위, 계층, 엔진, 패키지 구조
 - [물리 모형](docs/PHYSICS.md): 식, 단위, 기준 계산값, 가정 목록
 - [데이터 계약](docs/DATA_CONTRACT.md): 측정 자료와 정답 자료의 표, 채널 사전, 품질 비트

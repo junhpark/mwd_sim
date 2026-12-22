@@ -1,0 +1,26 @@
+# T12: 학습 묶음에 없는 공구와 암상 (docs/SCENARIOS.md §2).
+# 작은 벤치(공 12개)를 지질 시드 셋 × 공구 둘로 실행하고 분할 목록을 쓴다.
+# 공구 X60/S60으로 뚫은 공과, 연암(soft)을 길이의 5% 넘게 지난 공은 따로 둔다.
+#   mwd-sim bundle scenarios/bundles/T12_holdout.yaml --out out/T12_holdout
+name: T12_holdout
+base: ../bench_rotary.yaml
+patch:
+  pattern.rows: 2
+  pattern.cols: 6
+variants:
+  seeds:
+    geology: [11, 12, 13]         # 벤치 셋
+  equipment:
+    - label: tool_a
+      patch: {}                   # 기준 시나리오의 공구(X30/S30)
+    - label: tool_b
+      patch:
+        equipment.0.tool.id: RR_200-229_X60S60
+        equipment.1.tool.id: RR_200-229_X60S60
+split:
+  group_by: bench
+  fractions: {train: 0.34, val: 0.33, test: 0.33}   # 벤치 셋을 하나씩
+  holdout:
+    - {name: ood_tool, by: tool, values: [RR_200-229_X60S60]}
+    - {name: ood_rock, by: unit, values: [soft], min_fraction: 0.05}
+  seed: 0

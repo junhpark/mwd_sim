@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from importlib import resources
+from math import inf
 from typing import Any, Literal
 
 import numpy as np
@@ -33,6 +34,7 @@ from mwd_sim.equipment.profiles import (
 )
 from mwd_sim.equipment.tools import TOOL_KIND, ToolSpec, air_table, get_tool
 from mwd_sim.interaction.energy import area_m2
+from mwd_sim.mechanics import axial
 
 ASSUMED_SOURCE = "assumed default"
 SCENARIO_ASSUMED_SOURCE = "scenario (assumed)"
@@ -504,6 +506,52 @@ def nominal_feed_force_n(feed: FeedMechanism, supply_pressure_pa: float) -> floa
     return feed.ratio * feed.efficiency * cylinder - feed.loss_n
 
 
+SETTINGS: tuple[str, ...] = ("feed_pressure_pa", "omega_rad_s", "percussion_pressure_pa")
+
+
+def setting_window(rig: RigConfig) -> dict[str, tuple[float, float]]:
+    """Bounds of the settings that an operator changes while drilling (docs/PHASE4.md,
+    design 5), in SI units: the feed supply pressure, the rotation speed command and,
+    for a percussive method, the percussion (or supply air) pressure.
+
+    The feed bounds are the feed force limits as supply pressures of the nominal
+    mechanism (eqs. A1, A2 inverted). A side without a limit is 0 or infinite.
+    """
+    limits, feed = rig.limits, rig.nominal.feed
+
+    def feed_pa(bound: Bound | None, default: float) -> float:
+        if bound is None:
+            return default
+        cylinder = axial.cylinder_force_for_feed_n(
+            bound.value, feed.ratio, feed.efficiency, feed.loss_n
+        )
+        return float(
+            axial.supply_pressure_pa(
+                cylinder, feed.return_pressure_pa, feed.area_a_m2, feed.area_b_m2
+            )
+        )
+
+    def value(bound: Bound | None, default: float) -> float:
+        return default if bound is None else bound.value
+
+    window = {
+        "feed_pressure_pa": (
+            feed_pa(limits.feed_force_min_n, 0.0),
+            feed_pa(limits.feed_force_max_n, inf),
+        ),
+        "omega_rad_s": (
+            value(limits.rot_speed_min_rad_s, 0.0),
+            value(limits.rot_speed_max_rad_s, inf),
+        ),
+    }
+    if rig.method != "ROTARY":
+        window["percussion_pressure_pa"] = (
+            value(limits.impact_pressure_min_pa, 0.0),
+            value(limits.impact_pressure_max_pa, inf),
+        )
+    return window
+
+
 def resolve_rig_config(
     entry: EquipmentEntry,
     model: Literal["kit_v1", "simple_v0"] = "kit_v1",
@@ -515,8 +563,14 @@ def resolve_rig_config(
     Raises ``EquipmentError`` naming the violated limit and its source.
     """
     method = entry.method
-    profile = get_profile(entry.profile, method) if entry.profile is not None else None
-    tool = get_tool(entry.tool.id) if entry.tool.id is not None else None
+    try:
+        profile = get_profile(entry.profile, method) if entry.profile is not None else None
+    except ValueError as error:
+        raise EquipmentError(f"profile: {error}") from error
+    try:
+        tool = get_tool(entry.tool.id) if entry.tool.id is not None else None
+    except ValueError as error:
+        raise EquipmentError(f"tool.id: {error}") from error
     if tool is not None and tool.kind != TOOL_KIND[method]:
         raise EquipmentError(
             f"tool.id: '{tool.tool_id}' is a {tool.kind}, which does not fit method {method}"
@@ -625,8 +679,13 @@ def resolve_rig_config(
 
     # A legacy percussive model takes the feed as a pressure only; there is no force to check.
     legacy_percussive = model == "simple_v0" and method != "ROTARY"
+    feed_field = "feed_force_kn" if c.feed_force_kn is not None else "feed_pressure_bar"
     _check_window(
-        "control: feed force", "kN", None if legacy_percussive else feed_force, feed_min, feed_max
+        f"control.{feed_field}: feed force",
+        "kN",
+        None if legacy_percussive else feed_force,
+        feed_min,
+        feed_max,
     )
     _check_window(
         "control.rpm: rotation speed", "rpm", control.get("rot_speed_rad_s"), speed_min, speed_max

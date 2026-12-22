@@ -1,9 +1,10 @@
-// The list of runs of the workspace: open, download, remove.
+// The list of runs of the workspace: open, download, remove, bring in a site log.
 
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api, type RunInfo } from "../api/client";
+import { ImportDialog } from "../components/ImportDialog";
 import { formatTime } from "../format";
 import { reportError } from "../state/errors";
 import { S } from "../strings";
@@ -55,6 +56,7 @@ function RemoveButton({ run, onRemoved }: { run: RunInfo; onRemoved: () => void 
 
 export function Runs() {
   const [runs, setRuns] = useState<RunInfo[] | null>(null);
+  const [importing, setImporting] = useState(false);
   const navigate = useNavigate();
 
   const load = useCallback(() => {
@@ -78,11 +80,15 @@ export function Runs() {
         </div>
         <div className="page-actions">
           <span className="muted small">{runs ? S.runs.count(runs.length) : ""}</span>
+          <button className="btn" data-testid="import-open" onClick={() => setImporting(true)}>
+            {S.imports.open}
+          </button>
           <Link className="btn btn-primary" to="/scenario">
             {S.runs.newScenario}
           </Link>
         </div>
       </div>
+      {importing && <ImportDialog onClose={() => setImporting(false)} onImported={load} />}
       {runs === null ? (
         <p className="muted">{S.common.loading}</p>
       ) : runs.length === 0 ? (

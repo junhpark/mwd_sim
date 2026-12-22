@@ -473,10 +473,33 @@ class SessionDone(_Model):
 
 # The descriptions are given here: the default ones are the status phrases of the
 # Python version, and the OpenAPI document must not depend on it.
+class ImportFinding(_Model):
+    """One finding of the checker (``contract/check.py``)."""
+
+    check: str
+    severity: str  # error, warning
+    table: str
+    count: int
+    message: str
+    hole_id: str | None = None
+
+
+class ImportResult(_Model):
+    """What an import made and what the checker says about it. ``run_id`` is null if
+    the run was not kept."""
+
+    ok: bool
+    run_id: str | None = None
+    table: str  # interval, sample
+    rows: dict[str, int]
+    findings: list[ImportFinding]
+
+
 ERRORS: dict[int | str, dict[str, Any]] = {
     400: {"model": ErrorBody, "description": "Bad request"},
     403: {"model": ErrorBody, "description": "Not allowed"},
     404: {"model": ErrorBody, "description": "Not found"},
     409: {"model": ErrorBody, "description": "Conflict"},
+    413: {"model": ErrorBody, "description": "Too large"},
     422: {"model": ErrorBody, "description": "Not valid"},
 }

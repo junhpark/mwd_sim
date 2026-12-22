@@ -13,6 +13,7 @@ from mwd_sim import __version__
 from mwd_sim.api import (
     errors,
     routes_compare,
+    routes_imports,
     routes_meta,
     routes_runs,
     routes_scenarios,
@@ -68,6 +69,7 @@ def create_app(workspace: Workspace | str | Path, static_dir: str | Path | None 
         routes_scenarios,
         routes_sessions,
         routes_compare,
+        routes_imports,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
 

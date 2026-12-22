@@ -475,7 +475,7 @@
 
 ## 10. 외부 로그 가져오기
 
-`mwd-sim import-csv FILE --mapping MAP.yaml --out DIR`는 현장 CSV의 깊이 로그를 `DIR/log/`(`interval`, `hole`, `rig_config`)와 `manifest.json`으로 바꾼다. 정답 자료는 만들지 않는다.
+`mwd-sim import-csv FILE --mapping MAP.yaml --out DIR`는 현장 CSV의 깊이 로그를 `DIR/log/`(`interval`, `hole`, `rig_config`)와 `manifest.json`으로 바꾼다. 시간 로그도 가져온다(§10.1). 정답 자료는 만들지 않는다.
 예시는 `examples/import/`에 있다.
 
 ```yaml
@@ -499,4 +499,41 @@ hole: {site: example}
 - `hole` 표는 원본에 나온 순서대로 공을 한 줄씩 만든다. `rig_config` 표는 `rig_config`의 값으로 설정판마다 한 줄을 만든다. `log_mode`는 `depth`, 교정 여부는 따로 주지 않으면 거짓이다.
 - 품질 비트는 검사기의 규칙으로 채운다. 여기에 `run_id`가 없으면 64, 교정이 없으면 128을 더한다. 좌표가 없으면 1024가 선다.
 - `contract.importer.write_source_csv`는 같은 대응표를 거꾸로 써서 깊이 로그를 현장 단위 CSV로 내보낸다.
+- 화면의 가져오기 창(`POST /api/imports`)은 같은 대응표를 받는다. 가져온 뒤 검사기를 돌려 결과를 보이고, 오류가 없을 때 작업 공간에 실행으로 넣는다.
 - 실제 현장 자료는 이 저장소 밖에 둔다. 저장소의 예시는 시뮬레이터 출력으로 만든 가상 자료다.
+
+### 10.1 시간 로그
+
+대응표에 `table: sample`을 적으면 원본을 시간 로그로 읽는다. `log/`에 `sample`과, 거기서 만든 깊이 로그 `interval`, 그리고 `hole`, `rig_config`를 쓴다(`examples/import/mapping_time.yaml`).
+
+```yaml
+table: sample
+fixed: {config_id: RIG-A}        # 파일 하나에 설정판 하나. run_id도 여기에 줄 수 있다
+columns:                         # sample 표의 열: 원본 열
+  hole_id: "Hole"
+  t_s: "Time [s]"                # 또는 t_utc: 시각 열
+  md_m: "Depth [m]"              # 표본 시각의 비트 깊이
+  state: "State"                 # 없어도 된다
+  p_feed_A: {source: "Feed pressure [bar]", scale: 1.0e5}
+sample:
+  depth_interval_m: 0.05         # 만들 깊이 로그의 구간 길이
+  valid_hold_s: 1.0              # 마지막 전진 뒤 굴진으로 보는 시간(§3.7)
+  depth_step_limit_m: 0.5        # 없어도 된다. 한 표본에서 이보다 크게 바뀌면 깊이 점프
+  states: {Drilling: DRILL}      # 원본의 상태 말 → 계약의 상태
+rig_config: {method: ROTARY, bit_d_nominal_m: 0.229}
+hole: {plan_theta_deg: 0.0}
+```
+
+- `hole_id`, `fixed.config_id`, `columns.md_m`, 그리고 `columns.t_s`나 `columns.t_utc`가 꼭 있어야 한다. `t_utc`만 있으면 `t_s`는 파일의 첫 시각부터 센 초다. `depth`는 쓰지 않는다.
+- 가져오기가 만드는 열: `seq`(파일 순서대로 1부터), `bottom_m`, 표본의 `rop_m_s`(앞 표본 뒤로 늘어난 `bottom_m` ÷ 지난 시간), `quality`. 이 열은 대응표로 줄 수 없다.
+- `bottom_m`은 `md_m`의 가장 깊은 값을 따라간다. `state`가 있으면 신규 심도가 느는 상태(`COLLAR`, `DRILL`, `LIMIT`, `REAM`)에서만 늘고, 없으면 모든 표본에서 늘 수 있다. `depth_step_limit_m`을 주면 로거의 규칙([PHYSICS.md](PHYSICS.md) §11.4)으로 깊이 점프를 걷어내고 비트 2를 세운다. 주지 않으면 점프를 찾지 않는다.
+- 깊이 로그는 로거의 집계기(식 L1, §3.7)로 만든다. 굴진 시간의 규칙도 같다: 신규 심도가 느는 상태에 있고 마지막 전진 뒤 `valid_hold_s`가 지나지 않은 표본이 굴진 중이다. `state`가 있으면 `POSITION`, `APPROACH`, `END`의 표본은 구간에 넣지 않고, 없으면 첫 전진 앞의 표본을 넣지 않는다. 구간은 계획 길이(`hole.plan_length_m`)까지, 없으면 공저가 든 구간까지 만든다.
+- 표본의 품질 비트는 4(비굴진), 2(깊이 점프), 8(`REENTRY` 상태이거나 뒤 통과가 앞 통과의 깊이 안에 있을 때), 32(`LIMIT`, `ANTI_JAM` 상태)다. 센서 범위를 모르므로 16은 세우지 않는다. 구간에는 여기에 1(시각이 거꾸로 간 공), 64, 128, 256, 1024를 깊이 로그 가져오기와 같은 규칙으로 더한다.
+- 환산 채널은 `rig_config`에 공칭 치수가 있을 때만 만든다. 없으면 비운다.
+  - `wob_N`(식 A1~A4): `feed_area_A_m2`, `feed_area_B_m2`, `feed_ratio`, `feed_eff`, `rod_mass_kg_per_m`, `hole.plan_theta_deg`와 채널 `p_feed_A`, `p_feed_B`. 스트링 길이는 `rod_count`와 `rod_length_m`이 있으면 그 곱, 없으면 `md_m`이다.
+  - `torque_bit_Nm`(식 H1): `rot_disp_m3_per_rev`, `rot_ratio`와 채널 `p_rot_in`, `p_rot_out`.
+  - `volume_new_m3`은 `bit_d_nominal_m`, `se_MPa`(식 S4)는 축일과 회전일(타격식은 타격일도)이 모두 있을 때. 타격일은 만들지 않으므로 `TH`의 `se_MPa`는 빈다.
+  - 설정판 표에는 피드 손실, 벽 마찰, 공회전 토크의 열이 없다. 가져오기는 이 항들을 빼지 않는다. 시뮬레이터가 같은 로그에서 낸 값과 그만큼 다르다.
+  - `calib_wob`, `calib_torque`는 환산을 했는지를 적는다. 치수가 있어도 대응표에 `false`로 적으면 환산하지 않는다.
+- `rig_config`의 `log_mode`는 `time+depth`, `time_rate_hz`는 표본 간격의 중앙값에서, `depth_interval_m`은 `sample`에서 온다. `hole`의 `t_start_s`, `t_end_s`는 그 공의 첫 표본과 끝 표본의 시각이다. 사건 표는 만들지 않는다.
+- `write_source_csv`는 시간 로그의 표본도 대응표를 거꾸로 써서 현장 단위 CSV로 내보낸다.

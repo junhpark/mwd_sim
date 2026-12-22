@@ -47,7 +47,7 @@ async function failure(response: Response): Promise<ApiError> {
 async function send(
   method: string,
   path: string,
-  options: { params?: Params; body?: unknown; signal?: AbortSignal } = {},
+  options: { params?: Params; body?: unknown; form?: FormData; signal?: AbortSignal } = {},
 ): Promise<Response> {
   let response: Response;
   try {
@@ -55,7 +55,8 @@ async function send(
       method,
       signal: options.signal,
       headers: options.body === undefined ? undefined : { "Content-Type": "application/json" },
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      // A form goes as it is: the browser writes its own content type.
+      body: options.form ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
@@ -93,7 +94,23 @@ export async function del(path: string): Promise<void> {
   await send("DELETE", path);
 }
 
+/** Upload a log and its mapping (multipart form). */
+async function importLog(
+  file: File,
+  mapping: File,
+  name: string | undefined,
+  keep: boolean,
+): Promise<Schemas["ImportResult"]> {
+  const form = new FormData();
+  form.set("file", file);
+  form.set("mapping", mapping);
+  if (name) form.set("name", name);
+  if (keep) form.set("keep", "true");
+  return (await send("POST", "/imports", { form })).json() as Promise<Schemas["ImportResult"]>;
+}
+
 export const api = {
+  importLog,
   meta: () => get<Meta>("/meta"),
   runs: () => get<Schemas["RunList"]>("/runs"),
   run: (runId: string) => get<RunSummary>(`/runs/${encodeURIComponent(runId)}`),

@@ -102,7 +102,7 @@ for 걸음 in 공 하나의 시계(dt_s):
 - 제어기와 로거는 센서 사슬의 출력만 읽는다. 실제 축력, 실제 공저, 암반 물성은 읽지 않는다.
 - 난수는 표본마다 뽑는다. 계산 간격을 바꿔도 뽑는 수와 순서가 같다.
 - 접근, 후진, 재진입 중의 이동은 정한 속도의 운동으로 둔다. 로드 연결, 세척만 하는 구간, 정지에서는 공저를 그대로 두고 시간만 보낸다(`idle_step`).
-- 닫힌 깊이 구간마다 부르는 콜백은 Phase 4에서 화면을 붙일 때 더한다.
+- `HoleRun`은 표본 하나와 깊이 구간 하나가 닫힐 때마다 부르는 콜백(`on_sample`, `on_interval`)과 운전 조작 입력(`command`)을 받는다. 전체 실행(`run_scenario`)은 아직 콜백을 넘기지 않는다. 실행 중에 설정값을 바꾸는 입력과 함께 Phase 4에서 더한다([PHASE4.md](PHASE4.md)).
 
 ## 6. 운전 상태
 
@@ -172,8 +172,12 @@ src/mwd_sim/
 ├─ drilling/pattern.py      # 있음: 벤치 격자, 막장 평행공, 부채꼴 장공, 공 목록
 ├─ io/plots.py              # 있음: 계약 표로 그리는 단면도, 공별 깊이 로그, 공별 시간 로그
 ├─ cli.py                   # 있음
-├─ api/                     # 4
-└─ web/ (저장소 최상위)      # 4
+├─ engine/session.py        # 4: 수동 조작 세션
+├─ store.py                 # 4: 작업 공간(실행 디렉터리 목록)
+├─ report/                  # 4: 화면에 보낼 자료(view.py), 운전 지표(kpi.py)
+├─ dataset/bundle.py        # 4: 실행 묶음과 분할 목록(T12)
+├─ api/                     # 4: FastAPI 서버
+└─ web/ (저장소 최상위)      # 4: 화면(Vite, React, three.js)
 ```
 
 Phase 1의 `rigs/`는 `equipment/`와 `interaction/`으로 나눴고, `drilling/`의 조작 변수·효과·로깅 코드는 `engine/`, `mechanics/`, `measurement/`로 옮겼다.
@@ -355,7 +359,8 @@ mwd-sim version                                          # 있음
 mwd-sim equipment [--profile NAME] [--scenario FILE]     # 있음: 프로파일과 공구 표 보기, 한계 영역 검사
 mwd-sim check LOGDIR [--write] [--all-holes]             # 있음: 계약 검사와 품질 비트 보고(시간 로그 포함)
 mwd-sim import-csv FILE --mapping MAP.yaml --out DIR     # 있음: 외부 로그를 계약 형식으로
-mwd-sim serve                                            # 4
+mwd-sim serve [DIR...] --workspace DIR                   # 4: API와 화면
+mwd-sim bundle SPEC.yaml --out DIR                       # 4: 데이터셋 묶음
 ```
 
 ## 12. 성능 예산
@@ -374,7 +379,7 @@ mwd-sim serve                                            # 4
 - 실행: numpy, scipy, pandas, pydantic(v2), pyyaml, typer, matplotlib
 - 개발: pytest, ruff
 - 선택: numba(시간 영역 엔진 가속). 순수 파이썬으로 성능 기준을 지켜서 Phase 3에서는 넣지 않았다
-- Phase 4에서 추가: fastapi, uvicorn
+- Phase 4에서 추가: 선택 사양 `web`(fastapi, uvicorn, python-multipart), 개발용 httpx. 화면은 `web/`의 Node 의존성([PHASE4.md](PHASE4.md) 설계 1)
 
 ## 14. 저장소 밖과의 연계
 

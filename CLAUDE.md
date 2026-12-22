@@ -13,7 +13,7 @@
 3. `docs/PHYSICS.md` — 식, 단위, 기준 계산값, 가정 목록
 4. `docs/DATA_CONTRACT.md` — 표, 채널 사전, 품질 비트
 5. `docs/EQUIPMENT.md`, `docs/SCENARIOS.md` — 장비 프로파일, 가상 실험
-6. 단계별 작업 지시서. Phase 3(`docs/PHASE3.md`)까지 끝났다. Phase 4의 작업 지시서는 아직 없다([ROADMAP](docs/ROADMAP.md)의 Phase 4 절이 출발점이다).
+6. 현재 단계의 작업 지시서(`docs/PHASE4.md`). Phase 3(`docs/PHASE3.md`)까지 끝났다.
 
 `simple_v0` 모형과 스키마 1판(`scenarios/v0/`)의 기준은 `docs/v0/`에 있다.
 

@@ -16,7 +16,7 @@ A forward simulator that generates Measurement-While-Drilling logs (penetration 
 | Phase 1 | 준정적 엔진과 CLI | 완료 |
 | Phase 2 | 기반 정렬: 규약, 장비 프로파일, 데이터 계약, `kit_v1` 모형 | 완료 |
 | Phase 3 | 시간 영역 엔진: 상태기계, 제어, 구동, 암분, 센서와 로거 | 완료 |
-| Phase 4 | 화면과 활용: 웹 시뮬레이터, 전략 비교, 데이터셋 묶음 | 예정 |
+| Phase 4 | 화면과 활용: 웹 시뮬레이터, 전략 비교, 데이터셋 묶음 | 준비 완료, 구현 전 |
 
 ## 입력과 출력
 
@@ -134,5 +134,5 @@ result.log.get("sample") # 시간 로그 (시간 영역 엔진에서만)
 - [장비 프로파일과 공구](docs/EQUIPMENT.md)
 - [가상 실험](docs/SCENARIOS.md): T01~T12
 - [출처](docs/SOURCES.md)
-- [개발 단계](docs/ROADMAP.md), [Phase 3 작업 지시서](docs/PHASE3.md), [Phase 2 작업 지시서](docs/PHASE2.md)
+- [개발 단계](docs/ROADMAP.md), [Phase 4 작업 지시서](docs/PHASE4.md), [Phase 3 작업 지시서](docs/PHASE3.md), [Phase 2 작업 지시서](docs/PHASE2.md)
 - [Phase 1 구현 기준 문서](docs/v0/)

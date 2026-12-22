@@ -34,12 +34,13 @@
 │  ├─ rig_truth.yaml
 │  ├─ interval_truth.csv
 │  ├─ sample_truth.csv
+│  ├─ survey_truth.csv
 │  ├─ event_truth.csv
 │  └─ tool_truth.csv
 └─ plots/
 ```
 
-파일은 UTF-8 CSV다. 부동소수는 유효숫자 6자리로 쓴다. 같은 시나리오와 시드는 바이트 단위로 같은 CSV를 만든다.
+파일은 UTF-8 CSV다. 부동소수는 유효숫자 6자리로 쓴다. 시간 로그의 `t_s`는 예외로 소수 셋째 자리까지 쓴다(경과 시간이 길어져도 표본 간격이 남아야 한다). 같은 시나리오와 시드는 바이트 단위로 같은 CSV를 만든다.
 
 ## 3. 측정 자료의 표
 
@@ -96,12 +97,26 @@
 
 ### 3.5 `sample` — 키 `(hole_id, pass_id, t_s, seq)`
 
-시간 로그다. 열은 §5의 채널 사전을 따르고, 설치된 채널만 열로 둔다.
+시간 로그다. 열은 §5의 채널 사전을 따르고, 설치된 채널만 열로 둔다. 설정판의 `log_mode`가 `time+depth`일 때만 쓴다.
+
+| 열 | 내용 |
+|---|---|
+| `hole_id`, `pass_id`, `t_s`, `seq` | 키 |
+| `md_m` | 측정한 비트 위치. 공구에서 뒤로 물러나 있으면 음수 |
+| `bottom_m` | 신뢰 최대 신규 심도([PHYSICS.md](PHYSICS.md) §11.4) |
+| `rod_count` | 로드 수 |
+| `mode`, `state` | 제어 모드와 운전 상태 |
+| `feed_cmd`, `rpm_cmd`, `rop_cmd_m_s` | 명령값. `feed_cmd`는 피드 공급압 명령(Pa, 게이지)이고 단위를 설정판 문서에 적는다 |
+| 채널 | 설치된 측정 채널. 표본 주기 동안의 평균 |
+| `rop_m_s` | 표본 주기 동안 `bottom_m`이 늘어난 길이 / 표본 주기 |
+| `quality` | 표본의 품질 비트 |
 
 - `t_s`는 단조 증가하는 경과 시간이다. 로거의 원시 시각 `t_utc`가 있으면 함께 둔다.
+- `seq`는 설정판마다 1부터 이어지는 로거의 순번이다.
 - `pass_id`는 같은 공을 다시 지날 때마다 올린다.
-- 명령값(`feed_cmd`, `rpm_cmd`, `rop_cmd_m_s`)과 실제값을 따로 둔다.
+- 명령값(`feed_cmd`, `rpm_cmd`, `rop_cmd_m_s`)과 실제값을 따로 둔다. `rop_cmd_m_s`는 정관입률 모드에서만 쓴다.
 - `state`는 `exports_state`가 참일 때만 제어기 값을 쓴다.
+- 환산 채널(`wob_N`, `torque_bit_Nm`, `se_MPa`)은 시간 로그에 두지 않는다. 깊이 로그에서 계산한다.
 
 ### 3.6 `event` — 키 `event_id`
 
@@ -127,11 +142,13 @@
 | `config_id`, `run_id`, `rod_count` | 구간에 적용된 설정판, 비트 이력, 로드 수 |
 | `e_m`, `n_m`, `u_m` | 구간 중심 좌표(쓸 수 있는 가장 좋은 궤적 기준) |
 | `t_valid_s` | 유효 시간. `log_mode`가 `depth`이면 비움 |
+| `t_total_s` | 구간에 머문 전체 시간. 정지, 세척, 로드 연결을 포함한다. 시간 영역 엔진만 쓰고 `log_mode`가 `depth`이면 비움 |
 | `new_length_m` | 신규 굴진 길이 |
 | 채널별 평균 | 설치된 측정 채널의 길이 가중 평균. 열 이름은 채널 이름 |
 | `rop_m_s` | 신규 길이 / 유효 시간. `depth` 모드에서는 로거가 기록한 값 |
 | `wob_N`, `torque_bit_Nm` | 환산 채널. 구간 평균 압력과 공칭 치수로 계산. 교정이 없으면 비움 |
 | `work_axial_J`, `work_rot_J`, `work_impact_J` | 구간 일. 환산할 수 없으면 비움 |
+| `work_lost_J` | 신규 굴진이 없는 동안 쓴 일의 합. 비에너지에 넣지 않는다. 시간 영역 엔진만 쓴다 |
 | `volume_new_m3` | 신규 체적 |
 | `se_MPa` | 비에너지. 비우는 조건은 [PHYSICS.md](PHYSICS.md) §7 |
 | `n_samples`, `missing_frac` | 표본 수와 결측률 |
@@ -151,6 +168,17 @@
 - `n_samples`는 구간에 든 계산 걸음 수, `missing_frac`은 구간에서 값이 빈 측정 채널(`rop_m_s` 포함)의 비율이다.
 - `state_main`은 `exports_state`가 참인 설정판만 쓴다. 엔진이 아는 상태는 `truth/interval_truth.csv`의 `state_true`에 항상 있다.
 - `qfrac_<name>` 열은 설정 주체가 `logger`인 비트 10개에 대해 항상 쓴다.
+
+시간 영역 엔진이 쓰는 값은 다음과 같다(Phase 3).
+
+- 깊이 로그는 로거가 시간 표본에서 만든다. 구간 경계를 가로지르는 표본은 `bottom_m`의 선형 이동을 가정해 나눈다([PHYSICS.md](PHYSICS.md) §11.3).
+- `new_length_m`은 `bottom_m`이 늘어난 길이다. 로거는 개구나 공동을 건너는 자유 전진을 굴진과 구분하지 못하므로 그 길이도 여기에 들어간다. 그 구간은 천공속도가 이송 속도 상한까지 오르고 피드 압력이 떨어진 것으로 기록된다. 실제로 암반을 깬 길이는 정답 자료의 `rock_length_m`에 있다.
+- `t_valid_s`는 신규 심도가 느는 상태(`COLLAR`, `DRILL`, `LIMIT`)에서 공저가 전진한 시간, `t_total_s`는 그 구간에 머문 전체 시간이다.
+- 채널 평균은 신규 굴진 길이로 가중한다. 신규 굴진이 없는 구간(재진입 통과 등)은 시간으로 가중한다.
+- 구간 일은 표본마다의 일(환산 축력 × 신규 길이, 환산 토크 × 회전 각, 착암기 쪽 타격 에너지 × 타격 수)을 더한 값이다. 신규 굴진이 없는 표본의 일은 `work_lost_J`에 더한다.
+- 재진입 통과는 `pass_id`를 올린 새 행으로 쓴다. 이미 뚫은 깊이의 행은 `new_length_m`이 0이고 품질 비트 8이 선다.
+- `qfrac_<name>`은 신규 굴진 길이로 가중한다. 비트 4(비굴진)만 시간으로 본다: `t_total_s`가 있으면 `1 − t_valid_s / t_total_s`이고, 없으면 준정적 엔진의 규칙(구간 길이 가운데 신규 굴진이 없는 비율)을 쓴다. 로거와 검사기가 같은 함수를 쓴다.
+- 포화한 채널을 쓰는 환산 채널과 구간 일은 그 표본에서 비운다.
 
 ### 3.8 `label` — 키 `label_id`
 
@@ -176,10 +204,11 @@
 | 파일 | 내용 |
 |---|---|
 | `geology.npz` | 암반 격자 배열 `unit_id`, `ucs_MPa`, `abrasivity`, `fracture_index`, `is_void`와 격자 정보 `origin_m`, `cell_m`, `unit_names` |
-| `joints.csv` | 유한 절리면: 중심, 법선, 크기, 개구, 충전 |
+| `joints.csv` | 유한 절리면과 얇은 층: 중심, 법선, 크기, 개구 또는 두께, 충전 |
 | `rig_truth.yaml` | 설정판별 실제 기구 치수, 효율, 마모 계수, 센서 이득·영점·지연, 가정한 해머 성능 표, `simple_v0` 계수 |
 | `interval_truth.csv` | `interval.csv`와 같은 키. 아래 열 |
 | `sample_truth.csv` | `sample.csv`와 같은 키. 실제 물리량 |
+| `survey_truth.csv` | 실제 공 궤적(궤적 편차를 켰을 때) |
 | `event_truth.csv` | 지질 사건과 주입한 원인 |
 | `tool_truth.csv` | `run_id`별 마모도와 실제 게이지 직경 |
 
@@ -199,11 +228,19 @@
 
 모형에 없는 열은 쓰지 않는다(예: `simple_v0` 회전식에는 타격 열이 없다). 준정적 엔진은 암분 수지를 계산하지 않으므로 `eta_clear`는 1, `m_cut_kg`는 빈칸이다.
 
+시간 영역 엔진이 더하는 정답 자료(Phase 3):
+
+- `interval_truth.csv`에 `rock_length_m`(구간에서 실제로 암반을 깬 길이), `dp_hammer_Pa`(DTH 해머의 유효 차압), `u_return_m_s`(귀환 유속)를 더한다. 해당하지 않는 방식의 열은 쓰지 않는다. `rop_true_m_s`와 `se_true_MPa`는 `rock_length_m`과 그 체적으로 계산한다.
+- `sample_truth.csv`의 열: `hole_id`, `pass_id`, `t_s`, `seq`, `x_bit_m`(실제 비트 위치), `h_bottom_m`(실제 공저), `wob_true_N`, `torque_bit_true_Nm`, `torque_head_true_Nm`, `rot_speed_true_rad_s`, `rop_true_m_s`, `e_abs_J`, `eta_contact`, `eta_clear`, `m_cut_kg`, `wear_w`, `dp_hammer_Pa`, `state_true`. 값은 표본 시각의 순간값이다. `sample.csv`를 쓰는 설정판에만 쓴다.
+- `survey_truth.csv`: 궤적 편차를 켰을 때의 실제 궤적. 열은 `survey`와 같고 `version`이 없다.
+- `joints.csv`의 열: `joint_id`, `kind`(`joint`, `thin_layer`), `center_e_m`, `center_n_m`, `center_u_m`, `normal_e`, `normal_n`, `normal_u`, `radius_m`, `thickness_m`(개구 또는 층 두께), `filling`, `unit_name`.
+- 공과 절리면의 교차는 `event_truth.csv`에 `joint_cross`로 적는다. `md_start_m`과 `md_end_m`의 차이가 겉보기 길이(식 G4)다. 접촉이 끊긴 구간은 `contact_loss`와 `contact_regain`으로 적는다.
+
 `event_truth.csv`의 열: `event_id`, `hole_id`, `pass_id`, `md_start_m`, `md_end_m`, `type`, `cause`, `channel`, `magnitude`. `cause`에는 사건의 내용(예: `soft>hard`, `dropout`, `spike`), `channel`에는 영향을 받은 채널, `magnitude`에는 크기(예: 연결부를 지난 뒤의 전달률)를 적는다.
 
 `tool_truth.csv`의 열: `run_id`, `wear_w_end`, `eta_wear_end`, `bit_d_true_m`, `bit_life_m`.
 
-측정 표와 정답 표가 함께 쓰는 열 이름은 식별자, 위치, 종류뿐이다: `hole_id`, `pass_id`, `from_md_m`, `to_md_m`, `config_id`, `run_id`, `event_id`, `md_start_m`, `md_end_m`, `type`. 그 밖의 열 이름은 한쪽에만 둔다.
+측정 표와 정답 표가 함께 쓰는 열 이름은 식별자, 위치, 종류뿐이다: `hole_id`, `pass_id`, `from_md_m`, `to_md_m`, `config_id`, `run_id`, `event_id`, `md_start_m`, `md_end_m`, `type`, 그리고 시간 로그의 키 `t_s`, `seq`. 그 밖의 열 이름은 한쪽에만 둔다.
 
 `event_truth.csv`의 `type`: `unit_boundary`, `joint_cross`, `void`, `contact_loss`, `contact_regain`, `rod_joint_loss`, `supply_drop`, `backpressure_rise`, `clearing_loss`, `sensor_fault`.
 로드 연결에 따른 변화는 `rod_joint_loss`로 적는다. 지질 사건으로 적지 않는다.

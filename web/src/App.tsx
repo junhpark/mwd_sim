@@ -5,6 +5,7 @@ import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 
 import { ErrorBar } from "./components/ErrorBar";
 import { Placeholder } from "./components/Placeholder";
+import { Manual } from "./pages/Manual";
 import { Scenario } from "./pages/Scenario";
 import { Runs } from "./pages/Runs";
 import { Viewer } from "./pages/Viewer";
@@ -95,7 +96,8 @@ export function App() {
             <Route path="/" element={<Runs />} />
             <Route path="/runs/:runId" element={<Viewer />} />
             <Route path="/scenario" element={<Scenario />} />
-            <Route path="/manual" element={<Placeholder title={S.nav.manual} />} />
+            <Route path="/manual" element={<Manual />} />
+            <Route path="/manual/:sessionId" element={<Manual />} />
             <Route path="/compare" element={<Placeholder title={S.nav.compare} />} />
             <Route path="*" element={<Placeholder title={S.common.notFound} text="" />} />
           </Routes>

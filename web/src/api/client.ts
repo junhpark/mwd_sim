@@ -110,4 +110,6 @@ export const api = {
     post<Schemas["GeologyPreview"]>("/scenarios/geology-preview", { yaml }),
   startRun: (yaml: string, name?: string) => post<Schemas["Job"]>("/runs", { yaml, name }),
   job: (jobId: string) => get<Schemas["Job"]>(`/jobs/${encodeURIComponent(jobId)}`),
+  openSession: (yaml: string, truth: boolean) =>
+    post<Schemas["SessionInfo"]>("/sessions", { yaml, truth }),
 };

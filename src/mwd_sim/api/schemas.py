@@ -415,6 +415,17 @@ class JobList(_Model):
     jobs: list[Job]
 
 
+class SessionInfo(_Model):
+    session_id: str
+    name: str
+    truth: bool
+    holes: int
+
+
+class SessionDone(_Model):
+    run_id: str
+
+
 # The descriptions are given here: the default ones are the status phrases of the
 # Python version, and the OpenAPI document must not depend on it.
 ERRORS: dict[int | str, dict[str, Any]] = {

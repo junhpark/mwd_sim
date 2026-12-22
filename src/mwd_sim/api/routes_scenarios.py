@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import tempfile
 import threading
 import zipfile
@@ -19,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.background import BackgroundTask
 
 from mwd_sim.api import schemas
-from mwd_sim.api.common import fast_json, workspace
+from mwd_sim.api.common import fast_json, workspace, write_new_run
 from mwd_sim.api.errors import ApiError
 from mwd_sim.api.jobs import Jobs, Report
 from mwd_sim.config import GeologyConfig, Scenario, Seeds
@@ -236,21 +235,10 @@ def geology_preview_field(preview_id: str, field: str, request: Request) -> Resp
 
 
 def _run_job(ws: Workspace, cfg: Scenario, name: str, report: Report) -> str:
-    """Run a scenario into a new run directory of the workspace. The directory gets
-    its name only when everything is written: a failed run leaves nothing."""
-    from mwd_sim.contract.writer import write_run
+    """Run a scenario into a new run directory of the workspace."""
     from mwd_sim.engine import run_scenario
 
-    run_id, final = ws.new_run_dir(name)
-    work = Path(tempfile.mkdtemp(prefix="job-", dir=ws.tmp_dir()))
-    try:
-        result = run_scenario(cfg, progress=report)
-        write_run(result, work / "run", plots=False)
-        final.parent.mkdir(parents=True, exist_ok=True)
-        (work / "run").rename(final)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    return run_id
+    return write_new_run(ws, name, run_scenario(cfg, progress=report))
 
 
 @router.post("/runs", response_model=schemas.Job, status_code=202, tags=["runs"])

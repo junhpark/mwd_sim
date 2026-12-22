@@ -10,9 +10,10 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from mwd_sim import __version__
-from mwd_sim.api import errors, routes_meta, routes_runs, routes_scenarios
+from mwd_sim.api import errors, routes_meta, routes_runs, routes_scenarios, routes_sessions
 from mwd_sim.api.errors import ApiError
 from mwd_sim.api.jobs import Jobs
+from mwd_sim.api.live import Sessions
 from mwd_sim.store import Workspace
 
 API_PREFIX = "/api"
@@ -53,7 +54,8 @@ def create_app(workspace: Workspace | str | Path, static_dir: str | Path | None 
     # Level 4: a time log of 4 MB packs to a fifth in 50 ms; level 9 takes 0.7 s for 5% less.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
     errors.install(app)
-    for module in (routes_meta, routes_runs, routes_scenarios):
+    app.state.sessions = Sessions()
+    for module in (routes_meta, routes_runs, routes_scenarios, routes_sessions):
         app.include_router(module.router, prefix=API_PREFIX)
 
     static = Path(static_dir).resolve() if static_dir is not None else None

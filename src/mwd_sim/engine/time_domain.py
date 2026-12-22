@@ -1065,6 +1065,52 @@ class HoleRun:
             "percussion_pressure_pa": self._set_perc,
         }
 
+    @property
+    def planned_settings(self) -> dict[str, float]:
+        """The planned commands where the hole is now. They hold for the settings that
+        the operator has not set (:attr:`settings`). Commands, not measurements."""
+        plan, k = self.plan, min(self._piece, self.plan.n - 1)
+        return {
+            "feed_pressure_pa": plan.p_feed_cmd_pa[k],
+            "omega_rad_s": plan.omega_cmd_rad_s[k],
+            "percussion_pressure_pa": plan.p_perc_cmd_pa[k],
+        }
+
+    @property
+    def events(self) -> list[dict[str, Any]]:
+        """The events that have ended so far, as rows of the event table."""
+        return self._events
+
+    @property
+    def open_events(self) -> list[dict[str, Any]]:
+        """The events of the controller and the logger that are still going on."""
+        return [
+            {"type": event.kind, "t_start_s": event.t_start_s, "md_start_m": event.md_start_m}
+            for event in self._open.values()
+        ]
+
+    @property
+    def bottom_true_m(self) -> float:
+        """Where the hole bottom is. Truth: not for the controller or the logger."""
+        return float(self._s[st.S_H])
+
+    def interval_values(self, row: IntervalRow) -> dict[str, Any]:
+        """A closed row of the depth log as the logger has it at that moment: bounds,
+        new length, valid time, channel means, penetration rate and quality word.
+        Measured values only. The table of the finished hole comes from :meth:`output`."""
+        from_md, to_md = self.aggregator.bounds(row.index)
+        return {
+            "hole_id": self.hole.hole_id,
+            "pass_id": row.pass_id,
+            "from_md_m": from_md,
+            "to_md_m": to_md,
+            "new_length_m": row.new_length_m,
+            "t_valid_s": row.t_valid_s,
+            **{name: row.channel_mean(i) for i, name in enumerate(self.channels)},
+            "rop_m_s": row.new_length_m / row.t_valid_s if row.t_valid_s > 0 else 0.0,
+            "quality": row.quality,
+        }
+
     def _apply_commands(self) -> bool:
         """Apply the inputs that are due. Returns True if one of them moved the state
         machine, which then has had its step of this period."""

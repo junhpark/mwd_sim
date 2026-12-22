@@ -370,3 +370,244 @@ p {
   align-items: center;
   gap: 4px;
 }
+
+/* -------------------------------------------------------------------- viewer */
+
+.viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 8px 12px 10px;
+  min-height: 560px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  flex: none;
+  padding: 6px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.toolbar-group + .toolbar-group {
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+}
+.toolbar select,
+.field select,
+.field input {
+  height: 28px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+}
+.btn-icon {
+  width: 26px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+.segmented {
+  display: inline-flex;
+}
+.segmented .btn {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.segmented .btn:first-child {
+  border-radius: 5px 0 0 5px;
+  margin-left: 0;
+}
+.segmented .btn:last-child {
+  border-radius: 0 5px 5px 0;
+}
+.segmented .btn.on {
+  position: relative;
+  z-index: 1;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.check input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+.check:has(input:disabled) {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.viewer-body {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+.viewer-tracks {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.tracks-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 6px 6px 0 2px;
+}
+.tracks-canvas {
+  position: relative;
+}
+.tracks-canvas canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+}
+.tracks-overlay {
+  cursor: crosshair;
+}
+.tracks-reset {
+  position: sticky;
+  left: calc(100% - 96px);
+  bottom: 8px;
+  float: right;
+  margin: 0 8px 8px 0;
+}
+.tracks-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.track-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  padding: 4px 12px 5px;
+  font-size: 12px;
+  color: var(--ink-2);
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.viewer-detail {
+  flex: none;
+  height: 212px;
+  overflow: auto;
+}
+.viewer-detail.compact {
+  height: auto;
+}
+.detail {
+  padding: 8px 14px 10px;
+}
+.detail-empty {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+.detail-empty h2,
+.detail-empty p {
+  margin: 0;
+}
+.detail-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.detail-head h2 {
+  margin: 0;
+}
+.detail-where {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.detail-body {
+  display: grid;
+  grid-template-columns: minmax(520px, 2.4fr) minmax(220px, 1fr) minmax(220px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.detail-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 20px;
+  align-items: start;
+}
+.detail-truth-title {
+  margin-top: 10px;
+}
+.mini {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.mini td {
+  padding: 2px 8px 2px 0;
+  border-bottom: 1px solid #f0f1f3;
+  vertical-align: baseline;
+}
+.mini .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kind {
+  display: inline-block;
+  padding: 0 6px;
+  font-size: 11px;
+  border-radius: 8px;
+  background: #eceef1;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.kind-sensor {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.kind-derived {
+  background: #fff1e6;
+  color: #9a4410;
+}
+.kind-command {
+  background: #ededed;
+  color: var(--ink);
+}

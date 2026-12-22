@@ -537,3 +537,38 @@ hole: {plan_theta_deg: 0.0}
   - `calib_wob`, `calib_torque`는 환산을 했는지를 적는다. 치수가 있어도 대응표에 `false`로 적으면 환산하지 않는다.
 - `rig_config`의 `log_mode`는 `time+depth`, `time_rate_hz`는 표본 간격의 중앙값에서, `depth_interval_m`은 `sample`에서 온다. `hole`의 `t_start_s`, `t_end_s`는 그 공의 첫 표본과 끝 표본의 시각이다. 사건 표는 만들지 않는다.
 - `write_source_csv`는 시간 로그의 표본도 대응표를 거꾸로 써서 현장 단위 CSV로 내보낸다.
+
+## 11. 묶음
+
+`mwd-sim bundle SPEC.yaml --out DIR`는 한 시나리오의 변형을 실행해 묶음 하나로 쓴다(`dataset/bundle.py`). 실행 하나하나는 이 문서의 형식 그대로다.
+
+```
+<DIR>/
+├─ bundle.yaml          # 기본값을 채운 명세
+├─ variants.csv         # 변형마다 한 줄
+├─ splits.csv           # (변형, 공)마다 한 줄
+└─ runs/<variant_id>/   # 변형마다 실행 하나 (§2의 디렉터리, 그림 없음)
+```
+
+`variants.csv` — 키 `variant_id`
+
+| 열 | 형 | 내용 |
+|---|---|---|
+| `variant_id` | 문자열 | `g<지질 시드>-o<운전 시드>-s<센서 시드>`에 장비와 기록 변형의 이름을 붙인 것. `runs/` 아래 디렉터리 이름 |
+| `seed_geology`, `seed_operation`, `seed_sensor` | 정수 | 그 변형의 세 시드 |
+| `equipment`, `logging` | 문자열 | 장비 변형과 기록 변형의 이름. 없으면 비운다 |
+
+`splits.csv` — 키 `(variant_id, hole_id)`
+
+| 열 | 형 | 내용 |
+|---|---|---|
+| `variant_id`, `hole_id` | 문자열 | 실행과 공 |
+| `site` | 문자열 | 기준 시나리오의 이름 |
+| `bench` | 문자열 | `g<지질 시드>`. 같은 벤치의 공은 같은 암반에 있다 |
+| `split` | 문자열 | `train`, `val`, `test` 또는 따로 둔 분할의 이름 |
+| `reason` | 문자열 | 따로 둔 이유: `tool <공구 id>`, `unit <암상> <지난 길이의 비율>`. 따로 두지 않았으면 비운다 |
+
+- 한 공은 한 줄이므로 한 공의 구간은 모두 같은 분할에 있다. `group_by: bench`이면 한 벤치의 공 가운데 따로 두지 않은 것이 모두 같은 분할에 있다.
+- `splits.csv`는 정답 자료(`interval_truth`의 `unit_name`)로 만든다. 그래서 측정 자료(`log/`) 안에 두지 않는다.
+- 같은 명세는 바이트 단위로 같은 `splits.csv`, `variants.csv`와 실행의 CSV를 만든다.
+- `mwd-sim check`는 묶음이 아니라 그 안의 실행(`runs/<variant_id>`)에 쓴다.

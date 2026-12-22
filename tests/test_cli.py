@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import os
 from pathlib import Path
 from typing import Any
@@ -182,5 +183,33 @@ def test_serve_starts_the_server_for_the_workspace(
 
     result = runner.invoke(app, ["serve", str(tmp_path / "missing"), "--workspace", str(tmp_path)])
     assert result.exit_code == 1 and "not a directory" in result.output
+
+
+def test_serve_can_run_the_examples_that_the_workspace_lacks(
+    monkeypatch: pytest.MonkeyPatch, bench_raw: dict[str, Any], tmp_path: Path
+) -> None:
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda application, **options: None)
+    presets = tmp_path / "presets"
+    presets.mkdir()
+    for name in ("one", "two"):
+        raw = copy.deepcopy(bench_raw)
+        raw["name"] = name
+        raw["pattern"].update({"rows": 1, "cols": 1})
+        (presets / f"{name}.yaml").write_text(yaml.safe_dump(raw))
+    args = ["serve", "--workspace", str(tmp_path / "ws"), "--scenarios", str(presets)]
+    result = runner.invoke(app, [*args, "--examples"])
+    assert result.exit_code == 0, result.output
+    assert "running the example one" in result.output and "(2 runs)" in result.output
+    runs = sorted(p.name for p in (tmp_path / "ws" / "runs").iterdir())
+    assert [name.split("-")[0] for name in runs] == ["one", "two"]
+    # A second start runs nothing again; without the option nothing is run.
+    result = runner.invoke(app, [*args, "--examples"])
+    assert "running the example" not in result.output and "(2 runs)" in result.output
+    result = runner.invoke(
+        app, ["serve", "--workspace", str(tmp_path / "w2"), "--scenarios", str(presets)]
+    )
+    assert "(0 runs)" in result.output
     result = runner.invoke(app, ["serve", "--workspace", str(tmp_path / "ws"), "--host", "0.0.0.0"])
     assert "no authentication" in result.output

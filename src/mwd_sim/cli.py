@@ -1,17 +1,20 @@
-"""Command-line entry point: ``mwd-sim run | check | import-csv | validate | presets |
-equipment | version``."""
+"""Command-line entry point: ``mwd-sim run | check | import-csv | bundle | serve |
+validate | presets | equipment | version``."""
 
 from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import TYPE_CHECKING, Annotated, Optional
 
 import typer
 from pydantic import ValidationError
 
 from mwd_sim import __version__
 from mwd_sim.config import Scenario, load_scenario
+
+if TYPE_CHECKING:
+    from mwd_sim.store import Workspace
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="MWD log simulator")
 
@@ -239,6 +242,20 @@ def presets(
         typer.echo(f"{path.stem}\t{path}\t{note}".rstrip())
 
 
+def _run_examples(store: Workspace, preset_dir: Path) -> None:
+    """Run every preset scenario that has no run of its name in the workspace yet."""
+    from mwd_sim.api.common import write_new_run
+    from mwd_sim.engine import run_scenario
+
+    have = {info.name for info in store.list_runs()}
+    for path in sorted(preset_dir.glob("*.yaml")):
+        cfg = _load(path)
+        if cfg.name in have:
+            continue
+        typer.echo(f"running the example {cfg.name} ...")
+        write_new_run(store, cfg.name, run_scenario(cfg))
+
+
 def _build_ui(web_dir: Path) -> None:
     """Build the web UI (``npm ci`` and ``npm run build`` in ``web/``)."""
     import shutil
@@ -283,6 +300,10 @@ def serve(
     open_browser: Annotated[
         bool, typer.Option("--open", help="Open the UI in the browser")
     ] = False,
+    examples: Annotated[
+        bool,
+        typer.Option("--examples", help="Run the preset scenarios that the workspace lacks"),
+    ] = False,
 ) -> None:
     """Serve the web UI and its API for a workspace on this computer."""
     try:
@@ -310,6 +331,8 @@ def serve(
         extra=list(dirs or []),
         scenario_dirs=[preset_dir] if preset_dir else [],
     )
+    if examples and preset_dir is not None:
+        _run_examples(store, preset_dir)
     url = f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}/"
     typer.echo(f"workspace {store.root} ({len(store.list_runs())} runs)")
     if not (static_dir / "index.html").is_file():

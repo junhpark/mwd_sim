@@ -89,3 +89,33 @@ jobs:
           name: ui-screenshots
           path: web/test-results/shots
           if-no-files-found: ignore
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker compose build
+      - name: Start it
+        run: docker compose up -d
+      - name: The screen and the four example runs are served
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/api/runs -o runs.json; then break; fi
+            sleep 2
+          done
+          python3 - <<'PY'
+          import json
+          runs = json.load(open("runs.json"))["runs"]
+          names = sorted(run["name"] for run in runs)
+          print(names)
+          expected = ["bench_rotary", "bench_rotary_time", "drift_percussive", "drift_percussive_time"]
+          assert names == expected, names
+          PY
+          curl -fsS http://127.0.0.1:8000/ | grep -q '<div id="root">'
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color | tail -n 40
+      - name: Stop it
+        if: always()
+        run: docker compose down -v

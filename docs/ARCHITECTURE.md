@@ -57,10 +57,20 @@
  ▼
  계측(measurement): 센서, 로거, 품질 판정
  ▼
- 계약(contract): 기록기 → log/ , truth/      검사기 · 가져오기
+ 계약(contract): 기록기 → log/ , truth/      검사기 · 가져오기(깊이 로그, 시간 로그)
  ▼
- 그림(io/plots) · 화면(api, web)
+ ┌─ 그림(io/plots)
+ ├─ 보고(report): 트랙 구성, 화면용 표, 운전 지표, 전략 비교
+ ├─ 묶음(dataset): 변형 실행과 분할 목록
+ └─ 작업 공간(store) ─▶ 서버(api) ─▶ 화면(web)
 ```
+
+위의 네 갈래는 계약 표만 읽는다. 화면과 서버는 계산하지 않는다. 물리량, 환산 채널, 운전 지표는 모두 패키지의 함수가 계산하고, 서버는 그 결과를 JSON과 이진 배열로 보낸다. 화면은 서버가 준 계수로 표시 단위만 바꿔 그린다.
+
+- 서버는 한 사람이 자기 컴퓨터에서 쓰는 도구다. 기본 주소는 `127.0.0.1`이고 인증은 없다. 작업 공간 밖의 파일을 읽거나 쓰지 않는다.
+- 정답은 `truth=1`을 준 요청에만 싣는다. 정답 보기를 끈 수동 조작 세션에는 서버가 정답을 보내지 않는다.
+- 수동 조작은 서버가 `HoleRun`을 한 걸음씩 돌리고 웹소켓으로 표본과 닫힌 구간을 보낸다. 받은 명령은 시각과 함께 시나리오의 `operation.commands`에 적어, 저장한 실행을 다시 돌리면 같은 로그가 나오게 한다.
+- API 경로와 응답의 형은 [PHASE4.md](PHASE4.md)의 설계 2에, 화면의 구성은 설계 3~6에 있다.
 
 ## 4. 엔진 두 가지
 
@@ -102,7 +112,8 @@ for 걸음 in 공 하나의 시계(dt_s):
 - 제어기와 로거는 센서 사슬의 출력만 읽는다. 실제 축력, 실제 공저, 암반 물성은 읽지 않는다.
 - 난수는 표본마다 뽑는다. 계산 간격을 바꿔도 뽑는 수와 순서가 같다.
 - 접근, 후진, 재진입 중의 이동은 정한 속도의 운동으로 둔다. 로드 연결, 세척만 하는 구간, 정지에서는 공저를 그대로 두고 시간만 보낸다(`idle_step`).
-- 닫힌 깊이 구간마다 부르는 콜백은 Phase 4에서 화면을 붙일 때 더한다.
+- `HoleRun`은 표본마다 `on_sample`, 닫힌 깊이 구간마다 `on_interval` 콜백을 부른다(Phase 4). 수동 조작 세션이 이 콜백으로 화면에 값을 보낸다. 콜백은 계산에 관여하지 않는다.
+- 실행 중에 받는 명령(`operation.commands`, 수동 조작)은 그 시각 이후 첫 제어 주기에 적용한다. 명령이 없는 시나리오의 출력은 바뀌지 않는다.
 
 ## 6. 운전 상태
 
@@ -115,7 +126,7 @@ for 걸음 in 공 하나의 시계(dt_s):
 
 ## 7. 패키지 구조
 
-`있음`은 Phase 3까지 구현한 코드, 숫자는 구현할 단계다.
+모두 구현한 코드다(Phase 4까지).
 
 ```
 src/mwd_sim/
@@ -168,12 +179,39 @@ src/mwd_sim/
 │  ├─ tables.py             #    표 스키마
 │  ├─ writer.py, reader.py  #    log/ 와 truth/ 기록, 읽기
 │  ├─ check.py              #    검사기
-│  └─ importer.py           #    열 대응표로 외부 로그 가져오기
+│  └─ importer.py           #    열 대응표로 외부 로그 가져오기(깊이 로그, 시간 로그)
 ├─ drilling/pattern.py      # 있음: 벤치 격자, 막장 평행공, 부채꼴 장공, 공 목록
 ├─ io/plots.py              # 있음: 계약 표로 그리는 단면도, 공별 깊이 로그, 공별 시간 로그
+├─ report/                  # 있음: 계약 표에서 만드는 화면용 자료. 화면과 서버가 계산하지 않게 여기에 둔다
+│  ├─ tracks.py             #    트랙의 순서, 색, 단위, 표시 계수
+│  ├─ view.py               #    공별 깊이 로그·시간 로그·사건·구간 상세·궤적·암반 단면
+│  ├─ kpi.py                #    운전 지표(굴진, 시간 구성, 생산성, 에너지, 개입 횟수)
+│  └─ compare.py            #    전략 비교: 변형 적용(점으로 이은 경로), 변형별 지표
+├─ dataset/bundle.py        # 있음: 묶음 명세, 변형 실행, 분할 목록(T12)
+├─ store.py                 # 있음: 작업 공간(runs/, scenarios/, compare/), 경로 검사, 실행 목록
+├─ validation.py            # 있음: 시나리오 검증 결과를 필드별 문제 목록으로
 ├─ cli.py                   # 있음
-├─ api/                     # 4
-└─ web/ (저장소 최상위)      # 4
+└─ api/                     # 있음: FastAPI 서버(선택 설치 `web`)
+   ├─ app.py                #    create_app(workspace, static_dir), 화면 묶음 내보내기
+   ├─ schemas.py, errors.py #    응답 모형, 한 가지 오류 형식
+   ├─ routes_meta.py        #    채널 사전, 트랙, 품질 비트, 상태
+   ├─ routes_runs.py        #    실행 목록, 공별 로그, 궤적, 암반, 지표
+   ├─ routes_scenarios.py   #    프리셋, 검증, 지질 미리보기, 실행 작업, 내려받기, 지우기
+   ├─ jobs.py               #    뒤에서 하나씩 도는 실행 작업
+   ├─ routes_sessions.py    #    수동 조작 세션(웹소켓)
+   ├─ live.py               #    세션: HoleRun을 걸음마다 돌리고 명령을 받아 적는다
+   ├─ routes_compare.py     #    전략 비교
+   ├─ routes_imports.py     #    로그 가져오기(파일 올리기)
+   └─ openapi.py            #    화면의 응답 형(schema.d.ts)을 만드는 OpenAPI 문서
+
+web/                        # 있음(저장소 최상위): Vite + React + TypeScript
+├─ src/pages/               #    실행 목록, 보기, 시나리오, 수동 조작, 전략 비교
+├─ src/tracks/              #    캔버스 로그 트랙(깊이 축, 시간 축, 재생)
+├─ src/scene/               #    3차원 화면(궤적, 암반 단면)
+├─ src/scenario/, manual/, compare/   # 폼의 모형, 세션 상태, 비교 구성
+├─ src/api/                 #    서버 호출과 응답 형(schema.d.ts는 서버에서 생성)
+├─ src/strings.ts           #    화면의 문구(한국어)는 이 파일 하나에 둔다
+└─ e2e/                     #    브라우저 시험(Playwright)
 ```
 
 Phase 1의 `rigs/`는 `equipment/`와 `interaction/`으로 나눴고, `drilling/`의 조작 변수·효과·로깅 코드는 `engine/`, `mechanics/`, `measurement/`로 옮겼다.
@@ -330,6 +368,7 @@ Phase 3에서 더한 필드. `시간`은 시간 영역 엔진에서만 쓰는 �
 
 - 설정값이 장비 한계, 공구 권장 영역, 현장 허용 영역의 교집합 밖이면 구성 오류다([EQUIPMENT.md](EQUIPMENT.md) §4).
 - 스키마에 없는 키는 오류로 처리한다.
+- 시나리오를 바꿔 여러 번 실행하는 두 형식은 시나리오 밖에 있다. 전략 비교의 구성(`scenarios/compare/*.yaml`: `base`, `variants[].changes`)과 묶음 명세(`scenarios/bundles/*.yaml`: `base`, `patch`, `variants`, `split`)다. 둘 다 바꿀 값을 점으로 이은 경로(`equipment.0.control.rpm`)로 적는다. 형식은 [PHASE4.md](PHASE4.md)의 설계 6과 7, 쓰는 법은 [USER_GUIDE.md](USER_GUIDE.md) §8과 §9.1에 있다.
 - 암종 단위의 모형 계수를 직접 지정하려면 `geology.units.<이름>.coefficients`에 적는다([PHYSICS.md](PHYSICS.md) §9.3).
 - `seeds`를 정수 하나(`seed: 42`)로 주면 세 시드에 같은 값을 쓴다.
 
@@ -355,9 +394,14 @@ mwd-sim presets [--dir DIR]                              # 있음
 mwd-sim version                                          # 있음
 mwd-sim equipment [--profile NAME] [--scenario FILE]     # 있음: 프로파일과 공구 표 보기, 한계 영역 검사
 mwd-sim check LOGDIR [--write] [--all-holes]             # 있음: 계약 검사와 품질 비트 보고(시간 로그 포함)
-mwd-sim import-csv FILE --mapping MAP.yaml --out DIR     # 있음: 외부 로그를 계약 형식으로
-mwd-sim serve                                            # 4
+mwd-sim import-csv FILE --mapping MAP.yaml --out DIR     # 있음: 외부 로그(깊이 로그, 시간 로그)를 계약 형식으로
+mwd-sim bundle SPEC.yaml --out DIR                       # 있음: 변형 실행과 분할 목록(묶음)
+mwd-sim serve [DIR ...] [--workspace DIR] [--host H] [--port N]
+              [--scenarios DIR] [--static DIR] [--build] [--examples] [--open]
+                                                         # 있음: 화면과 API. DIR은 읽기 전용으로 목록에 넣는다
 ```
+
+`serve`는 선택 설치 `web`이 있어야 한다. `--build`는 화면 묶음이 없을 때 `web/`에서 빌드하고, `--examples`는 프리셋 가운데 작업 공간에 실행이 없는 것을 실행해 둔다. `Dockerfile`과 `docker-compose.yml`은 화면을 빌드한 이미지에서 이 명령을 돌린다.
 
 ## 12. 성능 예산
 
@@ -375,10 +419,14 @@ mwd-sim serve                                            # 4
 - 실행: numpy, scipy, pandas, pydantic(v2), pyyaml, typer, matplotlib
 - 개발: pytest, ruff
 - 선택: numba(시간 영역 엔진 가속). 순수 파이썬으로 성능 기준을 지켜서 Phase 3에서는 넣지 않았다
-- Phase 4에서 추가: fastapi, uvicorn
+- 선택 설치 `web`(서버): fastapi, uvicorn, python-multipart. 개발에는 시험용 httpx를 더한다
+- 화면(`web/package.json`): react, react-dom, react-router-dom, zustand, three, @react-three/fiber, @react-three/drei, d3-scale, d3-array, d3-scale-chromatic. 개발에 vite, typescript, vitest, eslint, @playwright/test, openapi-typescript
+- 화면에는 UI 프레임워크, 차트 라이브러리, YAML 라이브러리를 넣지 않는다. 로그 트랙은 캔버스에 직접 그리고, YAML은 서버가 읽고 쓴다
 
 ## 14. 저장소 밖과의 연계
 
 - 해석 도구는 `log/`만 읽는다. `truth/`는 채점할 때만 쓴다.
-- 해석 결과는 `prediction` 표 형식으로 돌려받아 화면에서 정답과 겹쳐 본다.
-- 실제 광산 자료는 이 저장소에 커밋하지 않는다. `import-csv`로 계약 형식으로 바꿔 저장소 밖에 둔다.
+- 해석 결과는 `prediction` 표 형식([DATA_CONTRACT.md](DATA_CONTRACT.md) §3.9)으로 돌려받는다. 실행 디렉터리의 `prediction/`에 두면 화면이 측정값이나 정답과 겹쳐 그린다. 시뮬레이터는 이 표를 읽어 그리기만 하고 값을 평가하지 않는다.
+- 실제 광산 자료는 이 저장소에 커밋하지 않는다. `import-csv`나 화면의 "로그 가져오기"로 계약 형식으로 바꿔 저장소 밖(작업 공간)에 둔다. 가져온 로그에는 정답이 없고, 화면은 그 상태를 정상으로 다룬다.
+- 묶음(`mwd-sim bundle`)은 실행과 함께 분할 목록(`splits.csv`)을 쓴다. 이 목록은 정답 자료로 만든 것이라 `log/` 밖에 둔다. 묶음을 쓰는 학습과 평가는 이 저장소의 범위가 아니다.
+- 서버의 API는 화면을 위한 것이고 같은 컴퓨터에서만 쓴다. 다른 도구는 파일(`log/`, `truth/`, `prediction/`)로 주고받는다.

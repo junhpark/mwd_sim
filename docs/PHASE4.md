@@ -291,7 +291,7 @@ split:
 - [x] 작업 3: 작업 공간, 보기 자료, 운전 지표
 - [x] 작업 4: API 서버 — 읽기
 - [x] 작업 5: API 서버 — 검증, 실행, 미리보기
-- [ ] 작업 6: 화면 뼈대와 실행 목록
+- [x] 작업 6: 화면 뼈대와 실행 목록
 - [ ] 작업 7: 보기 화면 — 로그 트랙과 구간 상세
 - [ ] 작업 8: 보기 화면 — 3차원 (끝나면 초안 PR)
 - [ ] 작업 9: 시나리오 화면
@@ -417,6 +417,15 @@ split:
 - 틀(위쪽 띠, 화면 전환, 오류 표시), 실행 목록 화면, `/meta`를 읽어 두는 상태.
 - Playwright 설정과 첫 시험, CI의 `web`·`e2e` 작업(설계 9).
 - 테스트: 실행 목록에 미리 만든 실행이 나오고, 누르면 보기 화면으로 간다. 브라우저 콘솔에 오류가 없다.
+- 구현하면서 정한 것
+  - 설계 1의 목록에 더해 `typescript-eslint`(ESLint가 TypeScript를 읽는 데 필요)와 형 꾸러미(`@types/react`, `@types/react-dom`, `@types/three`, `@types/d3-*`, `@types/node`)를 개발용으로 넣었다. `@vitejs/plugin-react`는 넣지 않았다(Vite가 JSX를 직접 바꾼다).
+  - TypeScript는 5.9다. `openapi-typescript` 7과 `typescript-eslint` 8이 그 위 판을 아직 받지 않는다.
+  - `@playwright/test`는 1.63.0으로 고정한다. 브라우저는 Playwright가 설치한 Chromium을 쓰고(`npx playwright install chromium`), `PW_CHANNEL=chrome`이나 `PW_CHROMIUM_PATH`로 설치된 브라우저를 쓸 수도 있다. 설계 9의 `channel: 'chrome'`을 기본으로 하지 않은 것은 CI와 작업 환경이 같은 설정으로 돌게 하기 위해서다.
+  - 응답 형은 `npm run gen:api`가 만든다: `python -m mwd_sim.api.openapi`가 OpenAPI 문서를 내고 `openapi-typescript`가 `src/api/schema.d.ts`로 바꾼다.
+  - 브라우저 시험의 서버는 `web/e2e/serve.py`다. 예제 셋(`bench_rotary_time`, `drift_percussive_time`, `bench_rotary`)을 실행하고 가져오기 예제를 더한 작업 공간을 새로 만들어 `web/dist`와 함께 띄운다.
+  - 시험마다 브라우저 콘솔 오류, 화면 오류, 5xx 응답을 모아 하나라도 있으면 실패로 본다(`e2e/helpers.ts`).
+  - 화면 주소는 `/`(실행 목록), `/runs/<run_id>`(보기), `/scenario`, `/manual`, `/compare`다. 위쪽 띠의 "보기"는 마지막으로 연 실행으로 간다.
+  - 지우기는 한 번 더 물어본다(단추가 "지움 / 취소"로 바뀐다).
 
 ### 작업 7. 보기 화면 — 로그 트랙과 구간 상세
 

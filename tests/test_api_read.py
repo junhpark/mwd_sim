@@ -340,3 +340,11 @@ def test_response_times(client: TestClient, ws: Workspace) -> None:
     assert timed(client, "/api/runs/bench_rotary_time/holes/H001/sample?truth=1") < 0.5
     assert len(ws.read("bench_rotary").log["hole"]) == 96
     assert timed(client, "/api/runs/bench_rotary") < 0.2
+
+
+def test_the_openapi_document_lists_the_routes() -> None:
+    from mwd_sim.api.openapi import document
+
+    paths = document()["paths"]
+    assert "/api/runs/{run_id}/holes/{hole_id}/interval" in paths
+    assert all(path.startswith("/api/") for path in paths)

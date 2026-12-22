@@ -1,0 +1,372 @@
+/* One stylesheet, no UI framework. Plot colours come from the server (/api/meta);
+   the colours here are those of the frame around the plots. */
+
+:root {
+  --page: #f4f5f7;
+  --surface: #ffffff;
+  --ink: #191919;
+  --ink-2: #666666;
+  --ink-3: #8f8f8f;
+  --line: #e2e4e8;
+  --line-strong: #c9ccd2;
+  --accent: #257de0;
+  --accent-ink: #1757ac;
+  --accent-soft: #eaf3fe;
+  --danger: #c73637;
+  --danger-soft: #fdeeee;
+  --good: #008a17;
+  --warn-soft: #fff6dd;
+  --radius: 6px;
+  --topbar-h: 48px;
+  font-family:
+    "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--page);
+}
+
+a {
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 650;
+  margin: 0 0 4px;
+}
+h2 {
+  font-size: 15px;
+  font-weight: 650;
+  margin: 0 0 8px;
+}
+h3 {
+  font-size: 13px;
+  font-weight: 650;
+  margin: 0 0 6px;
+}
+p {
+  margin: 0 0 8px;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* ------------------------------------------------------------------ top band */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: var(--topbar-h);
+  flex: none;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--ink);
+}
+.brand:hover {
+  text-decoration: none;
+}
+.brand-name {
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+.brand-sub {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.nav {
+  display: flex;
+  align-self: stretch;
+  gap: 2px;
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  color: var(--ink-2);
+  border-bottom: 2px solid transparent;
+  border-top: 2px solid transparent;
+}
+.nav-item:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+.nav-item.active {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.nav-item.disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+.version {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* -------------------------------------------------------------------- errors */
+
+.errorbar {
+  flex: none;
+  background: var(--danger-soft);
+  border-bottom: 1px solid #f3c7c7;
+}
+.errorbar-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 20px;
+}
+.errorbar-item + .errorbar-item {
+  border-top: 1px solid #f3c7c7;
+}
+.errorbar-text strong {
+  color: var(--danger);
+  margin-right: 6px;
+}
+.errorbar-text ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+/* ---------------------------------------------------------------------- page */
+
+.page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+}
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.page-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.muted {
+  color: var(--ink-2);
+}
+.small {
+  font-size: 12px;
+}
+.mono {
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.nowrap {
+  white-space: nowrap;
+}
+
+.notice {
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+}
+.notice-error {
+  border-color: #f3c7c7;
+  background: var(--danger-soft);
+  color: var(--ink);
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+/* ------------------------------------------------------------------- buttons */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: #f6f7f9;
+  text-decoration: none;
+}
+.btn:disabled {
+  color: var(--ink-3);
+  background: #f6f7f9;
+  cursor: default;
+}
+.btn-primary {
+  color: #ffffff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.btn-primary:hover {
+  background: #2370cd;
+}
+.btn-primary:disabled {
+  color: #ffffff;
+  background: #9dc8f7;
+  border-color: #9dc8f7;
+}
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+.btn-quiet:hover {
+  color: var(--ink);
+  background: #eceef1;
+}
+.btn-danger {
+  color: #ffffff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+.btn-danger:hover {
+  background: #ad2c2d;
+}
+.btn.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* --------------------------------------------------------------------- table */
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.table th,
+.table td {
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--line);
+}
+.table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: #fafbfc;
+  white-space: nowrap;
+}
+.table tr:last-child td {
+  border-bottom: none;
+}
+.table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.table .actions {
+  white-space: nowrap;
+  text-align: right;
+}
+.table .actions > * {
+  margin-left: 4px;
+}
+.row-link {
+  cursor: pointer;
+}
+.row-link:hover td {
+  background: #f8fafc;
+}
+.run-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  font-size: 12px;
+  border-radius: 10px;
+  background: #eceef1;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.badge-simulated {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.badge-manual {
+  background: #e3f6f1;
+  color: #00694f;
+}
+.badge-imported {
+  background: #f1edfd;
+  color: #4a34ad;
+}
+
+.mark {
+  color: var(--ink-3);
+}
+.mark-on {
+  color: var(--ink);
+}
+
+.confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

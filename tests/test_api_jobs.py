@@ -288,10 +288,15 @@ def test_jobs_run_one_at_a_time(client: TestClient) -> None:
     first = client.post("/api/runs", json={"yaml": small(2), "name": "a"}).json()
     second = client.post("/api/runs", json={"yaml": small(1), "name": "b"}).json()
     states = set()
-    while client.get(f"/api/jobs/{first['job_id']}").json()["state"] != "done":
-        states.add(client.get(f"/api/jobs/{second['job_id']}").json()["state"])
+    while True:
+        # The second job's state counts only if the first was still unfinished after it
+        # was read: otherwise the first may end, and the second start, between the reads.
+        state = client.get(f"/api/jobs/{second['job_id']}").json()["state"]
+        if client.get(f"/api/jobs/{first['job_id']}").json()["state"] == "done":
+            break
+        states.add(state)
         time.sleep(0.01)
-    assert states <= {"queued"}
+    assert states == {"queued"}
     assert wait(client, second["job_id"])["state"] == "done"
 
 

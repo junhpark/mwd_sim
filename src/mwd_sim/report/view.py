@@ -543,13 +543,9 @@ def structures(features: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def geology(run: RunData, scenario: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The rock grid of a run (truth data): origin, cell size, shape, unit names, the
-    fields that :func:`geology_field` gives and the structures of the scenario."""
-    grid = run.grid
-    if grid is None:
-        return {"has_truth": False}
-    features = ((scenario or {}).get("geology") or {}).get("features") or []
+def grid_info(grid: Any, features: list[dict[str, Any]]) -> dict[str, Any]:
+    """A rock grid for the 3D view: origin, cell size, shape, unit names, the fields
+    that :func:`grid_field` gives and the structures of the scenario."""
     return {
         "has_truth": True,
         "origin_m": [float(v) for v in grid.origin_m],
@@ -566,6 +562,14 @@ def geology(run: RunData, scenario: dict[str, Any] | None = None) -> dict[str, A
     }
 
 
+def geology(run: RunData, scenario: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The rock grid of a run (truth data)."""
+    if run.grid is None:
+        return {"has_truth": False}
+    features = ((scenario or {}).get("geology") or {}).get("features") or []
+    return grid_info(run.grid, features)
+
+
 def _field_array(grid: Any, name: str) -> np.ndarray:
     from mwd_sim import units
 
@@ -579,12 +583,90 @@ def _field_range(grid: Any, name: str) -> dict[str, Any]:
     return {"min": six(values.min()), "max": six(values.max())}
 
 
-def geology_field(run: RunData, name: str) -> bytes:
-    """One field of the rock grid as raw bytes: little-endian, C order over the index
+def grid_field(grid: Any, name: str) -> bytes:
+    """One field of a rock grid as raw bytes: little-endian, C order over the index
     ``[east, north, up]``; ``unit_id`` and ``is_void`` as uint8, the others float32."""
-    if run.grid is None:
-        raise NotFound(f"run '{run.name}' has no rock grid")
     if name not in GEOLOGY_FIELDS:
         raise NotFound(f"the rock grid has no field '{name}'; fields: {list(GEOLOGY_FIELDS)}")
     dtype = np.dtype(GEOLOGY_FIELDS[name]).newbyteorder("<")
-    return np.ascontiguousarray(_field_array(run.grid, name), dtype=dtype).tobytes(order="C")
+    return np.ascontiguousarray(_field_array(grid, name), dtype=dtype).tobytes(order="C")
+
+
+def geology_field(run: RunData, name: str) -> bytes:
+    """One field of the rock grid of a run (truth data)."""
+    if run.grid is None:
+        raise NotFound(f"run '{run.name}' has no rock grid")
+    return grid_field(run.grid, name)
+
+
+# --------------------------------------------------------------------- equipment
+
+
+def _scaled(value: float | None, scale: float) -> float | None:
+    return None if value is None else six(value * scale)
+
+
+def _pair(values: tuple[float, float] | None, scale: float) -> list[float | None] | None:
+    return None if values is None else [six(values[0] * scale), six(values[1] * scale)]
+
+
+def equipment_catalog() -> dict[str, Any]:
+    """Equipment profiles, motor options and tools of ``data/`` for the scenario
+    form, in the units of the scenario fields (mm, kN, rpm, bar). A value that the
+    source does not give is None."""
+    from typing import get_args
+
+    from mwd_sim import units
+    from mwd_sim.config import ControlMode, Method
+    from mwd_sim.equipment.profiles import load_motor_options, load_profiles
+    from mwd_sim.equipment.tools import TOOL_KIND, load_tools
+
+    to_rpm = units.S_PER_MIN / units.RAD_PER_REV
+    to_bar = 1.0 / units.PA_PER_BAR
+    motors = load_motor_options()
+    profiles = [
+        {
+            "profile": p.profile,
+            "method": p.method,
+            "hole_d_mm": _pair(p.hole_d_range_m, 1e3),
+            "feed_force_max_kn": _scaled(p.feed_force_max_n, 1e-3),
+            "rpm_max": _scaled(p.rot_speed_max_rad_s, to_rpm),
+            "torque_max_nm": _scaled(p.torque_max_nm, 1.0),
+            "impact_power_kw": _scaled(p.impact_power_w, 1e-3),
+            "impact_freq_hz": _scaled(p.impact_freq_hz, 1.0),
+            "impact_pressure_max_bar": _scaled(p.impact_pressure_max_pa, to_bar),
+            "motors": [
+                {
+                    "motor": m.motor,
+                    "torque_max_nm": six(m.torque_max_nm),
+                    "rpm_max": six(m.rot_speed_max_rad_s * to_rpm),
+                    "source": m.source,
+                }
+                for m in motors.get(p.profile, {}).values()
+            ],
+            "source": p.source,
+            "notes": p.notes,
+        }
+        for p in load_profiles().values()
+    ]
+    tools = [
+        {
+            "tool_id": t.tool_id,
+            "kind": t.kind,
+            "methods": [m for m, kind in TOOL_KIND.items() if kind == t.kind],
+            "series": t.series,
+            "variant": t.variant,
+            "size_mm": _pair(t.size_range_m, 1e3),
+            "wob_kn": _pair(t.wob_range_n, 1e-3),
+            "rpm": _pair(t.rot_speed_range_rad_s, to_rpm),
+            "source": t.source,
+            "notes": t.notes,
+        }
+        for t in load_tools().values()
+    ]
+    return {
+        "profiles": profiles,
+        "tools": tools,
+        "methods": list(get_args(Method)),
+        "control_modes": list(get_args(ControlMode)),
+    }

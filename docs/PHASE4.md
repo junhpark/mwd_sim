@@ -290,7 +290,7 @@ split:
 - [x] 작업 2: 실행 중 입력과 수동 세션
 - [x] 작업 3: 작업 공간, 보기 자료, 운전 지표
 - [x] 작업 4: API 서버 — 읽기
-- [ ] 작업 5: API 서버 — 검증, 실행, 미리보기
+- [x] 작업 5: API 서버 — 검증, 실행, 미리보기
 - [ ] 작업 6: 화면 뼈대와 실행 목록
 - [ ] 작업 7: 보기 화면 — 로그 트랙과 구간 상세
 - [ ] 작업 8: 보기 화면 — 3차원 (끝나면 초안 PR)
@@ -399,6 +399,17 @@ split:
   - API로 실행한 결과의 `scenario.yaml`을 내려받아 `mwd-sim run`으로 다시 실행하면 CSV가 바이트 단위로 같다.
   - 작업의 진행이 공 수만큼 오르고 끝나면 실행이 목록에 나온다. 실패한 작업은 오류를 남기고 실행 디렉터리를 남기지 않는다.
   - 지질 미리보기의 격자가 같은 시드로 실행한 `geology.npz`와 같다.
+- 구현하면서 정한 것
+  - 요청 본문은 `{"yaml": "..."}`이고 1 MB까지 받는다. `POST /runs`는 `name`(실행 이름, 기본값은 시나리오 이름)도 받는다.
+  - 검증은 `mwd_sim/validation.py`가 한다. 검사 자체는 `mwd-sim validate`와 같고, 결과를 `{"loc": "equipment.0.control.rpm", "msg": ...}` 목록으로 모은다. 시나리오 전체에 걸린 오류(운전 한계, 공 이름)는 글 앞의 경로를 떼어 `loc`으로 옮긴다. 이를 위해 피드 한계 오류는 준 필드(`control.feed_force_kn` 또는 `control.feed_pressure_bar`)를, 모르는 프로파일과 공구는 `profile`, `tool.id`를 글 앞에 적는다.
+  - `POST /scenarios/validate`는 검증 결과가 본문이므로 문제가 있어도 200이다(`ok: false`). `POST /runs`는 같은 문제를 422(`invalid_scenario`)의 `errors`로 돌려주고 작업을 만들지 않는다.
+  - 운전 한계(`limits`)는 시나리오가 맞을 때만 온다. 설정판마다 `control.feed_force_kn`, `control.feed_pressure_bar`, `control.rpm`, `control.percussion_pressure_bar`의 하한·상한을 그 필드의 단위로, 출처와 함께 준다. 화면이 단위를 바꾸지 않는다.
+  - 지질 미리보기는 `geology`와 시드만 맞으면 된다(편집 중인 시나리오의 나머지는 보지 않는다). 응답은 `GET /runs/{id}/geology`와 같은 꼴에 `preview_id`와 `seed`가 붙고, 필드 배열은 `GET /scenarios/geology-preview/{preview_id}/{field}.bin`으로 읽는다. 서버는 마지막 미리보기 4개를 메모리에 둔다. 설계 3의 표에 없는 경로 하나가 늘었다.
+  - 작업은 스레드 하나가 온 순서대로 처리한다(`api/jobs.py`). 상태는 `queued`, `running`, `done`, `failed`이고 `GET /jobs`가 목록을 준다. 서버를 다시 켜면 작업 목록은 비워진다.
+  - 실행은 작업 공간의 `.tmp/` 아래에 쓰고, 다 쓴 뒤에 `runs/<run_id>`로 옮긴다. 실패하면 임시 디렉터리를 지운다. 내려받는 zip도 `.tmp/`에 만들고 보낸 뒤 지운다.
+  - API로 만든 실행은 확인 그림을 그리지 않는다(화면이 그린다).
+  - 시나리오 저장은 `PUT /presets/{name}`이다(작업 9에서 쓴다). 검증에 걸리는 초안도 저장한다. 예제와 같은 이름은 409(`name_taken`)다.
+  - 읽기 전용 실행을 지우려 하면 403(`read_only`)이다.
 
 ### 작업 6. 화면 뼈대와 실행 목록
 

@@ -371,6 +371,12 @@ def plan_holes(cfg: Scenario, rigs: list[RigConfig] | None = None) -> list[Hole]
     return holes
 
 
+def geology_grid(geology: Any, seed: int) -> RockGrid:
+    """The rock grid of a scenario: its geology section and the geology seed. A run
+    and a preview of the same scenario build the same grid."""
+    return build_grid(geology, _rng(seed, _STREAM_GEOLOGY))
+
+
 @dataclass(frozen=True)
 class HoleContext:
     """What the engine needs to drill one hole of a run."""
@@ -398,7 +404,7 @@ class RunAssembly:
         seeds = cfg.seeds
         self.rigs = cfg.rig_configs()
         self.holes = plan_holes(cfg, self.rigs)
-        self.grid = build_grid(cfg.geology, _rng(seeds.geology, _STREAM_GEOLOGY))
+        self.grid = geology_grid(cfg.geology, seeds.geology)
         operators = list(dict.fromkeys(rig.operator_id for rig in self.rigs))
         self._operator_factors = {
             operator: draw_operator_factors(

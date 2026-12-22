@@ -563,8 +563,14 @@ def resolve_rig_config(
     Raises ``EquipmentError`` naming the violated limit and its source.
     """
     method = entry.method
-    profile = get_profile(entry.profile, method) if entry.profile is not None else None
-    tool = get_tool(entry.tool.id) if entry.tool.id is not None else None
+    try:
+        profile = get_profile(entry.profile, method) if entry.profile is not None else None
+    except ValueError as error:
+        raise EquipmentError(f"profile: {error}") from error
+    try:
+        tool = get_tool(entry.tool.id) if entry.tool.id is not None else None
+    except ValueError as error:
+        raise EquipmentError(f"tool.id: {error}") from error
     if tool is not None and tool.kind != TOOL_KIND[method]:
         raise EquipmentError(
             f"tool.id: '{tool.tool_id}' is a {tool.kind}, which does not fit method {method}"
@@ -673,8 +679,13 @@ def resolve_rig_config(
 
     # A legacy percussive model takes the feed as a pressure only; there is no force to check.
     legacy_percussive = model == "simple_v0" and method != "ROTARY"
+    feed_field = "feed_force_kn" if c.feed_force_kn is not None else "feed_pressure_bar"
     _check_window(
-        "control: feed force", "kN", None if legacy_percussive else feed_force, feed_min, feed_max
+        f"control.{feed_field}: feed force",
+        "kN",
+        None if legacy_percussive else feed_force,
+        feed_min,
+        feed_max,
     )
     _check_window(
         "control.rpm: rotation speed", "rpm", control.get("rot_speed_rad_s"), speed_min, speed_max

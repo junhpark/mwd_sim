@@ -169,6 +169,13 @@ class Workspace:
                 found[run_id] = path
         return found
 
+    def tmp_dir(self) -> Path:
+        """Directory for files in the making (a run before it is complete, a zip
+        file on its way out), inside the workspace."""
+        path = self.root / ".tmp"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
     def new_run_id(self, name: str) -> str:
         """``<name>-<YYYYMMDD-HHMMSS>-<4 hex digits>``, not yet taken."""
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")

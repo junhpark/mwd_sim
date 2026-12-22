@@ -292,8 +292,130 @@ class Kpi(_Model):
     notes: list[str]
 
 
+# --------------------------------------------------------------------- scenarios
+
+
+class Problem(_Model):
+    loc: str
+    msg: str
+
+
+class PresetInfo(_Model):
+    name: str
+    source: str  # preset (an example of the package), workspace
+    note: str
+
+
+class PresetList(_Model):
+    presets: list[PresetInfo]
+
+
+class Preset(_Model):
+    name: str
+    yaml: str
+    scenario: dict[str, Any] | None = None  # defaults filled in; None if not valid
+    errors: list[Problem]
+
+
+class MotorOption(_Model):
+    motor: str
+    torque_max_nm: float
+    rpm_max: float
+    source: str
+
+
+class Profile(_Model):
+    profile: str
+    method: str
+    hole_d_mm: list[float | None] | None = None
+    feed_force_max_kn: float | None = None
+    rpm_max: float | None = None
+    torque_max_nm: float | None = None
+    impact_power_kw: float | None = None
+    impact_freq_hz: float | None = None
+    impact_pressure_max_bar: float | None = None
+    motors: list[MotorOption]
+    source: str
+    notes: str
+
+
+class Tool(_Model):
+    tool_id: str
+    kind: str
+    methods: list[str]
+    series: str
+    variant: str
+    size_mm: list[float | None] | None = None
+    wob_kn: list[float | None] | None = None
+    rpm: list[float | None] | None = None
+    source: str
+    notes: str
+
+
+class EquipmentCatalog(_Model):
+    profiles: list[Profile]
+    tools: list[Tool]
+    methods: list[str]
+    control_modes: list[str]
+
+
+class SettingLimit(_Model):
+    """Bounds of one scenario field, in the unit of that field."""
+
+    field: str  # path below the equipment entry, e.g. control.rpm
+    unit: str
+    low: float | None = None
+    high: float | None = None
+    low_source: str | None = None
+    high_source: str | None = None
+
+
+class ConfigLimits(_Model):
+    config_id: str
+    method: str
+    profile: str | None = None
+    tool_id: str | None = None
+    settings: list[SettingLimit]
+    torque_max_nm: float | None = None
+    torque_max_source: str | None = None
+    rot_power_max_kw: float | None = None
+    rot_power_max_source: str | None = None
+    assumed: list[str]
+
+
+class Validation(_Model):
+    ok: bool
+    errors: list[Problem]
+    scenario: dict[str, Any] | None = None
+    holes: int | None = None
+    limits: list[ConfigLimits]
+
+
+class GeologyPreview(Geology):
+    preview_id: str
+    seed: int
+
+
+class Job(_Model):
+    job_id: str
+    kind: str
+    name: str
+    state: str  # queued, running, done, failed
+    done: int
+    total: int
+    result_id: str | None = None
+    run_id: str | None = None
+    error: str | None = None
+
+
+class JobList(_Model):
+    jobs: list[Job]
+
+
 ERRORS: dict[int | str, dict[str, Any]] = {
     400: {"model": ErrorBody},
+    403: {"model": ErrorBody},
     404: {"model": ErrorBody},
+    409: {"model": ErrorBody},
     422: {"model": ErrorBody},
 }

@@ -317,6 +317,7 @@ Phase 3에서 더한 필드. `시간`은 시간 영역 엔진에서만 쓰는 �
 | `equipment[].sensors` | `offset`, `tau_s`, `delay_s`, `noise_cv`, `range` | 채널별 센서 사슬 값. `range`는 포화 범위(SI) | 시간 |
 | `equipment[].assumed`, `actual` | `feed`, `contact`, `rotation`, `string`, `air`, `water`, `cuttings`의 시간 영역 값 | 움직이는 질량, 접촉 강성, 구동 시상수와 처짐, 공벽 토크, 공압, 수세, 암분의 가정값([EQUIPMENT.md](EQUIPMENT.md) §4) | 시간 |
 | `operation.actions` | `type`: `flush_only`, `stop`, `abort`, `reenter` | `at_md_m`에서 하는 운전 조작. `hole_id`나 `config_id`로 대상을 좁힌다 | 시간 |
+| `operation.commands` | `type`: `set`, `mode`, `flush_only`, `stop`, `reenter`, `abort` | `hole_id`의 공을 시작한 뒤 `t_s`초에 하는 조작. 그 시각 이후 첫 제어 주기에 적용한다. `set`은 설정값(`feed_pressure_bar`, `rpm`, `percussion_pressure_bar`)을 바꾸고, 그 뒤로는 계획값 대신 쓰인다. `mode`는 제어 모드를 바꾼다(`mode`, 필요하면 `rop_m_per_min`이나 `rot_pressure_bar`). 설정값이 운전 한계 밖이면 구성 오류다. 수동 조작이 남기는 기록이 이 형식이다 | 시간 |
 | `geology.features` | `type: joint` | 유한 절리면(`center_m`, `strike_deg`, `dip_deg`, `radius_m`, `aperture_m`, `filling`, `strength_factor`) | 시간 |
 | | `type: thin_layer` | 얇은 층(`point_m`, `strike_deg`, `dip_deg`, `thickness_m`, `unit`) | 시간 |
 | `geology.units.<이름>` | `density_kg_m3` | 암분 질량에 쓰는 밀도 | 시간 |

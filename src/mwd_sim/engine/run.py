@@ -5,18 +5,19 @@ selects the function that computes one hole.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from mwd_sim.config import Scenario, Seeds
+from mwd_sim.config import CommandConfig, Scenario, Seeds
 from mwd_sim.contract import tables
 from mwd_sim.drilling.pattern import Hole, check_holes_in_grid, generate_holes
 from mwd_sim.engine import effects as fx
 from mwd_sim.engine.controls import draw_operator_factors
-from mwd_sim.equipment.rig_config import RigConfig
+from mwd_sim.equipment.rig_config import RigConfig, setting_window
 from mwd_sim.geology.build import build_grid
 from mwd_sim.geology.grid import RockGrid
 from mwd_sim.geology.joints import joints_table, planes_from_config
@@ -93,6 +94,7 @@ class HoleOutput:
     end_reason: str = "planned_depth"
     sample: pd.DataFrame | None = None  # time log (time-domain engine, ``time+depth``)
     sample_truth: pd.DataFrame | None = None
+    commands: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,8 @@ class RunResult:
     log: dict[str, pd.DataFrame]
     truth: dict[str, pd.DataFrame]
     steps: dict[str, Any] = field(default_factory=dict, repr=False)
+    # Commands by time and what became of them: hole_id, t_s, type, taken, note.
+    commands: list[dict[str, Any]] = field(default_factory=list, repr=False)
 
     @property
     def name(self) -> str:
@@ -282,31 +286,79 @@ def _hole_engine(kind: str) -> Any:
     return time_domain.simulate_hole
 
 
-def _check_hole_ids(cfg: Scenario, hole_ids: set[str]) -> None:
-    """Actions and injections that name a hole must name one of the pattern."""
-    named = [
-        (f"operation.actions[{i}]", action.hole_id)
-        for i, action in enumerate(cfg.operation.actions)
-    ] + [
-        (f"effects.injections[{i}]", getattr(injection, "hole_id", None))
-        for i, injection in enumerate(cfg.effects.injections)
-    ]
+def _check_hole_ids(cfg: Scenario, holes: list[Hole], rigs: list[RigConfig]) -> None:
+    """Actions, commands and injections that name a hole must name one of the pattern;
+    the settings of a command must lie inside the operating limits of the
+    configuration that drills the hole."""
+    by_id = {hole.hole_id: hole for hole in holes}
+    named = (
+        [
+            (f"operation.actions[{i}]", action.hole_id)
+            for i, action in enumerate(cfg.operation.actions)
+        ]
+        + [
+            (f"operation.commands[{i}]", command.hole_id)
+            for i, command in enumerate(cfg.operation.commands)
+        ]
+        + [
+            (f"effects.injections[{i}]", getattr(injection, "hole_id", None))
+            for i, injection in enumerate(cfg.effects.injections)
+        ]
+    )
     for where, hole_id in named:
-        if hole_id is not None and hole_id not in hole_ids:
+        if hole_id is not None and hole_id not in by_id:
             raise ValueError(f"{where}.hole_id '{hole_id}' is not a hole of the pattern")
+    rig_by_id = {rig.config_id: rig for rig in rigs}
+    for i, command in enumerate(cfg.operation.commands):
+        rig = rig_by_id[by_id[command.hole_id].config_id]
+        problem = command_problem(command, rig)
+        if problem:
+            raise ValueError(f"operation.commands[{i}]{problem}")
 
 
-def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
-    """Build the rock grid, drill every hole configuration by configuration and collect
-    the tables of the data contract.
+_SETTING_FIELDS = {
+    "feed_pressure_pa": ("feed_pressure_bar", 1e-5, "bar"),
+    "omega_rad_s": ("rpm", 60.0 / (2.0 * np.pi), "rpm"),
+    "percussion_pressure_pa": ("percussion_pressure_bar", 1e-5, "bar"),
+}
 
-    Rows are ordered by equipment configuration (scenario order), drilling order and
-    depth. Each configuration has its own clock starting at zero, as if all rigs
-    started together. ``keep_steps`` keeps the per-step arrays of every hole.
-    """
-    simulate_hole = _hole_engine(cfg.engine.kind)
+
+def command_problem(command: CommandConfig, rig: RigConfig) -> str:
+    """What is wrong with a command for the configuration that takes it: an empty
+    string, or a text that starts with the field (``.rpm: ...``)."""
+    values = command.values()
+    if command.type == "set":
+        window = setting_window(rig)
+        for name, (field_name, scale, unit) in _SETTING_FIELDS.items():
+            if name not in values:
+                continue
+            if name not in window:
+                return f".{field_name}: not a setting of method {rig.method}"
+            low, high = window[name]
+            value = values[name]
+            if not low * (1 - 1e-9) <= value <= high * (1 + 1e-9):
+                top = "no upper limit" if high == np.inf else f"{high * scale:.6g} {unit}"
+                return (
+                    f".{field_name}: {value * scale:.6g} {unit} is outside the operating "
+                    f"limits of configuration '{rig.config_id}' "
+                    f"({low * scale:.6g} {unit} to {top})"
+                )
+    elif command.type == "mode":
+        if command.mode == "const_rop" and "rop_m_s" not in values and "rop_m_s" not in rig.control:
+            return ".rop_m_per_min: mode const_rop needs a target rate"
+        if (
+            command.mode == "rot_pressure_feed"
+            and "rot_pressure_pa" not in values
+            and "rot_pressure_pa" not in rig.control
+        ):
+            return ".rot_pressure_bar: mode rot_pressure_feed needs a reference pressure"
+    return ""
+
+
+def plan_holes(cfg: Scenario, rigs: list[RigConfig] | None = None) -> list[Hole]:
+    """The holes of a scenario with their paths, checked against the rock grid and the
+    hole names that actions, commands and injections use. Builds no rock."""
     seeds = cfg.seeds
-    rigs = cfg.rig_configs()
     holes = with_paths(
         generate_holes(cfg.pattern, cfg.config_ids),
         cfg.effects.deviation,
@@ -315,127 +367,229 @@ def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
         lambda index: _rng(seeds.sensor, _STREAM_HOLE, index, 4),
     )
     check_holes_in_grid(holes, cfg.geology.grid)
-    _check_hole_ids(cfg, {hole.hole_id for hole in holes})
-    grid = build_grid(cfg.geology, _rng(seeds.geology, _STREAM_GEOLOGY))
+    _check_hole_ids(cfg, holes, cfg.rig_configs() if rigs is None else rigs)
+    return holes
 
-    operators = list(dict.fromkeys(rig.operator_id for rig in rigs))
-    operator_factors = {
-        operator: draw_operator_factors(
-            cfg.effects.control_variation.operator_cv, _rng(seeds.operation, _STREAM_OPERATOR, i)
-        )
-        for i, operator in enumerate(operators)
-    }
 
-    intervals: list[pd.DataFrame] = []
-    truths: list[pd.DataFrame] = []
-    events: list[dict[str, Any]] = []
-    truth_events: list[dict[str, Any]] = []
-    runs: list[dict[str, Any]] = []
-    run_truths: list[dict[str, Any]] = []
-    times: dict[str, tuple[float, float]] = {}
-    reasons: dict[str, str] = {}
-    all_steps: dict[str, Any] = {}
-    samples: list[pd.DataFrame] = []
-    sample_truths: list[pd.DataFrame] = []
-    wear = cfg.effects.bit_wear
-    for rig_index, rig in enumerate(rigs):
-        model = make_model(rig, cfg)
-        state = ConfigState(config_id=rig.config_id)
-        if wear.enabled:
-            state.bit_life_m = fx.draw_bit_life_m(
-                wear, _rng(seeds.operation, _STREAM_RIG, rig_index)
+@dataclass(frozen=True)
+class HoleContext:
+    """What the engine needs to drill one hole of a run."""
+
+    hole: Hole
+    rig: RigConfig
+    model: Any
+    state: ConfigState
+    rngs: HoleRngs
+    operator_factors: dict[str, float]
+
+
+class RunAssembly:
+    """A run in three steps (docs/PHASE4.md, design 5): start it, add one hole after
+    the other, finish it. ``run_scenario`` and manual control share it.
+
+    Starting builds the holes, the rock grid and the state of every configuration.
+    ``order`` is the drilling order: configuration by configuration (scenario order),
+    each in its own drilling order. Holes must be added in that order.
+    """
+
+    def __init__(self, cfg: Scenario, keep_steps: bool = False) -> None:
+        self.cfg = cfg
+        self.keep_steps = keep_steps
+        seeds = cfg.seeds
+        self.rigs = cfg.rig_configs()
+        self.holes = plan_holes(cfg, self.rigs)
+        self.grid = build_grid(cfg.geology, _rng(seeds.geology, _STREAM_GEOLOGY))
+        operators = list(dict.fromkeys(rig.operator_id for rig in self.rigs))
+        self._operator_factors = {
+            operator: draw_operator_factors(
+                cfg.effects.control_variation.operator_cv,
+                _rng(seeds.operation, _STREAM_OPERATOR, i),
             )
-        rig_holes = sorted(
-            (h for h in holes if h.config_id == rig.config_id), key=lambda h: h.order
+            for i, operator in enumerate(operators)
+        }
+        wear = cfg.effects.bit_wear
+        self._rig = {rig.config_id: rig for rig in self.rigs}
+        self._model = {rig.config_id: make_model(rig, cfg) for rig in self.rigs}
+        self._state: dict[str, ConfigState] = {}
+        for rig_index, rig in enumerate(self.rigs):
+            state = ConfigState(config_id=rig.config_id)
+            if wear.enabled:
+                state.bit_life_m = fx.draw_bit_life_m(
+                    wear, _rng(seeds.operation, _STREAM_RIG, rig_index)
+                )
+            self._state[rig.config_id] = state
+        self.order = [
+            hole
+            for rig in self.rigs
+            for hole in sorted(
+                (h for h in self.holes if h.config_id == rig.config_id), key=lambda h: h.order
+            )
+        ]
+        self.intervals: list[pd.DataFrame] = []
+        self.truths: list[pd.DataFrame] = []
+        self.events: list[dict[str, Any]] = []
+        self.truth_events: list[dict[str, Any]] = []
+        self._runs: dict[str, list[dict[str, Any]]] = {rig.config_id: [] for rig in self.rigs}
+        self._run_truths: dict[str, list[dict[str, Any]]] = {r.config_id: [] for r in self.rigs}
+        self.times: dict[str, tuple[float, float]] = {}
+        self.reasons: dict[str, str] = {}
+        self.steps: dict[str, Any] = {}
+        self.samples: list[pd.DataFrame] = []
+        self.sample_truths: list[pd.DataFrame] = []
+        self.commands: list[dict[str, Any]] = []
+
+    def context(self, hole: Hole) -> HoleContext:
+        """The configuration, model, state and random streams that drill ``hole``."""
+        rig = self._rig[hole.config_id]
+        return HoleContext(
+            hole,
+            rig,
+            self._model[rig.config_id],
+            self._state[rig.config_id],
+            HoleRngs.for_hole(self.cfg.seeds, hole.index),
+            self._operator_factors[rig.operator_id],
         )
-        for hole in rig_holes:
-            rngs = HoleRngs.for_hole(seeds, hole.index)
-            out = simulate_hole(
-                hole, grid, rig, model, state, cfg, rngs, operator_factors[rig.operator_id]
+
+    def add(self, context: HoleContext, out: HoleOutput) -> None:
+        """Take the tables of a finished hole and change the bit if it is worn."""
+        hole, rig, state = context.hole, context.rig, context.state
+        self.intervals.append(out.interval)
+        self.truths.append(out.interval_truth)
+        self.events.extend(out.events)
+        self.truth_events.extend(out.truth_events)
+        self.times[hole.hole_id] = (out.t_start_s, out.t_end_s)
+        self.reasons[hole.hole_id] = out.end_reason
+        self.commands.extend(out.commands)
+        if out.sample is not None and out.sample_truth is not None:
+            self.samples.append(out.sample)
+            self.sample_truths.append(out.sample_truth)
+        if self.keep_steps:
+            self.steps[hole.hole_id] = out.steps
+        # A worn bit is replaced before the next hole (docs/v0/PHYSICS.md §5.2).
+        if self.cfg.effects.bit_wear.enabled and state.bit_drilled_m > state.bit_life_m:
+            run, run_truth = _finish_run(state, rig, "worn")
+            self._runs[rig.config_id].append(run)
+            self._run_truths[rig.config_id].append(run_truth)
+            self.events.append(
+                {
+                    "hole_id": hole.hole_id,
+                    "pass_id": PASS_ID,
+                    "t_start_s": out.t_end_s,
+                    "t_end_s": state.clock_s,
+                    "type": "bit_change",
+                    "source": "operator",
+                    "result": "new_bit",
+                }
             )
-            intervals.append(out.interval)
-            truths.append(out.interval_truth)
-            events.extend(out.events)
-            truth_events.extend(out.truth_events)
-            times[hole.hole_id] = (out.t_start_s, out.t_end_s)
-            reasons[hole.hole_id] = out.end_reason
-            if out.sample is not None and out.sample_truth is not None:
-                samples.append(out.sample)
-                sample_truths.append(out.sample_truth)
-            if keep_steps:
-                all_steps[hole.hole_id] = out.steps
-            # A worn bit is replaced before the next hole (docs/v0/PHYSICS.md §5.2).
-            if wear.enabled and state.bit_drilled_m > state.bit_life_m:
-                run, run_truth = _finish_run(state, rig, "worn")
+            _replace_bit(state, self.cfg, context.rngs.bit)
+
+    def finish(self, cfg: Scenario | None = None, holes: list[Hole] | None = None) -> RunResult:
+        """The tables of the data contract. ``cfg`` and ``holes`` replace the scenario
+        and the hole list of the result: manual control gives the scenario that
+        reproduces what was drilled, with the holes that were started."""
+        cfg = self.cfg if cfg is None else cfg
+        holes = self.holes if holes is None else holes
+        rigs, grid, seeds = self.rigs, self.grid, cfg.seeds
+        intervals, truths = self.intervals, self.truths
+        events, truth_events = self.events, self.truth_events
+        times, reasons = self.times, self.reasons
+        samples, sample_truths = self.samples, self.sample_truths
+        runs: list[dict[str, Any]] = []
+        run_truths: list[dict[str, Any]] = []
+        for rig in rigs:
+            state = self._state[rig.config_id]
+            runs.extend(self._runs[rig.config_id])
+            run_truths.extend(self._run_truths[rig.config_id])
+            if state.run_hole_first is not None:
+                run, run_truth = _finish_run(state, rig, "")
                 runs.append(run)
                 run_truths.append(run_truth)
-                events.append(
-                    {
-                        "hole_id": hole.hole_id,
-                        "pass_id": PASS_ID,
-                        "t_start_s": out.t_end_s,
-                        "t_end_s": state.clock_s,
-                        "type": "bit_change",
-                        "source": "operator",
-                        "result": "new_bit",
-                    }
-                )
-                _replace_bit(state, cfg, rngs.bit)
-        if state.run_hole_first is not None:
-            run, run_truth = _finish_run(state, rig, "")
-            runs.append(run)
-            run_truths.append(run_truth)
 
-    survey = plan_survey(holes)
-    if cfg.survey.measured.enabled:
-        survey = pd.concat(
-            [survey, measured_survey(holes, cfg.survey.measured.sigma_deg)], ignore_index=True
-        )
-    interval = pd.concat(intervals, ignore_index=True) if intervals else pd.DataFrame()
-    if len(interval):
-        interval = apply_quality(
-            interval, rigs, set(survey["hole_id"]), from_samples=cfg.engine.time_domain
-        )
-    event = pd.DataFrame(events)
-    event.insert(0, "event_id", np.arange(1, len(event) + 1))
-    event_truth = pd.DataFrame(truth_events)
-    event_truth.insert(0, "event_id", np.arange(1, len(event_truth) + 1))
+        survey = plan_survey(holes)
+        if cfg.survey.measured.enabled:
+            survey = pd.concat(
+                [survey, measured_survey(holes, cfg.survey.measured.sigma_deg)], ignore_index=True
+            )
+        interval = pd.concat(intervals, ignore_index=True) if intervals else pd.DataFrame()
+        if len(interval):
+            interval = apply_quality(
+                interval, rigs, set(survey["hole_id"]), from_samples=cfg.engine.time_domain
+            )
+        event = pd.DataFrame(events)
+        event.insert(0, "event_id", np.arange(1, len(event) + 1))
+        event_truth = pd.DataFrame(truth_events)
+        event_truth.insert(0, "event_id", np.arange(1, len(event_truth) + 1))
 
-    log = {
-        "rig_config": rig_config_table(rigs),
-        "hole": _hole_table(cfg, holes, times, reasons),
-        "survey": survey,
-        "tool_run": pd.DataFrame(runs),
-        "event": event,
-        "interval": interval,
-    }
-    if cfg.labels:
-        log["label"] = make_labels(
-            cfg.labels,
-            holes,
-            grid,
-            cfg.engine.dz_m,
-            lambda *key: _rng(seeds.geology, _STREAM_LABEL, *key),
+        log = {
+            "rig_config": rig_config_table(rigs),
+            "hole": _hole_table(cfg, holes, times, reasons),
+            "survey": survey,
+            "tool_run": pd.DataFrame(runs),
+            "event": event,
+            "interval": interval,
+        }
+        if cfg.labels:
+            log["label"] = make_labels(
+                cfg.labels,
+                holes,
+                grid,
+                cfg.engine.dz_m,
+                lambda *key: _rng(seeds.geology, _STREAM_LABEL, *key),
+            )
+        truth = {
+            "interval_truth": pd.concat(truths, ignore_index=True) if truths else pd.DataFrame(),
+            "event_truth": event_truth,
+            "tool_truth": pd.DataFrame(run_truths),
+        }
+        if samples:
+            log["sample"] = pd.concat(samples, ignore_index=True)
+            truth["sample_truth"] = pd.concat(sample_truths, ignore_index=True)
+        planes = planes_from_config(cfg.geology.features)
+        if planes:
+            truth["joints"] = joints_table(planes)
+        if cfg.effects.deviation.enabled:
+            truth["survey_truth"] = true_survey(holes)
+        return RunResult(
+            scenario=cfg,
+            grid=grid,
+            holes=holes,
+            rig_configs=rigs,
+            log={name: tables.conform(name, frame) for name, frame in log.items()},
+            truth={name: tables.conform(name, frame) for name, frame in truth.items()},
+            steps=dict(self.steps),
+            commands=list(self.commands),
         )
-    truth = {
-        "interval_truth": pd.concat(truths, ignore_index=True) if truths else pd.DataFrame(),
-        "event_truth": event_truth,
-        "tool_truth": pd.DataFrame(run_truths),
-    }
-    if samples:
-        log["sample"] = pd.concat(samples, ignore_index=True)
-        truth["sample_truth"] = pd.concat(sample_truths, ignore_index=True)
-    planes = planes_from_config(cfg.geology.features)
-    if planes:
-        truth["joints"] = joints_table(planes)
-    if cfg.effects.deviation.enabled:
-        truth["survey_truth"] = true_survey(holes)
-    return RunResult(
-        scenario=cfg,
-        grid=grid,
-        holes=holes,
-        rig_configs=rigs,
-        log={name: tables.conform(name, frame) for name, frame in log.items()},
-        truth={name: tables.conform(name, frame) for name, frame in truth.items()},
-        steps=all_steps,
-    )
+
+
+def run_scenario(
+    cfg: Scenario,
+    keep_steps: bool = False,
+    progress: Callable[[int, int], None] | None = None,
+) -> RunResult:
+    """Build the rock grid, drill every hole configuration by configuration and collect
+    the tables of the data contract.
+
+    Rows are ordered by equipment configuration (scenario order), drilling order and
+    depth. Each configuration has its own clock starting at zero, as if all rigs
+    started together. ``keep_steps`` keeps the per-step arrays of every hole.
+    ``progress`` is called after every hole with the number of holes done and the
+    number of holes of the run.
+    """
+    simulate_hole = _hole_engine(cfg.engine.kind)
+    run = RunAssembly(cfg, keep_steps)
+    for done, hole in enumerate(run.order, start=1):
+        context = run.context(hole)
+        out = simulate_hole(
+            hole,
+            run.grid,
+            context.rig,
+            context.model,
+            context.state,
+            cfg,
+            context.rngs,
+            context.operator_factors,
+        )
+        run.add(context, out)
+        if progress is not None:
+            progress(done, len(run.order))
+    return run.finish()

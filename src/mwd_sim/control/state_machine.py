@@ -197,6 +197,15 @@ class StateMachine:
         self.end_reason = reason
         self._on_end(reason)
 
+    def abort(self, reason: str) -> bool:
+        """The operator ends the hole, whatever it is doing (a command by time,
+        docs/PHASE4.md design 5). Returns False if the hole has ended already."""
+        if self.ended:
+            return False
+        self.fault_cause = "operator" if reason == "fault" else reason
+        self.finish(reason)
+        return True
+
     def request(self, kind: str, duration_s: float = 0.0, reason: str = "") -> bool:
         """A command of the operator: the operating script and, later, manual control.
 
@@ -209,8 +218,7 @@ class StateMachine:
         if self.ended or self.state not in (COLLAR, DRILL, LIMIT):
             return False
         if kind == "abort":
-            self.fault_cause = "operator" if reason == "fault" else reason
-            self.finish(reason)
+            self.abort(reason)
             return True
         if kind not in ("flush_only", "stop", "reenter"):
             raise ValueError(f"unknown command '{kind}'")

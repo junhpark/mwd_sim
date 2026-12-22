@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from mwd_sim import units
-from mwd_sim.config import Scenario
+from mwd_sim.config import CommandConfig, Scenario
 from mwd_sim.control.modes import ModeController
 from mwd_sim.control.state_machine import (
     ANTI_JAM,
@@ -46,7 +46,7 @@ from mwd_sim.engine import step as st
 from mwd_sim.engine.controls import control_names, generate_controls
 from mwd_sim.engine.quasi_static import _geology_events, _injected_efficiency, _runs
 from mwd_sim.engine.run import PASS_ID, ConfigState, HoleOutput, HoleRngs
-from mwd_sim.equipment.rig_config import TIME_DOMAIN_CHANNELS, RigConfig
+from mwd_sim.equipment.rig_config import TIME_DOMAIN_CHANNELS, RigConfig, setting_window
 from mwd_sim.geology import joints as jt
 from mwd_sim.geology.grid import RockGrid, RockSamples
 from mwd_sim.interaction import InteractionModel
@@ -597,6 +597,17 @@ class HoleRun:
         self._truth_events: list[dict[str, Any]] = []
         self._cmd = 0  # piece that the commands are read from
         self._ending = False
+        # Inputs while the hole runs (docs/PHASE4.md, design 5): commands by time, the
+        # settings of the operator (None follows the plan) and changes of the mode.
+        self._commands: list[tuple[int, CommandConfig]] = []
+        self._command_i = 0
+        self.command_log: list[dict[str, Any]] = []
+        self.on_command: Callable[[dict[str, Any]], None] | None = None
+        self._set_feed: float | None = None
+        self._set_omega: float | None = None
+        self._set_perc: float | None = None
+        self._window = setting_window(rig)
+        self._mode_changes: list[tuple[int, str]] = []
         # Operating script of this hole, by depth; the same input as manual control.
         self._actions = sorted(
             (
@@ -802,6 +813,9 @@ class HoleRun:
         self._s[st.S_OMEGA] = self._u[st.U_OMEGA]
         self._true_values()
         self.chain.prime(self._tv)
+        for command in cfg.operation.commands:
+            if command.hole_id == self.hole.hole_id:
+                self.submit(command)
 
     # ------------------------------------------------------------------ physics
 
@@ -1005,10 +1019,112 @@ class HoleRun:
         )
 
     def command(self, kind: str, duration_s: float = 0.0, reason: str = "") -> bool:
-        """A command of the operator (``flush_only``, ``stop``, ``reenter``, ``abort``):
-        what the operating script calls, and what manual control will call. Returns
-        False if the hole is not in a state that takes it."""
+        """A command of the operating script by depth (``flush_only``, ``stop``,
+        ``reenter``, ``abort``), taken now. Returns False if the hole is not in a
+        state that takes it. Inputs by time come through :meth:`submit`."""
         return self.sm.request(kind, duration_s, reason)
+
+    def submit(self, command: CommandConfig) -> None:
+        """Queue an input of the operator: a command, new settings or another mode
+        (docs/PHASE4.md, design 5). The scenario and manual control both come this way.
+
+        ``command.t_s`` counts from the start of the hole; the input takes effect at
+        the first controller period at or after it, after the inputs that were queued
+        before it for the same period.
+        """
+        step = int(np.ceil(command.t_s / self.dt - 1e-6))
+        if step < self._i:
+            raise ValueError(
+                f"a command at t_s {command.t_s:g} is in the past of hole "
+                f"{self.hole.hole_id} ({self._i * self.dt:g} s)"
+            )
+        queue = self._commands
+        j = len(queue)
+        while j > self._command_i and queue[j - 1][0] > step:
+            j -= 1
+        queue.insert(j, (step, command))
+
+    @property
+    def commands(self) -> list[CommandConfig]:
+        """The inputs of this hole in the order in which they are applied."""
+        return [command for _, command in self._commands]
+
+    @property
+    def hole_time_s(self) -> float:
+        """Time since the hole started."""
+        return self._i * self.dt
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        """What the operator has set: the mode and the settings (None follows the
+        plan). Commands, not measurements."""
+        return {
+            "mode": self.modes.mode,
+            "feed_pressure_pa": self._set_feed,
+            "omega_rad_s": self._set_omega,
+            "percussion_pressure_pa": self._set_perc,
+        }
+
+    def _apply_commands(self) -> bool:
+        """Apply the inputs that are due. Returns True if one of them moved the state
+        machine, which then has had its step of this period."""
+        moved = False
+        queue = self._commands
+        while self._command_i < len(queue) and queue[self._command_i][0] <= self._i:
+            command = queue[self._command_i][1]
+            self._command_i += 1
+            taken, note = self._apply(command)
+            moved = moved or (taken and command.type not in ("set", "mode"))
+            self._log_command(command, taken, note)
+        return moved
+
+    def _apply(self, command: CommandConfig) -> tuple[bool, str]:
+        sm, kind, values = self.sm, command.type, command.values()
+        if sm.ended:
+            return False, "the hole has ended"
+        if kind == "set":
+            cut = {}
+            for name in ("feed_pressure_pa", "omega_rad_s", "percussion_pressure_pa"):
+                if name not in values:
+                    continue
+                if name not in self._window:
+                    return False, f"{name} is not a setting of method {self.rig.method}"
+                low, high = self._window[name]
+                cut[name] = min(max(values[name], low), high)
+            self._set_feed = cut.get("feed_pressure_pa", self._set_feed)
+            self._set_omega = cut.get("omega_rad_s", self._set_omega)
+            self._set_perc = cut.get("percussion_pressure_pa", self._set_perc)
+            limited = sorted(name for name in cut if cut[name] != values[name])
+            return True, f"cut to the operating limits: {', '.join(limited)}" if limited else ""
+        if kind == "mode":
+            modes = self.modes
+            before = (modes.rop_target_m_s, modes.rot_pressure_ref_pa)
+            modes.rop_target_m_s = values.get("rop_m_s", modes.rop_target_m_s)
+            modes.rot_pressure_ref_pa = values.get("rot_pressure_pa", modes.rot_pressure_ref_pa)
+            try:
+                modes.switch(command.mode)  # type: ignore[arg-type]
+            except ValueError as error:
+                modes.rop_target_m_s, modes.rot_pressure_ref_pa = before
+                return False, str(error)
+            self._mode_changes.append((len(self._samples), modes.mode))
+            return True, ""
+        if kind == "abort":
+            return sm.abort(command.reason or "stopped"), ""
+        if sm.request(kind, values.get("duration_s", 0.0), ""):
+            return True, ""
+        return False, f"not taken in state {STATES[sm.state]}"
+
+    def _log_command(self, command: CommandConfig, taken: bool, note: str) -> None:
+        entry = {
+            "hole_id": self.hole.hole_id,
+            "t_s": command.t_s,
+            "type": command.type,
+            "taken": taken,
+            "note": note,
+        }
+        self.command_log.append(entry)
+        if self.on_command is not None:
+            self.on_command(entry)
 
     def _md_read(self) -> float:
         """Reading of the depth sensor: the bit position on the grid of its resolution,
@@ -1037,15 +1153,23 @@ class HoleRun:
         bottom = self._bottom_now()
         k = min(int(bottom / plan.dz_m + 1e-9), plan.n - 1)
         self._cmd = k
-        feed_ff = plan.p_feed_cmd_pa[k]
-        omega_ff = plan.omega_cmd_rad_s[k]
-        perc_ff = plan.p_perc_cmd_pa[k]
+        commanded = (
+            self._command_i < len(self._commands)
+            and self._commands[self._command_i][0] <= self._i
+            and self._apply_commands()
+        )
+        # A setting of the operator stands in for the planned command from then on.
+        feed_ff = plan.p_feed_cmd_pa[k] if self._set_feed is None else self._set_feed
+        omega_ff = plan.omega_cmd_rad_s[k] if self._set_omega is None else self._set_omega
+        perc_ff = plan.p_perc_cmd_pa[k] if self._set_perc is None else self._set_perc
         measured = self.chain.out
         dp_rot = measured[2] - measured[3]
         omega = measured[4] / _RPM_PER_RAD_S
         rop = self._rop_meas
         if self._i >= self.max_steps:
             sm.finish("stopped")
+        elif commanded:
+            pass
         elif (
             self._action_i < len(self._actions)
             and bottom >= self._actions[self._action_i].at_md_m - sm.half_res_m
@@ -1549,6 +1673,9 @@ class HoleRun:
         self._track_faults(self.tracker.bottom_m)
         self.aggregator.close()
         self.done = True
+        for _, command in self._commands[self._command_i :]:
+            self._log_command(command, False, "the hole ended before its time")
+        self._command_i = len(self._commands)
         totals = self.totals
         totals.steps = i
         totals.time_s = i * self.dt
@@ -1751,6 +1878,7 @@ class HoleRun:
             end_reason=self.end_reason,
             sample=sample,
             sample_truth=sample_truth,
+            commands=list(self.command_log),
         )
 
     def _sample_tables(self) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -1774,7 +1902,12 @@ class HoleRun:
         key = sample[["pass_id", "t_s", "seq"]].copy()
         key.insert(0, "hole_id", self.hole.hole_id)
         sample.insert(0, "hole_id", self.hole.hole_id)
-        sample.insert(sample.columns.get_loc("state"), "mode", rig.entry.control.mode)  # type: ignore[union-attr]
+        mode: Any = rig.entry.control.mode  # type: ignore[union-attr]
+        if self._mode_changes:  # the mode of each sample: the last change before it
+            starts = [start for start, _ in self._mode_changes]
+            names = np.asarray([mode] + [name for _, name in self._mode_changes], dtype=object)
+            mode = names[np.searchsorted(starts, np.arange(len(sample)), side="right")]
+        sample.insert(sample.columns.get_loc("state"), "mode", mode)
         sample["state"] = state_name
         if not rig.logger.exports_state:
             sample = sample.drop(columns="state")

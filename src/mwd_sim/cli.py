@@ -27,13 +27,13 @@ def _fail(message: str) -> typer.Exit:
 
 
 def _load(path: Path) -> Scenario:
-    """Load a scenario and check that its holes fit in the rock grid."""
-    from mwd_sim.drilling.pattern import check_holes_in_grid, generate_holes
+    """Load a scenario and check its holes: they fit in the rock grid, and the actions,
+    commands and injections name holes of the pattern."""
+    from mwd_sim.engine.run import plan_holes
 
     try:
         cfg = load_scenario(path)
-        holes = generate_holes(cfg.pattern, cfg.config_ids)
-        check_holes_in_grid(holes, cfg.geology.grid)
+        plan_holes(cfg)
     except ValidationError as error:
         lines = [f"{path}: {error.error_count()} invalid field(s)"]
         for item in error.errors():

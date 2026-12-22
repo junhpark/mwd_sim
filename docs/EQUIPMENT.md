@@ -91,6 +91,32 @@
 - 오류 메시지에는 어긴 한계의 값과 출처(프로파일·공구의 `source`, 또는 `scenario`)를 적는다.
 - `mwd-sim equipment`는 프로파일과 공구 표를, `--profile NAME`은 한 프로파일의 상세와 모터 묶음을, `--scenario FILE`은 시나리오의 설정판별 한계 영역을 보여 준다.
 
+시간 영역 엔진이 쓰는 가정값(Phase 3에서 더함). 모두 `assumed_defaults.yaml`의 `time_domain`과 `control` 절에 있고, 어느 장비의 값도 아니다. 시나리오의 `equipment[].assumed`(공칭)와 `equipment[].actual`(실제)로 바꾸고, 제어 계수는 `equipment[].control.tuning`으로 바꾼다. 준정적 엔진에 주면 구성 오류다. 식과 쓰임은 [PHYSICS.md](PHYSICS.md)의 해당 절과 §14에 있다.
+
+| 묶음 | 값 | 탑해머 | DTH | 회전식 | 식 |
+|---|---|---|---|---|---|
+| `feed` | 피드와 함께 움직이는 질량 `moving_mass_kg` | 250 | 1,500 | 4,000 | A6 |
+| | 피드 공급압의 시상수 `tau_s` (s) | 0.1 | 0.15 | 0.15 | H6 |
+| | 접근 속도, 후퇴 속도 (m/min) | 3, 6 | 2, 5 | 2, 5 | |
+| `contact` | 접촉 강성 `stiffness_kn_per_mm`, 감쇠비 | 10, 1.0 | 30, 1.0 | 50, 1.0 | A5 |
+| `rotation` | 관성 `inertia_kgm2` | 0.5 | 20 | 40 | H7 |
+| | 기준 토크에서 남는 무부하 속도의 비 `eff_vol` | 0.95 | 0.95 | 0.95 | H7 |
+| | 무부하 토크 `idle_torque_nm` | 10 | 100 | 200 | H7 |
+| `string` | 공벽 토크 `wall_torque_nm_per_m` | 1 | 5 | 10 | H7 |
+| `cuttings` | 배출 시상수 `tau_clear_s` (s), 기준 잔류량 `m_ref_kg` | 1, 2 | 2, 30 | 2, 50 | C1~C3 |
+| | 배출 능력 `capacity_kg_per_s`, 암분 토크 `torque_debris_nm` | 1, 20 | 3, 200 | 5, 500 | C7, C8 |
+| `air` | 압축기 유량 `compressor_flow_m3_per_min`(프로파일에 값이 있으면 그 값) | | 25 | 40 | D1 |
+| | 관로 손실, 누설, 우회량 | | 0, 0, 0 | 0, 0 | D1 |
+| | 표가 없는 해머의 정격 소비량 `hammer_flow_m3_per_min` | | 15 | | D2 |
+| | 비트 노즐 손실 `nozzle_loss_bar`(압축기 유량에서) | | | 2 | D9 |
+| `water` | 수세 유량 `flow_l_per_min`, 그 유량에서의 압력 `pressure_bar` | 60, 10 | | | D9 |
+| `sensor_chain` | 압력·회전수 채널의 1차 지연 `tau_s`, 순수 지연 `delay_s` (s) | 0.05, 0 | 0.05, 0 | 0.05, 0 | L2 |
+| `sensors` | 깊이 센서 `md_m`의 범위와 분해능 (m) | −5~100, 0.0001 | 같음 | 같음 | L2 |
+
+- 제어기와 로거의 계수(`control` 절: 접촉 판정, 램프, `LIMIT`과 `ANTI_JAM`의 임계값과 지속 시간, PI 이득, 출력 범위와 변화율, 유효 시간 유지, 고정값 판정 표본 수)는 세 방식이 같은 값을 쓴다. 모의시험용 일반형 계수이고 실제 기종의 제어 알고리즘이나 보호 설정값이 아니다. 쓴 값은 `truth/rig_truth.yaml`의 `control`에 적는다.
+- 센서 사슬의 값은 `equipment[].sensors`의 `offset`, `tau_s`, `delay_s`, `noise_cv`, `range`로 채널마다 바꾼다. `range`는 채널의 포화 범위(저장 단위)를 바꾼다.
+- 압축기 유량은 프로파일에 값이 있으면 그 값을 쓰고 가정 표시를 하지 않는다. 표에 없는 해머는 정격 압력에서의 소비량 하나로 만든 직선 표를 쓴다([PHYSICS.md](PHYSICS.md) §5).
+
 ## 5. 공구
 
 `src/mwd_sim/data/tools.csv`와 `dth_air.csv`가 기준이다. 설계 기준안이 인용한 값만 들어 있다.

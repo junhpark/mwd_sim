@@ -120,7 +120,9 @@ def test_presets_lists_example_scenarios(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "bench_rotary" in result.output and "drift_percussive" in result.output
     explicit = runner.invoke(app, ["presets", "--dir", str(SCENARIO_DIR)])
-    assert explicit.output.count("\n") == 2
+    # Two examples for each engine (the time-domain ones came with docs/PHASE3.md).
+    assert explicit.output.count("\n") == 4
+    assert "bench_rotary_time" in explicit.output and "drift_percussive_time" in explicit.output
     empty = runner.invoke(app, ["presets", "--dir", str(tmp_path)])
     assert empty.exit_code == 1
 

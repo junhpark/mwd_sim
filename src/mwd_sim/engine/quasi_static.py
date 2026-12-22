@@ -1,8 +1,10 @@
 """Quasi-static engine (L0): one hole as arrays along depth (docs/ARCHITECTURE.md §4).
 
-The engine turns the commands of a configuration into the load at the bit, calls the
-interaction model and writes what a logger would record (``log`` tables) apart from
-what only the simulator knows (``truth`` tables), in the form of the data contract.
+The whole run (random streams, drilling order, bit changes, tables) is in
+``engine/run.py``. For one hole the engine turns the commands of a configuration into
+the load at the bit, calls the interaction model and writes what a logger would record
+(``log`` tables) apart from what only the simulator knows (``truth`` tables), in the
+form of the data contract.
 
 Order of the calculation along one hole (docs/v0/PHYSICS.md §5, docs/PHYSICS.md):
 rock samples -> commands -> axial force (eqs. A1 to A4) -> impact transfer -> torque
@@ -12,23 +14,32 @@ limit (eq. H5) -> interaction model -> fracture and void -> speed limit -> rod c
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from mwd_sim import units
-from mwd_sim.config import Scenario, Seeds
-from mwd_sim.contract import tables
-from mwd_sim.drilling.pattern import Hole, check_holes_in_grid, generate_holes
+from mwd_sim.config import Scenario
+from mwd_sim.drilling.pattern import Hole
 from mwd_sim.engine import effects as fx
-from mwd_sim.engine.controls import control_names, draw_operator_factors, generate_controls
+from mwd_sim.engine.controls import control_names, generate_controls
+from mwd_sim.engine.run import (  # noqa: F401  (re-exported: the entry points lived here)
+    PASS_ID,
+    ConfigState,
+    HoleOutput,
+    HoleRngs,
+    RunResult,
+    _finish_run,
+    _replace_bit,
+    apply_quality,
+    rig_config_table,
+    run_scenario,
+)
 from mwd_sim.equipment.rig_config import RigConfig, WearSpec
-from mwd_sim.geology.build import build_grid
 from mwd_sim.geology.grid import RockGrid, RockSamples
-from mwd_sim.geology.labels import make_labels
-from mwd_sim.interaction import BitLoad, BitResponse, InteractionModel, ToolState, make_model
+from mwd_sim.interaction import BitLoad, BitResponse, InteractionModel, ToolState
 from mwd_sim.interaction import simple_v0 as v0
 from mwd_sim.interaction.energy import se_bin_pa
 from mwd_sim.measurement import channels as ch
@@ -36,62 +47,12 @@ from mwd_sim.measurement import quality as q
 from mwd_sim.measurement.logger import RecordGroups, interval_rate_m_s, step_time_s
 from mwd_sim.measurement.sensors import apply_sensor
 from mwd_sim.mechanics import axial, impact
-from mwd_sim.trajectory.plan import plan_survey
 
-# Independent random streams, keyed so that changing the number or order of holes
-# does not change the geology (docs/ARCHITECTURE.md §8).
-_STREAM_GEOLOGY, _STREAM_RIG, _STREAM_HOLE, _STREAM_OPERATOR, _STREAM_LABEL = range(5)
 _BISECTION_STEPS = 60
 _WEAR_PASSES = 4  # fixed-point passes for the wear along one hole (eqs. C4 to C6)
-PASS_ID = 1  # the quasi-static engine drills every hole in one pass
 
 STATE_COLLAR, STATE_DRILL, STATE_LIMIT, STATE_ROD_CHANGE = "COLLAR", "DRILL", "LIMIT", "ROD_CHANGE"
 _STATES = (STATE_DRILL, STATE_COLLAR, STATE_LIMIT, STATE_ROD_CHANGE)  # ties go to the first
-
-
-def _rng(seed: int, *key: int) -> np.random.Generator:
-    return np.random.default_rng(np.random.SeedSequence(seed, spawn_key=key))
-
-
-@dataclass(frozen=True)
-class HoleRngs:
-    """Random streams of one hole. Commands and bit life follow the operation seed,
-    the sensor model the sensor seed. With one seed for everything these are the
-    three children that Phase 1 spawned from the hole stream."""
-
-    controls: np.random.Generator
-    sensor: np.random.Generator
-    bit: np.random.Generator
-
-    @classmethod
-    def for_hole(cls, seeds: Seeds, hole_index: int) -> HoleRngs:
-        return cls(
-            controls=_rng(seeds.operation, _STREAM_HOLE, hole_index, 0),
-            sensor=_rng(seeds.sensor, _STREAM_HOLE, hole_index, 1),
-            bit=_rng(seeds.operation, _STREAM_HOLE, hole_index, 2),
-        )
-
-
-@dataclass
-class ConfigState:
-    """State of one configuration, carried from hole to hole in drilling order."""
-
-    config_id: str
-    run_index: int = 1
-    bit_drilled_m: float = 0.0
-    bit_abrasive_m: float = 0.0  # eq. E1 (simple_v0)
-    wear_w: float = 0.0  # eq. C4 (kit_v1)
-    eta_wear: float = 1.0
-    bit_life_m: float = float("inf")
-    clock_s: float = 0.0
-    holes_drilled: int = 0
-    run_t_start_s: float = 0.0
-    run_hole_first: str | None = None
-    run_hole_last: str | None = None
-
-    @property
-    def run_id(self) -> str:
-        return f"{self.config_id}-B{self.run_index:02d}"
 
 
 @dataclass(frozen=True)
@@ -120,42 +81,6 @@ class HoleSteps:
     pause_s: np.ndarray
     joints: np.ndarray
     state: np.ndarray  # index into _STATES
-
-
-@dataclass(frozen=True)
-class HoleOutput:
-    interval: pd.DataFrame
-    interval_truth: pd.DataFrame
-    events: list[dict[str, Any]]
-    truth_events: list[dict[str, Any]]
-    t_start_s: float
-    t_end_s: float
-    steps: HoleSteps
-
-
-@dataclass(frozen=True)
-class RunResult:
-    """Result of one run: the tables of the data contract plus the rock grid."""
-
-    scenario: Scenario
-    grid: RockGrid
-    holes: list[Hole]
-    rig_configs: list[RigConfig]
-    log: dict[str, pd.DataFrame]
-    truth: dict[str, pd.DataFrame]
-    steps: dict[str, HoleSteps] = field(default_factory=dict, repr=False)
-
-    @property
-    def name(self) -> str:
-        return self.scenario.name
-
-    @property
-    def interval(self) -> pd.DataFrame:
-        return self.log["interval"]
-
-    @property
-    def interval_truth(self) -> pd.DataFrame:
-        return self.truth["interval_truth"]
 
 
 # ----------------------------------------------------------------- one hole: physics
@@ -519,7 +444,7 @@ def simulate_hole(
     dz = cfg.engine.dz_m
     n = max(1, round(hole.length_m / dz))
     md = (np.arange(n) + 0.5) * dz
-    rock = grid.sample(hole.points(md), md)
+    rock = grid.sample(hole.rock_points(md), md)
 
     setpoints = {name: rig.control[name] for name in control_names(rig.method, rig.control)}
     commands = generate_controls(setpoints, md, dz, eff, rngs.controls, operator_factors)
@@ -538,7 +463,7 @@ def simulate_hole(
     from_md = groups.starts * dz
     to_md = (groups.starts + groups.counts) * dz
     mid_md = groups.mean(md)
-    xyz = hole.points(mid_md)
+    xyz = hole.log_points(mid_md)
     new_length = groups.sum(np.where(rop > 0, dz, 0.0))
     rop_true = interval_rate_m_s(new_length, groups.sum(dt))
     true_values = {"rop_m_s": rop_true}
@@ -746,257 +671,3 @@ def _geology_events(
             )
     events.sort(key=lambda e: e["md_start_m"])
     return events
-
-
-# ------------------------------------------------------------------------ whole run
-
-
-def _finish_run(state: ConfigState, rig: RigConfig, reason: str) -> tuple[dict, dict]:
-    """``tool_run`` and ``tool_truth`` rows of the bit that is on the rig."""
-    run = {
-        "run_id": state.run_id,
-        "config_id": rig.config_id,
-        "bit_type": rig.bit_type,
-        "t_start_s": state.run_t_start_s,
-        "t_end_s": state.clock_s,
-        "hole_first": state.run_hole_first,
-        "hole_last": state.run_hole_last,
-        "drilled_m": state.bit_drilled_m,
-        "regrind_count": 0,
-        "bit_d_measured_m": rig.bit_d_m,
-        "change_reason": reason,
-    }
-    truth = {
-        "run_id": state.run_id,
-        "wear_w_end": state.wear_w,
-        "eta_wear_end": state.eta_wear,
-        "bit_d_true_m": rig.bit_d_m,
-        "bit_life_m": state.bit_life_m if np.isfinite(state.bit_life_m) else np.nan,
-    }
-    return run, truth
-
-
-def _replace_bit(state: ConfigState, cfg: Scenario, rng: np.random.Generator) -> None:
-    """Fit a new bit: a new ``run_id`` that starts without wear (docs/PHYSICS.md §6)."""
-    state.run_index += 1
-    state.bit_drilled_m = 0.0
-    state.bit_abrasive_m = 0.0
-    state.wear_w = 0.0
-    state.eta_wear = 1.0
-    state.bit_life_m = fx.draw_bit_life_m(cfg.effects.bit_wear, rng)
-    state.run_t_start_s = state.clock_s
-    state.run_hole_first = None
-    state.run_hole_last = None
-
-
-def _hole_table(cfg: Scenario, holes: list[Hole], times: dict[str, tuple[float, float]]) -> Any:
-    rows = []
-    for hole in holes:
-        e, n_, u = hole.collar_m
-        t_start, t_end = times.get(hole.hole_id, (np.nan, np.nan))
-        rows.append(
-            {
-                "hole_id": hole.hole_id,
-                "site": cfg.name,
-                "config_id": hole.config_id,
-                "order": hole.order,
-                "plan_e_m": e,
-                "plan_n_m": n_,
-                "plan_u_m": u,
-                "collar_e_m": e,
-                "collar_n_m": n_,
-                "collar_u_m": u,
-                "crs": "local ENU, m",
-                "plan_theta_deg": hole.theta_deg,
-                "plan_az_deg": hole.az_deg,
-                "plan_length_m": hole.length_m,
-                "t_start_s": t_start,
-                "t_end_s": t_end,
-                "end_reason": "planned_depth" if hole.hole_id in times else None,
-            }
-        )
-    return pd.DataFrame(rows)
-
-
-def rig_config_table(rigs: list[RigConfig]) -> pd.DataFrame:
-    """``rig_config`` rows: what the site knows about each configuration (nominal values)."""
-    rows = []
-    for rig in rigs:
-        nominal = rig.nominal
-        rows.append(
-            {
-                "config_id": rig.config_id,
-                "rig_id": rig.rig_id,
-                "boom_id": rig.boom_id,
-                "profile": rig.profile.profile if rig.profile else None,
-                "method": rig.method,
-                "motor": rig.motor.motor if rig.motor else None,
-                "bit_type": rig.bit_type,
-                "bit_d_nominal_m": rig.bit_d_m,
-                "rod_length_m": nominal.string.rod_length_m,
-                "rod_mass_kg_per_m": nominal.string.rod_mass_kg_per_m,
-                "pipe_od_m": nominal.string.pipe_od_m,
-                "flushing": rig.flushing,
-                "feed_area_A_m2": nominal.feed.area_a_m2,
-                "feed_area_B_m2": nominal.feed.area_b_m2,
-                "feed_ratio": nominal.feed.ratio,
-                "feed_eff": nominal.feed.efficiency,
-                "rot_disp_m3_per_rev": nominal.rotation.disp_m3_per_rev,
-                "rot_ratio": nominal.rotation.ratio,
-                "log_mode": rig.logger.log_mode,
-                "time_rate_hz": rig.logger.time_rate_hz,
-                "depth_interval_m": rig.logger.depth_interval_m,
-                "exports_state": rig.logger.exports_state,
-                "calib_wob": rig.logger.calib_wob,
-                "calib_torque": rig.logger.calib_torque,
-            }
-        )
-    return pd.DataFrame(rows)
-
-
-def apply_quality(
-    interval: pd.DataFrame, rigs: list[RigConfig], surveyed_holes: set[str]
-) -> pd.DataFrame:
-    """Fill ``quality`` and the ``qfrac_*`` columns of a depth log.
-
-    Bits 4, 16, 256 and 1024 follow from the measured columns (the checker uses the
-    same rules); bits 32 and 128 come from the engine and are already in the frame.
-    """
-    frame = interval.copy()
-    measured = [name for name in ch.MEASURED_ORDER if name in frame.columns]
-    ranges = {
-        rig.config_id: {name: spec.range for name, spec in rig.sensors.items()} for rig in rigs
-    }
-    bit = q.QualityBit
-    fractions = {
-        int(bit.NON_DRILLING): q.non_drilling_fraction(frame),
-        int(bit.SATURATED): q.saturated(frame, ranges).astype(float),
-        int(bit.LONG_GAP): q.long_gap(frame, measured).astype(float),
-        int(bit.POSITION_UNCERTAIN): q.position_uncertain(frame, surveyed_holes).astype(float),
-    }
-    for value in q.LOGGER_BITS:
-        column = q.qfrac_column(value)
-        if value in fractions:
-            frame[column] = fractions[value]
-        elif column not in frame.columns:
-            frame[column] = 0.0
-        else:
-            fractions[value] = frame[column].to_numpy(dtype=float)
-    frame["quality"] = q.combine(fractions, len(frame))
-    return frame
-
-
-def run_scenario(cfg: Scenario, keep_steps: bool = False) -> RunResult:
-    """Build the rock grid, drill every hole configuration by configuration and collect
-    the tables of the data contract.
-
-    Rows are ordered by equipment configuration (scenario order), drilling order and
-    depth. Each configuration has its own clock starting at zero, as if all rigs
-    started together. ``keep_steps`` keeps the per-step arrays of every hole.
-    """
-    seeds = cfg.seeds
-    rigs = cfg.rig_configs()
-    holes = generate_holes(cfg.pattern, cfg.config_ids)
-    check_holes_in_grid(holes, cfg.geology.grid)
-    grid = build_grid(cfg.geology, _rng(seeds.geology, _STREAM_GEOLOGY))
-
-    operators = list(dict.fromkeys(rig.operator_id for rig in rigs))
-    operator_factors = {
-        operator: draw_operator_factors(
-            cfg.effects.control_variation.operator_cv, _rng(seeds.operation, _STREAM_OPERATOR, i)
-        )
-        for i, operator in enumerate(operators)
-    }
-
-    intervals: list[pd.DataFrame] = []
-    truths: list[pd.DataFrame] = []
-    events: list[dict[str, Any]] = []
-    truth_events: list[dict[str, Any]] = []
-    runs: list[dict[str, Any]] = []
-    run_truths: list[dict[str, Any]] = []
-    times: dict[str, tuple[float, float]] = {}
-    all_steps: dict[str, HoleSteps] = {}
-    wear = cfg.effects.bit_wear
-    for rig_index, rig in enumerate(rigs):
-        model = make_model(rig, cfg)
-        state = ConfigState(config_id=rig.config_id)
-        if wear.enabled:
-            state.bit_life_m = fx.draw_bit_life_m(
-                wear, _rng(seeds.operation, _STREAM_RIG, rig_index)
-            )
-        rig_holes = sorted(
-            (h for h in holes if h.config_id == rig.config_id), key=lambda h: h.order
-        )
-        for hole in rig_holes:
-            rngs = HoleRngs.for_hole(seeds, hole.index)
-            out = simulate_hole(
-                hole, grid, rig, model, state, cfg, rngs, operator_factors[rig.operator_id]
-            )
-            intervals.append(out.interval)
-            truths.append(out.interval_truth)
-            events.extend(out.events)
-            truth_events.extend(out.truth_events)
-            times[hole.hole_id] = (out.t_start_s, out.t_end_s)
-            if keep_steps:
-                all_steps[hole.hole_id] = out.steps
-            # A worn bit is replaced before the next hole (docs/v0/PHYSICS.md §5.2).
-            if wear.enabled and state.bit_drilled_m > state.bit_life_m:
-                run, run_truth = _finish_run(state, rig, "worn")
-                runs.append(run)
-                run_truths.append(run_truth)
-                events.append(
-                    {
-                        "hole_id": hole.hole_id,
-                        "pass_id": PASS_ID,
-                        "t_start_s": out.t_end_s,
-                        "t_end_s": state.clock_s,
-                        "type": "bit_change",
-                        "source": "operator",
-                        "result": "new_bit",
-                    }
-                )
-                _replace_bit(state, cfg, rngs.bit)
-        if state.run_hole_first is not None:
-            run, run_truth = _finish_run(state, rig, "")
-            runs.append(run)
-            run_truths.append(run_truth)
-
-    survey = plan_survey(holes)
-    interval = pd.concat(intervals, ignore_index=True) if intervals else pd.DataFrame()
-    if len(interval):
-        interval = apply_quality(interval, rigs, set(survey["hole_id"]))
-    event = pd.DataFrame(events)
-    event.insert(0, "event_id", np.arange(1, len(event) + 1))
-    event_truth = pd.DataFrame(truth_events)
-    event_truth.insert(0, "event_id", np.arange(1, len(event_truth) + 1))
-
-    log = {
-        "rig_config": rig_config_table(rigs),
-        "hole": _hole_table(cfg, holes, times),
-        "survey": survey,
-        "tool_run": pd.DataFrame(runs),
-        "event": event,
-        "interval": interval,
-    }
-    if cfg.labels:
-        log["label"] = make_labels(
-            cfg.labels,
-            holes,
-            grid,
-            cfg.engine.dz_m,
-            lambda *key: _rng(seeds.geology, _STREAM_LABEL, *key),
-        )
-    truth = {
-        "interval_truth": pd.concat(truths, ignore_index=True) if truths else pd.DataFrame(),
-        "event_truth": event_truth,
-        "tool_truth": pd.DataFrame(run_truths),
-    }
-    return RunResult(
-        scenario=cfg,
-        grid=grid,
-        holes=holes,
-        rig_configs=rigs,
-        log={name: tables.conform(name, frame) for name, frame in log.items()},
-        truth={name: tables.conform(name, frame) for name, frame in truth.items()},
-        steps=all_steps,
-    )

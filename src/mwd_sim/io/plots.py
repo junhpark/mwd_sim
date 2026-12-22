@@ -1,4 +1,5 @@
-"""Check plots from the tables of the data contract: vertical section, hole logs, plan view.
+"""Check plots from the tables of the data contract: vertical section, hole logs, plan
+view and, for a run with a time log, the time log of a hole.
 
 The plots read a run in contract form (``RunResult`` of the engine or ``RunData`` of
 the reader). Stored values are SI; axes are drawn in field units (bar, m/min, kN).
@@ -42,6 +43,23 @@ SEQUENTIAL = LinearSegmentedColormap.from_list(
     ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"],
 )
 RIG_MARKERS = ("o", "s", "^", "D", "v", "P")
+SERIES_2 = "#f47230"  # second categorical slot: the trusted bottom on the depth track
+# Fills of the state band: drilling, other states that make new depth, the rest.
+# The name is written on every segment, so the fill only groups the states.
+STATE_DRILL = "#9dc8f7"
+STATE_NEW_DEPTH = "#cce3fd"
+STATE_OTHER = "#e7e7e7"
+NEW_DEPTH_STATES = ("COLLAR", "LIMIT", "REAM")
+
+# Tracks of a time log, in order: channel, label, command column, truth column.
+TIME_TRACKS: tuple[tuple[str, str, str | None, str | None], ...] = (
+    ("p_feed_A", "Feed pressure", "feed_cmd", None),
+    ("rpm", "Rotation speed", "rpm_cmd", None),
+    ("p_rot_in", "Rotation pressure", None, None),
+    ("p_perc", "Percussion pressure", None, None),
+    ("air_p", "Air pressure", None, None),
+    ("rop_m_s", "Penetration rate", None, "rop_true_m_s"),
+)
 
 # Tracks of a hole log, in order: channel, label, truth column drawn on top of it.
 TRACKS: tuple[tuple[str, str, str | None], ...] = (
@@ -458,6 +476,174 @@ def plot_plan(run: Run, path: Path) -> Path:
         return _save(fig, path)
 
 
+def _state_runs(t: np.ndarray, state: np.ndarray) -> list[tuple[float, float, str]]:
+    """Runs of one state in a time log: start, end and name."""
+    change = np.flatnonzero(state[1:] != state[:-1]) + 1
+    starts = np.r_[0, change]
+    ends = np.r_[change, len(state)] - 1
+    period = float(np.median(np.diff(t))) if len(t) > 1 else 0.0
+    return [
+        (float(t[a]) - period, float(t[b]), str(state[a]))
+        for a, b in zip(starts, ends, strict=True)
+    ]
+
+
+def _track_title(ax: Axes, text: str) -> None:
+    """Name of a track, above its left end."""
+    ax.text(
+        0.0, 1.04, text, transform=ax.transAxes, ha="left", va="bottom", fontsize=8,
+        color=INK_SECONDARY,
+    )  # fmt: skip
+
+
+def plot_time_log(run: Run, hole_id: str, path: Path) -> Path:
+    """Time log of one hole: the events, a band of the operating states and one track
+    per channel against time, in field units.
+
+    Measured values are drawn in colour, commands dashed in black on top of them and,
+    where the run has truth tables, true values as a solid black line. The depth track
+    shows the depth sensor, the trusted bottom of the logger and the true hole bottom.
+    """
+    sample = run.log.get("sample")
+    if sample is None or not (sample["hole_id"] == hole_id).any():
+        raise ValueError(f"no time log for hole {hole_id!r}")
+    log = sample[sample["hole_id"] == hole_id]
+    truth = None
+    if "sample_truth" in run.truth:
+        truth = run.truth["sample_truth"].loc[log.index]
+    t = log["t_s"].to_numpy(dtype=float)
+    state = None
+    if "state" in log.columns and log["state"].notna().any():
+        state = log["state"].to_numpy(dtype=object)
+    elif truth is not None and "state_true" in truth.columns:
+        state = truth["state_true"].to_numpy(dtype=object)
+    tracks = [k for k in TIME_TRACKS if k[0] in log.columns and log[k[0]].notna().any()]
+    events = run.log["event"]
+    events = events[(events["hole_id"] == hole_id) & (events["type"] != "end")]
+
+    heights = [0.55 if len(events) else 0.01, 0.3 if state is not None else 0.01, 1.5]
+    heights += [1.0] * len(tracks)
+    with plt.rc_context(_STYLE):
+        fig, axes = plt.subplots(
+            len(heights),
+            1,
+            figsize=(10.0, 1.2 + 1.36 * sum(heights)),
+            sharex=True,
+            gridspec_kw={"height_ratios": heights, "hspace": 0.36},
+        )
+        height = fig.get_figheight()
+        fig.subplots_adjust(top=1.0 - 0.68 / height, bottom=0.5 / height, left=0.07, right=0.985)
+        event_ax, state_ax, depth_ax = axes[0], axes[1], axes[2]
+        for ax in (event_ax, state_ax):
+            ax.set_ylim(0.0, 1.0)
+            ax.set_yticks([])
+            for side in ("left", "bottom"):
+                ax.spines[side].set_visible(False)
+            ax.tick_params(bottom=False)
+
+        # Events: a tick where each starts, a bar while it lasts, its name beside it.
+        lanes = (0.08, 0.40, 0.72)
+        for k, event in enumerate(events.itertuples(index=False)):
+            y = lanes[k % len(lanes)]
+            event_ax.plot(
+                [event.t_start_s, event.t_end_s], [y, y], color=INK_SECONDARY, linewidth=2.0,
+                solid_capstyle="butt",
+            )  # fmt: skip
+            event_ax.plot([event.t_start_s], [y], marker="|", color=INK, markersize=7)
+            event_ax.annotate(
+                str(event.type),
+                (event.t_end_s, y),
+                xytext=(3, 0),
+                textcoords="offset points",
+                va="center",
+                fontsize=7.5,
+                color=INK,
+            )
+            for ax in axes[2:]:
+                ax.axvline(event.t_start_s, color=AXIS, linewidth=0.8, zorder=0)
+        if len(events):
+            _track_title(event_ax, "Events")
+
+        if state is not None:
+            span = t[-1] - t[0] if len(t) > 1 else 1.0
+            for start, end, name in _state_runs(t, state):
+                fill = (
+                    STATE_DRILL
+                    if name == "DRILL"
+                    else STATE_NEW_DEPTH
+                    if name in NEW_DEPTH_STATES
+                    else STATE_OTHER
+                )
+                state_ax.axvspan(start, end, facecolor=fill, edgecolor=SURFACE, linewidth=1.5)
+                if (end - start) / span > 0.012 * len(name):  # wide enough for its name
+                    state_ax.text(
+                        (start + end) / 2.0, 0.5, name, ha="center", va="center", fontsize=7,
+                        color=INK, clip_on=True,
+                    )  # fmt: skip
+            _track_title(state_ax, "Operating state")
+
+        # Depth: what the sensor reads, what the logger trusts, where the bottom is.
+        depth_ax.plot(t, log["md_m"], color=SERIES, linewidth=1.2, label="Depth sensor (md_m)")
+        depth_ax.plot(
+            t, log["bottom_m"], color=SERIES_2, linewidth=1.2, label="Trusted bottom (bottom_m)"
+        )
+        if truth is not None and "h_bottom_m" in truth.columns:
+            depth_ax.plot(
+                t, truth["h_bottom_m"], color=INK, linewidth=1.0, label="True hole bottom"
+            )
+        depth_ax.invert_yaxis()
+        _track_title(depth_ax, "Depth along the hole (m)")
+        depth_ax.legend(
+            loc="lower right", bbox_to_anchor=(1.0, 1.0), fontsize=7.5, ncols=3, borderaxespad=0.1
+        )
+
+        roles: dict[str, Line2D] = {}
+        for ax, (column, label, command, truth_column) in zip(axes[3:], tracks, strict=True):
+            values, unit = _field(column, log[column])
+            limit = _robust_limit(values)
+            (roles["Measured"],) = ax.plot(t, values, color=SERIES, linewidth=1.0)
+            if command is not None and command in log.columns:
+                # Drawn on top of the measured line, which follows it closely.
+                wanted, _ = _field(column, log[command])
+                (roles["Command"],) = ax.plot(
+                    t, wanted, color=INK, linewidth=1.1, linestyle=(0, (4, 3)), zorder=3
+                )
+                limit = max(limit, _robust_limit(wanted))
+            if truth is not None and truth_column and truth_column in truth.columns:
+                true_values, _ = _field(column, truth[truth_column])
+                (roles["Truth"],) = ax.plot(t, true_values, color=INK, linewidth=0.9)
+                limit = max(limit, _robust_limit(true_values))
+            ax.set_ylim(0.0, limit)
+            _track_title(ax, f"{label} ({unit})")
+            ax.yaxis.set_major_locator(plt.MaxNLocator(3))
+        for ax in axes[2:]:
+            ax.grid(axis="y")
+            ax.set_axisbelow(True)
+        axes[-1].set_xlabel("Time on the clock of the configuration (s)")
+        axes[-1].set_xlim(t[0], t[-1])
+        order = [name for name in ("Command", "Measured", "Truth") if name in roles]
+        fig.legend(
+            [roles[name] for name in order],
+            [f"{name} (dashed)" if name == "Command" else name for name in order],
+            loc="upper right",
+            bbox_to_anchor=(0.985, 1.0),
+            ncols=len(order),
+            fontsize=8,
+            borderaxespad=0.3,
+        )
+        config_id = run.log["hole"].set_index("hole_id").loc[hole_id, "config_id"]
+        fig.suptitle(
+            f"{run.name}: time log of hole {hole_id} (configuration {config_id})",
+            x=0.07,
+            y=1.0 - 0.1 / height,
+            ha="left",
+            va="top",
+            fontsize=10,
+            fontweight="bold",
+        )
+        return _save(fig, path)
+
+
 def select_hole_ids(run: Run, max_holes: int) -> list[str]:
     """Up to ``max_holes`` hole ids spread evenly over the pattern."""
     ids = run.log["hole"]["hole_id"].tolist()
@@ -470,7 +656,8 @@ def select_hole_ids(run: Run, max_holes: int) -> list[str]:
 
 
 def write_plots(run: Run, plot_dir: str | Path, max_hole_logs: int | None = None) -> list[Path]:
-    """Write the section, the plan view and a few hole logs; return the files written.
+    """Write the section, the plan view and a few hole logs (and their time logs, if
+    the run has one); return the files written.
 
     The section needs the rock grid and is left out for a run without truth data; the
     section and the plan view need the planned hole lines and are left out for a log
@@ -488,8 +675,12 @@ def write_plots(run: Run, plot_dir: str | Path, max_hole_logs: int | None = None
         written.append(plot_section(run, plot_dir / "section.png"))
     if located:
         written.append(plot_plan(run, plot_dir / "plan.png"))
+    sample = run.log.get("sample")
+    timed = set() if sample is None else set(sample["hole_id"])
     for hole_id in select_hole_ids(run, max_hole_logs):
         written.append(plot_hole_log(run, hole_id, plot_dir / f"hole_{hole_id}.png"))
+        if hole_id in timed:
+            written.append(plot_time_log(run, hole_id, plot_dir / f"time_{hole_id}.png"))
     return written
 
 
@@ -497,6 +688,7 @@ __all__ = [
     "plot_hole_log",
     "plot_plan",
     "plot_section",
+    "plot_time_log",
     "select_hole_ids",
     "write_plots",
 ]

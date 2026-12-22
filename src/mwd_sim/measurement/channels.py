@@ -48,6 +48,9 @@ MEASURED_ORDER: tuple[str, ...] = (
     "freq_hz",
     "p_feed_B",
     "p_rot_out",
+    "air_q_ref",
+    "water_p",
+    "water_q",
 )
 DERIVED_CHANNELS: tuple[str, ...] = ("wob_N", "torque_bit_Nm", "se_MPa")
 WORK_COLUMNS: tuple[str, ...] = ("work_axial_J", "work_rot_J", "work_impact_J")

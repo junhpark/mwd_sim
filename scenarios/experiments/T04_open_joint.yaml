@@ -1,0 +1,62 @@
+# 가상 실험 T04 (docs/SCENARIOS.md), 시간 영역: 유한 크기 개구면을 지나는 공과 비켜 가는 공.
+# 60° 기운 원판 모양의 절리면(반지름 1 m, 개구 10 cm, 충전 없음)이 A 공의 1.5 m에 있다.
+# 연직공에서 겉보기 길이는 b / |N·t| = 0.10 / cos 60° = 0.20 m다(식 G4). 그동안 접촉이 끊겨
+# 축력이 0이고, 재접촉 순간의 축력은 정상값보다 크다. B 공은 같은 평면을 반지름 밖에서 지나므로
+# 교차가 없다. 절리면은 격자에 넣지 않고 해석적으로 넣는다. 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T04_open_joint
+seeds: {geology: 4}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [10, 10, 6]
+    cell_m: [1, 1, 0.5]
+  units:
+    rock: {class: medium, ucs_mean_mpa: 100, ucs_cv: 0.0, abrasivity: 0.4, fracture_index: 0.0}
+  layering:
+    ref_point_m: [5, 5]
+    sequence:
+      - {unit: rock}
+  features:
+    - type: joint
+      center_m: [4.5, 5.5, 4.5]
+      strike_deg: 0
+      dip_deg: 60
+      radius_m: 1.0
+      aperture_m: 0.10
+
+equipment:
+  - config_id: T04-TH
+    method: TH
+    tool: {bit_d_mm: 64}
+    control: {percussion_pressure_bar: 200, feed_pressure_bar: 80, rpm: 120}
+    limits: {torque_max_nm: 2000}
+    logger: {log_mode: time+depth}
+    assumed:
+      impact: {energy_rated_j: 300, freq_rated_hz: 60, pressure_rated_bar: 200}
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: A, collar_m: [4.5, 5.5, 6.0], theta_deg: 0, length_m: 3.0, config_id: T04-TH}
+    - {hole_id: B, collar_m: [5.2, 5.5, 6.0], theta_deg: 0, length_m: 3.0, config_id: T04-TH}
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: true}
+  bit_wear: {enabled: false}
+  limits: {enabled: true}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: false}
+  cuttings: {enabled: false}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

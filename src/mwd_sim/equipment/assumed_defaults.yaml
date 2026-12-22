@@ -38,6 +38,78 @@ TH:
     k_w: 1.0                     # eq. C4
     e_ref_mj: 150.0
     k_eta: 1.0                   # eq. C5
+  time_domain:                   # used by the time-domain engine only (docs/PHASE3.md)
+    feed:
+      moving_mass_kg: 250.0       # carriage, drifter or rotary head, rods (eq. A6)
+      tau_s: 0.1                  # lag of the feed supply pressure (eq. H6)
+      approach_speed_m_per_min: 3.0
+      retract_speed_m_per_min: 6.0
+    contact:
+      stiffness_kn_per_mm: 10.0     # bit on the hole bottom (eq. A5)
+      damping_ratio: 1.0
+    rotation:                    # eq. H7
+      inertia_kgm2: 0.5
+      eff_vol: 0.95               # share of the no-load speed left at the reference torque
+      idle_torque_nm: 10.0
+      damping_nms: 0.0
+    string:
+      wall_torque_nm_per_m: 1.0   # wall contact torque per metre of hole (eq. H7)
+    cuttings:                    # eqs. C1 to C3, C7, C8
+      tau_clear_s: 1.0
+      m_ref_kg: 2.0
+      capacity_kg_per_s: 1.0      # at the return velocity of the nominal flushing flow
+      torque_debris_nm: 20.0     # with m_ref_kg left in the hole
+    water:                       # flushing water (docs/PHYSICS.md §5)
+      flow_l_per_min: 60.0        # set flow
+      pressure_bar: 10.0          # pressure at the set flow (Δp = k_w·Q²)
+    sensors:                     # channels that only the time-domain engine records
+      md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+      water_p: {range: [0.0, 4.0e+6], resolution: 1.0e+3}
+      water_q: {range: [0.0, 5.0e-3], resolution: 1.0e-6}
+    sensor_chain:                # eq. L2: pressure and speed channels; the depth has none
+      tau_s: 0.05
+      delay_s: 0.0
+  # Coefficients of the simulated controller and logger (time-domain engine): generic
+  # simulation coefficients, not the settings of any real rig. A scenario replaces them
+  # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
+  control: &control
+    approach_distance_m: 0.10    # the bit starts this far above the collar
+    valid_hold_s: 1.0            # a sample without advance still counts as drilling time
+                                 # this long after the last advance (depth resolution)
+    frozen_samples: 20           # logger: a noisy channel that repeats one value this
+                                 # many samples in a row is frozen (event value_frozen)
+    # State machine (control/state_machine.py).
+    contact_pressure_fraction: 0.5   # APPROACH ends when the measured feed pressure is
+                                     # above this share of its command
+    ramp_s: 1.0                  # after a pause the feed and percussion commands come back
+    ramp_start_fraction: 0.3     # over this time, starting from this share
+    limit_fraction: 0.98         # a drive counts as limited above this share of its limit
+    limit_enter_s: 0.5           # limited this long: LIMIT
+    limit_exit_s: 1.0            # free this long: back to DRILL
+    jam_rpm_fraction: 0.3        # rpm below this share of its command ...
+    jam_pressure_fraction: 0.9   # ... and rotation pressure above this share of its limit
+    jam_enter_s: 1.0             # ... this long: ANTI_JAM (feed released, rotation kept)
+    jam_exit_rpm_fraction: 0.8   # rpm back above this share of its command
+    jam_settle_s: 1.0            # ... this long: back to DRILL
+    jam_timeout_s: 10.0          # no recovery within this time: FAULT
+    jam_feed_factor: 0.7         # every jam leaves this share of the feed command
+    jam_recover_per_s: 0.01      # the feed command comes back at this share per second
+    jam_progress_m: 0.02         # a jam with less advance than this since the last one
+    jam_max_attempts: 6          # counts as a repeat; more repeats than this: FAULT
+    # Control loops (eq. K1; control/modes.py). Gains relative to the feed-forward
+    # command and the target: K_p = k_p·u_ff / target.
+    rop_window_s: 1.0            # the rate that const_rop reads: advance of bottom_m over
+                                 # this time
+    rop_kp: 0.2
+    rop_ki_per_s: 0.5
+    rpm_kp: 0.5
+    rpm_ki_per_s: 5.0
+    rot_pressure_kp: 1.0
+    rot_pressure_ki_per_s: 1.0
+    antiwindup_per_s: 2.0        # K_aw
+    output_rate_per_s: 1.0       # rate limit of an output, as a share of its feed-forward
+    output_min_fraction: 0.2     # bounds of a loop output as shares of its feed-forward;
+    output_max_fraction: 1.5     # a pressure limit of the configuration replaces the top
 
 DTH:
   assumed: true
@@ -76,6 +148,43 @@ DTH:
     k_w: 1.0
     e_ref_mj: 600.0
     k_eta: 1.0
+  time_domain:                   # used by the time-domain engine only (docs/PHASE3.md)
+    feed:
+      moving_mass_kg: 1500.0       # carriage, drifter or rotary head, rods (eq. A6)
+      tau_s: 0.15                  # lag of the feed supply pressure (eq. H6)
+      approach_speed_m_per_min: 2.0
+      retract_speed_m_per_min: 5.0
+    contact:
+      stiffness_kn_per_mm: 30.0     # bit on the hole bottom (eq. A5)
+      damping_ratio: 1.0
+    rotation:                    # eq. H7
+      inertia_kgm2: 20.0
+      eff_vol: 0.95               # share of the no-load speed left at the reference torque
+      idle_torque_nm: 100.0
+      damping_nms: 0.0
+    string:
+      wall_torque_nm_per_m: 5.0   # wall contact torque per metre of hole (eq. H7)
+    cuttings:                    # eqs. C1 to C3, C7, C8
+      tau_clear_s: 2.0
+      m_ref_kg: 30.0
+      capacity_kg_per_s: 3.0      # at the return velocity of the nominal flushing flow
+      torque_debris_nm: 200.0     # with m_ref_kg left in the hole
+    air:                         # eqs. D1 to D9
+      compressor_flow_m3_per_min: 25.0   # replaced by the profile value where published
+      line_loss_bar: 0.0          # receiver to hammer inlet (eq. D1)
+      leak_m3_per_min: 0.0
+      bypass_m3_per_min: 0.0      # flushing air past the hammer
+      hammer_flow_m3_per_min: 15.0  # at the rated pressure, for a hammer without a table
+    sensors:                     # channels that only the time-domain engine records
+      md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+      air_q_ref: {range: [0.0, 1.5], resolution: 1.0e-4}
+    sensor_chain:                # eq. L2: pressure and speed channels; the depth has none
+      tau_s: 0.05
+      delay_s: 0.0
+  # Coefficients of the simulated controller and logger (time-domain engine): generic
+  # simulation coefficients, not the settings of any real rig. A scenario replaces them
+  # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
+  control: *control
 
 ROTARY:
   assumed: true
@@ -106,6 +215,42 @@ ROTARY:
     k_w: 1.0
     e_ref_mj: 5000.0
     k_eta: 1.0
+  time_domain:                   # used by the time-domain engine only (docs/PHASE3.md)
+    feed:
+      moving_mass_kg: 4000.0       # carriage, drifter or rotary head, rods (eq. A6)
+      tau_s: 0.15                  # lag of the feed supply pressure (eq. H6)
+      approach_speed_m_per_min: 2.0
+      retract_speed_m_per_min: 5.0
+    contact:
+      stiffness_kn_per_mm: 50.0     # bit on the hole bottom (eq. A5)
+      damping_ratio: 1.0
+    rotation:                    # eq. H7
+      inertia_kgm2: 40.0
+      eff_vol: 0.95               # share of the no-load speed left at the reference torque
+      idle_torque_nm: 200.0
+      damping_nms: 0.0
+    string:
+      wall_torque_nm_per_m: 10.0   # wall contact torque per metre of hole (eq. H7)
+    cuttings:                    # eqs. C1 to C3, C7, C8
+      tau_clear_s: 2.0
+      m_ref_kg: 50.0
+      capacity_kg_per_s: 5.0      # at the return velocity of the nominal flushing flow
+      torque_debris_nm: 500.0     # with m_ref_kg left in the hole
+    air:                         # eqs. D5 to D9: flushing air through the bit nozzles
+      compressor_flow_m3_per_min: 40.0   # replaced by the profile value where published
+      line_loss_bar: 0.0
+      leak_m3_per_min: 0.0
+      nozzle_loss_bar: 2.0        # at the compressor flow (eq. D9)
+    sensors:                     # channels that only the time-domain engine records
+      md_m: {range: [-5.0, 100.0], resolution: 1.0e-4}
+      air_q_ref: {range: [0.0, 1.5], resolution: 1.0e-4}
+    sensor_chain:                # eq. L2: pressure and speed channels; the depth has none
+      tau_s: 0.05
+      delay_s: 0.0
+  # Coefficients of the simulated controller and logger (time-domain engine): generic
+  # simulation coefficients, not the settings of any real rig. A scenario replaces them
+  # under equipment[].control.tuning; the values used are written to truth/rig_truth.yaml.
+  control: *control
 
 # Sensor ranges and resolutions by channel, in the unit of data/channels.csv.
 sensors:

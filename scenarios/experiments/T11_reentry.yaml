@@ -1,0 +1,59 @@
+# 가상 실험 T11 (docs/SCENARIOS.md), 시간 영역: 재진입.
+# 계획 길이 2.1 m인 공을 2.0 m까지 뚫고, 운전 스크립트가 비트를 공구까지 빼냈다가(reenter)
+# 다시 들어가 끝까지 뚫는다. 다시 들어가는 동안은 통과 2, 상태 REENTRY, 품질 비트 8이고
+# 신규 길이는 0이다. 통과 2의 신규 길이는 마지막 0.1 m뿐이다. 재진입에 쓴 일은
+# 통과 2의 0~2.0 m 행의 work_lost_J에 남는다.
+# 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T11_reentry
+seeds: {geology: 11}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [10, 10, 6]
+    cell_m: [1, 1, 0.5]
+  units:
+    rock: {class: medium, ucs_mean_mpa: 100, ucs_cv: 0.0, abrasivity: 0.4, fracture_index: 0.0}
+  layering:
+    ref_point_m: [5, 5]
+    sequence:
+      - {unit: rock}
+
+equipment:
+  - config_id: T11-TH
+    method: TH
+    tool: {bit_d_mm: 64}
+    control: {percussion_pressure_bar: 200, feed_pressure_bar: 80, rpm: 120}
+    limits: {torque_max_nm: 2000}
+    logger: {log_mode: time+depth}
+    assumed:
+      impact: {energy_rated_j: 300, freq_rated_hz: 60, pressure_rated_bar: 200}
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: R1, collar_m: [5.5, 5.5, 6.0], theta_deg: 0, length_m: 2.1, config_id: T11-TH}
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: false}
+  limits: {enabled: false}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: false}
+  cuttings: {enabled: true}
+
+operation:
+  actions:
+    - {type: reenter, hole_id: R1, at_md_m: 2.0}
+
+logging: {depth_interval_m: 0.1}
+
+output: {plots: false}

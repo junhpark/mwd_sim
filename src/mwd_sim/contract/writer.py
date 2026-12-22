@@ -21,20 +21,28 @@ import yaml
 
 from mwd_sim import __version__, units
 from mwd_sim.contract import CONTRACT_VERSION, tables
-from mwd_sim.equipment.rig_config import Mechanism, RigConfig
+from mwd_sim.equipment.rig_config import TIME_DOMAIN_CHANNELS, Mechanism, RigConfig
 from mwd_sim.geology.grid import RockGrid
 
 if TYPE_CHECKING:
-    from mwd_sim.engine.quasi_static import RunResult
+    from mwd_sim.engine.run import RunResult
 
 FLOAT_FORMAT = "%.6g"  # six significant digits
+TIME_FORMAT = "%.3f"  # elapsed time of the time log: the sample spacing must survive
 
 
 def write_table(name: str, frame: pd.DataFrame, root: Path) -> Path:
-    """Write one table of the contract below ``root`` and return its path."""
+    """Write one table of the contract below ``root`` and return its path.
+
+    The elapsed time ``t_s`` of the time log is written with three decimals: with six
+    significant digits a spacing of 0.1 s would vanish after 100,000 s.
+    """
     path = root / tables.SCHEMAS[name].file
     path.parent.mkdir(parents=True, exist_ok=True)
-    tables.conform(name, frame).to_csv(
+    frame = tables.conform(name, frame)
+    if "t_s" in frame.columns:
+        frame["t_s"] = frame["t_s"].map(lambda value: TIME_FORMAT % value)
+    frame.to_csv(
         path, index=False, float_format=FLOAT_FORMAT, lineterminator="\n", encoding="utf-8"
     )
     return path
@@ -80,6 +88,8 @@ def rig_config_document(rig: RigConfig, installed: list[str]) -> dict[str, Any]:
     if rig.method == "DTH":
         # The hammer performance of a DTH configuration is an assumed table: truth only.
         nominal["impact"] = None
+    if rig.nominal_dyn is not None:
+        nominal["time_domain"] = asdict(rig.nominal_dyn)
     return _plain(
         {
             "config_id": rig.config_id,
@@ -119,6 +129,22 @@ def rig_truth_document(rigs: list[RigConfig]) -> dict[str, Any]:
             if entry is None or entry.simple_v0 is None
             else entry.simple_v0.model_dump(mode="json"),
         }
+        if rig.actual_dyn is not None:
+            # Time-domain engine only: actual dynamics and the generic coefficients of the
+            # controller and the logger (assumed, docs/PHYSICS.md section 14).
+            out[rig.config_id]["actual"]["time_domain"] = asdict(rig.actual_dyn)
+            out[rig.config_id]["control"] = dict(rig.tuning)
+            out[rig.config_id]["sensor_chain"] = {
+                name: {
+                    "gain": spec.gain,
+                    "offset": spec.offset,
+                    "tau_s": spec.tau_s,
+                    "delay_s": spec.delay_s,
+                    "noise_cv": spec.noise_cv,
+                }
+                for name, spec in rig.sensors.items()
+                if name in TIME_DOMAIN_CHANNELS[rig.method]
+            }
     return _plain(out)
 
 
@@ -164,6 +190,10 @@ def write_run(result: RunResult, out_dir: str | Path, plots: bool | None = None)
     for rig in result.rig_configs:
         own = interval[interval["config_id"] == rig.config_id]
         installed = [c for c in own.columns if c in rig.sensors and own[c].notna().any()]
+        if rig.time_domain:
+            # The logger of the time-domain engine records what the configuration installs,
+            # the depth sensor included, whether or not a value came through.
+            installed = [*rig.installed, "md_m", "rop_m_s"]
         path = out / "log" / "rig_config" / f"{rig.config_id}.yaml"
         _write_yaml(rig_config_document(rig, installed), path)
         paths[f"rig_config/{rig.config_id}"] = path
@@ -186,6 +216,7 @@ def write_run(result: RunResult, out_dir: str | Path, plots: bool | None = None)
         rows,
         {
             "scenario": cfg.name,
+            "engine": cfg.engine.kind,
             "seeds": cfg.seeds.model_dump(mode="json"),
             "grid_shape": list(result.grid.shape),
         },

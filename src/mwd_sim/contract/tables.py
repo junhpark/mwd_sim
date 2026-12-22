@@ -38,6 +38,7 @@ class TableSchema:
     columns: tuple[Column, ...]
     channels: bool = False  # also takes measured channel columns
     channels_after: str = ""  # channel columns go after this column
+    channels_before: str = ""  # or before this one, when the column above is optional
 
     @property
     def column_names(self) -> tuple[str, ...]:
@@ -222,6 +223,7 @@ INTERVAL = TableSchema(
         _c("n_m", unit="m"),
         _c("u_m", unit="m"),
         _c("t_valid_s", unit="s"),
+        _c("t_total_s", unit="s", required=False),
         _c("new_length_m", unit="m"),
         _c("rop_m_s", unit="m/s"),
         _c("wob_N", unit="N", required=False),
@@ -229,6 +231,7 @@ INTERVAL = TableSchema(
         _c("work_axial_J", unit="J", required=False),
         _c("work_rot_J", unit="J", required=False),
         _c("work_impact_J", unit="J", required=False),
+        _c("work_lost_J", unit="J", required=False),
         _c("volume_new_m3", unit="m3"),
         _c("se_MPa", unit="MPa", required=False),
         _c("n_samples", "int"),
@@ -239,6 +242,38 @@ INTERVAL = TableSchema(
     ),
     channels=True,
     channels_after="new_length_m",
+)
+
+_SAMPLE_KEY = (
+    _key("hole_id"),
+    _key("pass_id", "int"),
+    _key("t_s", "float", "s"),
+    _key("seq", "int"),
+)
+
+# Time log of the time-domain engine (docs/DATA_CONTRACT.md §3.5).
+SAMPLE = TableSchema(
+    "sample",
+    "log",
+    "log/sample.csv",
+    ("hole_id", "pass_id", "t_s", "seq"),
+    (
+        *_SAMPLE_KEY,
+        _c("t_utc", "str", required=False),
+        _c("md_m", unit="m"),
+        _c("bottom_m", unit="m"),
+        _c("rod_count", "int"),
+        _c("mode", "str"),
+        _c("state", "str", required=False),
+        _c("feed_cmd", unit="Pa_g"),
+        _c("rpm_cmd", unit="rpm"),
+        _c("rop_cmd_m_s", unit="m/s", required=False),
+        _c("rop_m_s", unit="m/s"),
+        _c("quality", "int", nullable=False),
+    ),
+    channels=True,
+    channels_after="rop_cmd_m_s",
+    channels_before="rop_m_s",
 )
 
 LABEL_METHODS = ("ucs_lab", "point_load", "schmidt", "core_log", "televiewer")
@@ -292,6 +327,9 @@ INTERVAL_TRUTH = TableSchema(
         _c("m_cut_kg", unit="kg"),
         _c("eta_wear"),
         _c("wear_w"),
+        _c("dp_hammer_Pa", unit="Pa", required=False),
+        _c("u_return_m_s", unit="m/s", required=False),
+        _c("rock_length_m", unit="m", required=False),
         _c("rop_true_m_s", unit="m/s"),
         _c("se_true_MPa", unit="MPa"),
         _c("state_true", "str"),
@@ -329,6 +367,73 @@ EVENT_TRUTH = TableSchema(
     ),
 )
 
+# Instantaneous true quantities at the time of each sample (docs/DATA_CONTRACT.md §4).
+SAMPLE_TRUTH = TableSchema(
+    "sample_truth",
+    "truth",
+    "truth/sample_truth.csv",
+    ("hole_id", "pass_id", "t_s", "seq"),
+    (
+        *_SAMPLE_KEY,
+        _c("x_bit_m", unit="m"),
+        _c("h_bottom_m", unit="m"),
+        _c("wob_true_N", unit="N"),
+        _c("torque_bit_true_Nm", unit="Nm"),
+        _c("torque_head_true_Nm", unit="Nm"),
+        _c("rot_speed_true_rad_s", unit="rad/s"),
+        _c("rop_true_m_s", unit="m/s"),
+        _c("e_abs_J", unit="J", required=False),
+        _c("eta_contact", required=False),
+        _c("eta_clear"),
+        _c("m_cut_kg", unit="kg"),
+        _c("wear_w"),
+        _c("dp_hammer_Pa", unit="Pa", required=False),
+        _c("state_true", "str"),
+    ),
+)
+
+# True hole paths, written when the deviation is on (docs/DATA_CONTRACT.md §4).
+SURVEY_TRUTH = TableSchema(
+    "survey_truth",
+    "truth",
+    "truth/survey_truth.csv",
+    ("hole_id", "md_m"),
+    (
+        _key("hole_id"),
+        _key("md_m", "float", "m"),
+        _c("theta_deg", unit="deg"),
+        _c("az_deg", unit="deg"),
+        _c("e_m", unit="m"),
+        _c("n_m", unit="m"),
+        _c("u_m", unit="m"),
+        _c("sigma_deg", unit="deg"),
+    ),
+)
+
+JOINT_KINDS = ("joint", "thin_layer")
+
+# Finite joint planes and thin layers placed analytically (docs/DATA_CONTRACT.md §4).
+JOINTS = TableSchema(
+    "joints",
+    "truth",
+    "truth/joints.csv",
+    ("joint_id",),
+    (
+        _key("joint_id"),
+        _c("kind", "str", nullable=False),
+        _c("center_e_m", unit="m"),
+        _c("center_n_m", unit="m"),
+        _c("center_u_m", unit="m"),
+        _c("normal_e"),
+        _c("normal_n"),
+        _c("normal_u"),
+        _c("radius_m", unit="m"),
+        _c("thickness_m", unit="m"),
+        _c("filling", "str"),
+        _c("unit_name", "str"),
+    ),
+)
+
 TOOL_TRUTH = TableSchema(
     "tool_truth",
     "truth",
@@ -356,11 +461,22 @@ SCHEMAS: dict[str, TableSchema] = {
         INTERVAL_TRUTH,
         EVENT_TRUTH,
         TOOL_TRUTH,
+        SAMPLE,
+        SAMPLE_TRUTH,
+        JOINTS,
+        SURVEY_TRUTH,
     )
 }
-LOG_TABLES: tuple[str, ...] = tuple(n for n, s in SCHEMAS.items() if s.side == "log")
-TRUTH_TABLES: tuple[str, ...] = tuple(n for n, s in SCHEMAS.items() if s.side == "truth")
-OPTIONAL_TABLES: tuple[str, ...] = ("label",)
+# Tables that only some runs write: the time log, what the time-domain engine adds and
+# the true paths of a run with deviation.
+TIME_TABLES: tuple[str, ...] = ("sample", "sample_truth", "joints", "survey_truth")
+LOG_TABLES: tuple[str, ...] = tuple(
+    n for n, s in SCHEMAS.items() if s.side == "log" and n not in TIME_TABLES
+)
+TRUTH_TABLES: tuple[str, ...] = tuple(
+    n for n, s in SCHEMAS.items() if s.side == "truth" and n not in TIME_TABLES
+)
+OPTIONAL_TABLES: tuple[str, ...] = ("label", *TIME_TABLES)
 
 # Identifier, position and kind columns that measured and truth tables share by design.
 # No other column name may appear on both sides (docs/DATA_CONTRACT.md §1).
@@ -376,6 +492,8 @@ SHARED_COLUMNS: frozenset[str] = frozenset(
         "md_start_m",
         "md_end_m",
         "type",
+        "t_s",
+        "seq",
     }
 )
 
@@ -392,11 +510,18 @@ def ordered_columns(schema: TableSchema, present: list[str]) -> list[str]:
     rank = {name: i for i, name in enumerate(MEASURED_ORDER)}
     channels.sort(key=lambda name: (rank.get(name, len(rank)), name))
     out: list[str] = []
+    placed = False
     for column in schema.columns:
+        if column.name == schema.channels_before and not placed:
+            out.extend(channels)
+            placed = True
         if column.name in present:
             out.append(column.name)
-        if column.name == schema.channels_after:
+        if column.name == schema.channels_after and column.name in present and not placed:
             out.extend(channels)
+            placed = True
+    if not placed:
+        out.extend(channels)
     return out
 
 

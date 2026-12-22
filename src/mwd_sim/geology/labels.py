@@ -45,7 +45,7 @@ def make_labels(
             for j, (centre, error) in enumerate(zip(centres, errors, strict=True)):
                 n_points = max(2, round(spec.specimen_length_m / dz_m) + 1)
                 md = np.linspace(centre - half, centre + half, n_points)
-                rock = grid.sample(hole.points(md), md)
+                rock = grid.sample(hole.rock_points(md), md)
                 if rock.is_void.any() or rock.fracture_index.mean() > (
                     spec.no_recovery_fracture_index
                 ):
@@ -53,7 +53,7 @@ def make_labels(
                 ucs_mpa = float(units.pa_to_mpa(rock.ucs_pa.mean()))
                 value = ucs_mpa if spec.method == "ucs_lab" else ucs_mpa / POINT_LOAD_UCS_RATIO
                 value *= float(error)
-                e, n_, u = hole.points(np.array([centre]))[0]
+                e, n_, u = hole.log_points(np.array([centre]))[0]
                 rows.append(
                     {
                         "label_id": f"L{s + 1}-{hole.hole_id}-{j + 1:03d}",

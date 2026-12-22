@@ -6,6 +6,8 @@ in rad/s.
 
 from __future__ import annotations
 
+from math import exp, sqrt
+
 import numpy as np
 from numpy.typing import ArrayLike
 
@@ -108,3 +110,26 @@ def gauge_travel_m(bit_d_m: float, rot_speed_rad_s: ArrayLike, freq_hz: ArrayLik
     f = np.asarray(freq_hz, dtype=float)
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(f > 0, np.pi * bit_d_m * n / f, np.nan)
+
+
+# ------------------------------------------------------------------ float versions
+# The time-domain engine evaluates these once per step (docs/PHASE3.md, design 2).
+
+
+def blow_energy_float_j(
+    pressure_pa: float, energy_rated_j: float, pressure_rated_pa: float
+) -> float:
+    """Eq. W5 (and D8 with the effective pressure difference) for one value."""
+    return energy_rated_j * pressure_pa / pressure_rated_pa if pressure_pa > 0.0 else 0.0
+
+
+def blow_freq_float_hz(pressure_pa: float, freq_rated_hz: float, pressure_rated_pa: float) -> float:
+    """Eq. W5 (and D8) for one value."""
+    return freq_rated_hz * sqrt(pressure_pa / pressure_rated_pa) if pressure_pa > 0.0 else 0.0
+
+
+def rod_transfer_float(
+    rod_length_m: float, n_joints: int, attenuation_per_m: float, joint_efficiency: float
+) -> float:
+    """Eq. W2 for one value: ``exp(−α_E·L)·η_joint^n``."""
+    return exp(-attenuation_per_m * rod_length_m) * joint_efficiency**n_joints

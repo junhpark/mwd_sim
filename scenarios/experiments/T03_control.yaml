@@ -1,0 +1,106 @@
+# 가상 실험 T03 (docs/SCENARIOS.md), 제어 모드: T03_breaking_resistance와 같은 암반(심도 8~10 m에서
+# S_break만 두 배, 11~12 m에서 공구 효율 절반)을 제어 모드가 다른 세 설정판이 뚫는다.
+#   T03-FEED  정피드: 천공속도가 기준 파일(tests/data/kit_v1/synthetic_T03.csv)을 따라 떨어진다.
+#   T03-ROP   정관입률, 타격압 여유가 충분함: 타격압이 올라 천공속도가 목표에 머문다.
+#   T03-SHORT 정관입률, 타격압 상한이 낮음: 제어 출력이 포화해 LIMIT이 되고 속도 오차가 남는다.
+# 타격압 상한은 이 실험의 모의 계수다. 어떤 장비의 보호 설정값도 아니다. 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T03_control
+seeds: {geology: 3}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [4, 4, 14]
+    cell_m: [1, 1, 0.05]
+  units:
+    base:
+      class: medium
+      ucs_mean_mpa: 100
+      ucs_cv: 0.0
+      abrasivity: 0.4
+      fracture_index: 0.0
+      coefficients: {s_break_mpa: 200, e_threshold_j: 10}
+    strong:                 # 같은 암반에서 S_break만 두 배
+      class: medium
+      ucs_mean_mpa: 100
+      ucs_cv: 0.0
+      abrasivity: 0.4
+      fracture_index: 0.0
+      coefficients: {s_break_mpa: 400, e_threshold_j: 10}
+  layering:
+    ref_point_m: [2, 2]
+    sequence:
+      - {unit: base, thickness_m: 8}
+      - {unit: strong, thickness_m: 2}
+      - {unit: base}
+
+equipment:
+  - config_id: T03-FEED
+    control: {mode: const_feed_force, percussion_pressure_bar: 200, feed_pressure_bar: 100, rpm: 150}
+    limits: {torque_max_nm: 1000}
+    method: TH              # 프로파일 없음: 정격점을 실험 조건으로 직접 준다
+    tool: {bit_d_mm: 45}
+    logger: {log_mode: time+depth}
+    assumed: &assumed
+      impact:
+        energy_rated_j: 110       # 정격 압력에서 E_blow = 110 J
+        freq_rated_hz: 93
+        pressure_rated_bar: 200
+        contact_eta_max: 1.0      # 접촉 효율 1
+        contact_force_ref_kn: 0.0
+      string: {attenuation_per_m: 0.0, joint_efficiency: 1.0}
+  - config_id: T03-ROP
+    control:
+      mode: const_rop
+      rop_m_per_min: 1.754241     # 기준 파일의 0~8 m 천공속도
+      percussion_pressure_bar: 200
+      feed_pressure_bar: 100
+      rpm: 150
+    limits: {torque_max_nm: 1000, percussion_pressure_max_bar: 350}
+    method: TH              # 프로파일 없음: 정격점을 실험 조건으로 직접 준다
+    tool: {bit_d_mm: 45}
+    logger: {log_mode: time+depth}
+    assumed: *assumed
+  - config_id: T03-SHORT
+    control:
+      mode: const_rop
+      rop_m_per_min: 1.754241
+      percussion_pressure_bar: 200
+      feed_pressure_bar: 100
+      rpm: 150
+    limits: {torque_max_nm: 1000, percussion_pressure_max_bar: 240}
+    method: TH              # 프로파일 없음: 정격점을 실험 조건으로 직접 준다
+    tool: {bit_d_mm: 45}
+    logger: {log_mode: time+depth}
+    assumed: *assumed
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: FEED, collar_m: [2.5, 2.5, 14.0], theta_deg: 0, length_m: 12.0, config_id: T03-FEED}
+    - {hole_id: ROP, collar_m: [2.5, 2.5, 14.0], theta_deg: 0, length_m: 12.0, config_id: T03-ROP}
+    - {hole_id: SHORT, collar_m: [2.5, 2.5, 14.0], theta_deg: 0, length_m: 12.0, config_id: T03-SHORT}
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction:
+  model: kit_v1
+  percussive: {g_index: false}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: false}
+  limits: {enabled: true}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: false}
+  cuttings: {enabled: false}
+  injections:
+    - {type: tool_efficiency, from_md_m: 11.0, to_md_m: 12.0, factor: 0.5}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

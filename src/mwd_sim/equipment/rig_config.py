@@ -24,13 +24,14 @@ import yaml
 from mwd_sim import units
 from mwd_sim.config import EquipmentEntry, MechanismValues
 from mwd_sim.equipment.profiles import (
+    M3_S_PER_M3_MIN,
     EquipmentProfile,
     Method,
     MotorOption,
     get_profile,
     motor_options_for,
 )
-from mwd_sim.equipment.tools import TOOL_KIND, ToolSpec, get_tool
+from mwd_sim.equipment.tools import TOOL_KIND, ToolSpec, air_table, get_tool
 from mwd_sim.interaction.energy import area_m2
 
 ASSUMED_SOURCE = "assumed default"
@@ -120,6 +121,38 @@ class Mechanism:
     wear: WearSpec
 
 
+@dataclass(frozen=True)
+class Dynamics:
+    """Values that only the time-domain engine uses (docs/PHASE3.md, design 7). All of
+    them are assumptions of a configuration."""
+
+    moving_mass_kg: float  # eq. A6
+    feed_tau_s: float  # eq. H6
+    approach_speed_m_s: float
+    retract_speed_m_s: float
+    contact_stiffness_n_per_m: float  # eq. A5
+    contact_damping_ratio: float
+    rot_inertia_kgm2: float  # eq. H7
+    rot_eff_vol: float
+    idle_torque_nm: float
+    rot_damping_nms: float
+    wall_torque_nm_per_m: float
+    # Flushing circuit (eqs. D1 to D9). Zero where a method does not have the medium.
+    air_compressor_flow_m3_s: float = 0.0
+    air_line_loss_pa: float = 0.0
+    air_leak_m3_s: float = 0.0
+    air_bypass_m3_s: float = 0.0
+    air_hammer_flow_m3_s: float = 0.0  # at the rated pressure, without a consumption table
+    air_nozzle_loss_pa: float = 0.0  # at the compressor flow
+    water_flow_m3_s: float = 0.0
+    water_pressure_pa: float = 0.0  # at the set flow
+    # Cuttings (eqs. C1 to C3, C7, C8).
+    cut_tau_s: float = 1.0
+    cut_m_ref_kg: float = 1.0
+    cut_capacity_kg_s: float = 0.0
+    cut_torque_nm: float = 0.0
+
+
 # --------------------------------------------------------------------------- limits
 
 
@@ -166,6 +199,21 @@ class SensorSpec:
     gain: float = 1.0
     source: str = ASSUMED_SOURCE
     assumed: bool = True
+    # Sensor chain of the time-domain engine (eq. L2): actual values, truth only.
+    offset: float = 0.0
+    tau_s: float = 0.0
+    delay_s: float = 0.0
+    noise_cv: float | None = None  # None = effects.sensor_noise.noise_cv
+
+
+# Channels that each method records in the time-domain engine, in the order of the
+# sensor chain (the order in which the noise of a sample is drawn).
+_COMMON_CHANNELS = ("p_feed_A", "p_feed_B", "p_rot_in", "p_rot_out", "rpm")
+TIME_DOMAIN_CHANNELS: dict[str, tuple[str, ...]] = {
+    "TH": (*_COMMON_CHANNELS, "p_perc", "freq_hz", "water_p", "water_q"),
+    "DTH": (*_COMMON_CHANNELS, "air_p", "air_q_ref"),
+    "ROTARY": (*_COMMON_CHANNELS, "air_p", "air_q_ref"),
+}
 
 
 @dataclass(frozen=True)
@@ -200,6 +248,17 @@ class RigConfig:
     logger: LoggerSpec
     provenance: dict[str, dict[str, Any]] = field(default_factory=dict)  # value -> source, assumed
     entry: EquipmentEntry | None = None
+    # Time-domain engine only: None in a quasi-static run.
+    nominal_dyn: Dynamics | None = None
+    actual_dyn: Dynamics | None = None
+    tuning: dict[str, float] = field(default_factory=dict)  # controller and logger coefficients
+    # Consumption table of a DTH hammer (pressures in Pa, flows in m³/s); None without one.
+    air_table: tuple[tuple[float, ...], tuple[float, ...]] | None = None
+    installed: tuple[str, ...] = ()  # channels of the time log and of the depth log made from it
+
+    @property
+    def time_domain(self) -> bool:
+        return self.nominal_dyn is not None
 
     @property
     def kind(self) -> Literal["rotary", "percussive"]:
@@ -225,14 +284,16 @@ def assumed_defaults() -> dict[str, Any]:
 
 
 def _merged_values(
-    method: Method, entry: EquipmentEntry, profile: EquipmentProfile | None
+    method: Method, entry: EquipmentEntry, profile: EquipmentProfile | None, time_domain: bool
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Nominal values, actual values and provenance by ``group.name``."""
+    """Nominal values, actual values and provenance by ``group.name``. The values of
+    the time-domain engine are merged in only for that engine."""
     defaults = assumed_defaults()[method]
+    time_defaults = defaults.get("time_domain", {}) if time_domain else {}
     nominal: dict[str, dict[str, Any]] = {}
     provenance: dict[str, dict[str, Any]] = {}
     for group in MechanismValues.model_fields:
-        nominal[group] = dict(defaults.get(group, {}))
+        nominal[group] = {**defaults.get(group, {}), **time_defaults.get(group, {})}
         for name in nominal[group]:
             provenance[f"{group}.{name}"] = {"source": ASSUMED_SOURCE, "assumed": True}
     if profile is not None and method != "ROTARY":
@@ -252,6 +313,13 @@ def _merged_values(
             provenance["impact.pressure_rated_bar"] = {
                 "source": f"{profile.source} (rated point assumed at the maximum pressure)",
                 "assumed": True,
+            }
+    if time_domain and profile is not None and profile.air_flow_m3_s is not None:
+        if "compressor_flow_m3_per_min" in nominal["air"]:
+            nominal["air"]["compressor_flow_m3_per_min"] = profile.air_flow_m3_s / M3_S_PER_M3_MIN
+            provenance["air.compressor_flow_m3_per_min"] = {
+                "source": profile.source,
+                "assumed": False,
             }
     overrides = entry.assumed.model_dump(exclude_none=True)
     for group, values in overrides.items():
@@ -327,6 +395,39 @@ def _mechanism(
         ),
         impact=impact_spec,
         wear=WearSpec(k_w=wear["k_w"], e_ref_j=wear["e_ref_mj"] * 1.0e6, k_eta=wear["k_eta"]),
+    )
+
+
+def _dynamics(values: dict[str, dict[str, Any]]) -> Dynamics:
+    feed, contact = values["feed"], values["contact"]
+    rotation, string = values["rotation"], values["string"]
+    air, water = values["air"], values["water"]
+    cuttings = values["cuttings"]
+    per_min = M3_S_PER_M3_MIN
+    return Dynamics(
+        moving_mass_kg=feed["moving_mass_kg"],
+        feed_tau_s=feed["tau_s"],
+        approach_speed_m_s=float(units.m_per_min_to_m_per_s(feed["approach_speed_m_per_min"])),
+        retract_speed_m_s=float(units.m_per_min_to_m_per_s(feed["retract_speed_m_per_min"])),
+        contact_stiffness_n_per_m=float(units.kn_to_n(contact["stiffness_kn_per_mm"])) * 1.0e3,
+        contact_damping_ratio=contact["damping_ratio"],
+        rot_inertia_kgm2=rotation["inertia_kgm2"],
+        rot_eff_vol=rotation["eff_vol"],
+        idle_torque_nm=rotation["idle_torque_nm"],
+        rot_damping_nms=rotation["damping_nms"],
+        wall_torque_nm_per_m=string["wall_torque_nm_per_m"],
+        air_compressor_flow_m3_s=air.get("compressor_flow_m3_per_min", 0.0) * per_min,
+        air_line_loss_pa=float(units.bar_to_pa(air.get("line_loss_bar", 0.0))),
+        air_leak_m3_s=air.get("leak_m3_per_min", 0.0) * per_min,
+        air_bypass_m3_s=air.get("bypass_m3_per_min", 0.0) * per_min,
+        air_hammer_flow_m3_s=air.get("hammer_flow_m3_per_min", 0.0) * per_min,
+        air_nozzle_loss_pa=float(units.bar_to_pa(air.get("nozzle_loss_bar", 0.0))),
+        water_flow_m3_s=water.get("flow_l_per_min", 0.0) * float(units.M3_S_PER_L_MIN),
+        water_pressure_pa=float(units.bar_to_pa(water.get("pressure_bar", 0.0))),
+        cut_tau_s=cuttings["tau_clear_s"],
+        cut_m_ref_kg=cuttings["m_ref_kg"],
+        cut_capacity_kg_s=cuttings["capacity_kg_per_s"],
+        cut_torque_nm=cuttings["torque_debris_nm"],
     )
 
 
@@ -407,6 +508,7 @@ def resolve_rig_config(
     entry: EquipmentEntry,
     model: Literal["kit_v1", "simple_v0"] = "kit_v1",
     depth_interval_m: float = 0.05,
+    time_rate_hz: float | None = None,
 ) -> RigConfig:
     """Build the configuration for an equipment entry and check its limit region.
 
@@ -433,7 +535,8 @@ def resolve_rig_config(
     bit_d_m = float(units.mm_to_m(entry.tool.bit_d_mm))
     _check_hole_diameter(bit_d_m, profile, tool)
 
-    nominal_values, actual_values, provenance = _merged_values(method, entry, profile)
+    time_domain = time_rate_hz is not None
+    nominal_values, actual_values, provenance = _merged_values(method, entry, profile, time_domain)
     # simple_v0 carries its own hammer coefficients (eq. P1) and needs no rated point.
     nominal = _mechanism(nominal_values, entry, require_impact=model == "kit_v1")
     actual = _mechanism(actual_values, entry, require_impact=model == "kit_v1")
@@ -507,6 +610,18 @@ def resolve_rig_config(
             impact_min = from_profile(profile.impact_pressure_min_pa if profile else None)
         else:  # DTH hammers run on the compressor supply
             impact_max = from_profile(profile.air_pressure_pa if profile else None)
+        impact_max = _narrow_max(
+            "percussion pressure",
+            "bar",
+            impact_max,
+            None
+            if site.percussion_pressure_max_bar is None
+            else float(units.bar_to_pa(site.percussion_pressure_max_bar)),
+        )
+    if c.rop_m_per_min is not None:
+        control["rop_m_s"] = float(units.m_per_min_to_m_per_s(c.rop_m_per_min))
+    if c.rot_pressure_bar is not None:
+        control["rot_pressure_pa"] = float(units.bar_to_pa(c.rot_pressure_bar))
 
     # A legacy percussive model takes the feed as a pressure only; there is no force to check.
     legacy_percussive = model == "simple_v0" and method != "ROTARY"
@@ -543,7 +658,26 @@ def resolve_rig_config(
         feed_speed_max_m_s=feed_speed_max,
     )
 
-    sensor_defaults = assumed_defaults()["sensors"]
+    sensor_defaults = dict(assumed_defaults()["sensors"])
+    nominal_dyn = actual_dyn = None
+    tuning: dict[str, float] = {}
+    if time_domain:
+        sensor_defaults |= assumed_defaults()[method]["time_domain"]["sensors"]
+        nominal_dyn, actual_dyn = _dynamics(nominal_values), _dynamics(actual_values)
+        for name in ("approach_speed_m_s", "retract_speed_m_s"):
+            if getattr(nominal_dyn, name) > feed_speed_max * (1 + _REL_TOL):
+                raise EquipmentError(
+                    f"assumed.feed.{name.replace('_m_s', '_m_per_min')} "
+                    f"({getattr(nominal_dyn, name) * 60:g} m/min) is above the feed speed "
+                    f"limit ({feed_speed_max * 60:g} m/min)"
+                )
+        tuning = {k: float(v) for k, v in assumed_defaults()[method]["control"].items()}
+        unknown = sorted(set(c.tuning) - set(tuning))
+        if unknown:
+            raise EquipmentError(
+                f"control.tuning has unknown coefficients {unknown}; valid: {sorted(tuning)}"
+            )
+        tuning |= {k: float(v) for k, v in c.tuning.items()}
     unknown = sorted(set(entry.sensors.gain) - set(sensor_defaults))
     if unknown:
         valid = sorted(k for k in sensor_defaults if k != "assumed")
@@ -557,6 +691,17 @@ def resolve_rig_config(
         for channel, spec in sensor_defaults.items()
         if channel != "assumed"
     }
+    installed: tuple[str, ...] = ()
+    hammer_table = None
+    if time_domain:
+        sensors, installed = _sensor_chains(entry, sensors)
+        if actual.string.pipe_od_m >= bit_d_m:  # eq. D5 needs an annulus
+            raise EquipmentError(
+                f"string.pipe_od_mm ({actual.string.pipe_od_m * 1000:g} mm) must be smaller "
+                f"than tool.bit_d_mm ({bit_d_m * 1000:g} mm): no annulus for the return flow"
+            )
+        if method == "DTH" and entry.tool.id is not None:
+            hammer_table = air_table(entry.tool.id)
     return RigConfig(
         config_id=entry.config_id,
         rig_id=entry.rig_id or entry.config_id,
@@ -579,7 +724,50 @@ def resolve_rig_config(
             exports_state=entry.logger.exports_state,
             calib_wob=entry.sensors.calib_wob,
             calib_torque=entry.sensors.calib_torque,
+            time_rate_hz=time_rate_hz,
         ),
         provenance=provenance,
         entry=entry,
+        nominal_dyn=nominal_dyn,
+        actual_dyn=actual_dyn,
+        tuning=tuning,
+        air_table=hammer_table,
+        installed=installed,
     )
+
+
+def _sensor_chains(
+    entry: EquipmentEntry, sensors: dict[str, SensorSpec]
+) -> tuple[dict[str, SensorSpec], tuple[str, ...]]:
+    """Sensor chains (eq. L2) and installed channels of a time-domain configuration."""
+    made = TIME_DOMAIN_CHANNELS[entry.method]
+    given = entry.sensors
+    for name in ("offset", "tau_s", "delay_s", "noise_cv", "range"):
+        valid = (*made, "md_m") if name == "range" else made
+        unknown = sorted(set(getattr(given, name)) - set(valid))
+        if unknown:
+            raise EquipmentError(
+                f"sensors.{name} has channels {unknown} that method {entry.method} does not "
+                f"record; valid: {list(valid)}"
+            )
+    installed = made if given.installed is None else tuple(given.installed)
+    unknown = sorted(set(installed) - set(made))
+    if unknown:
+        raise EquipmentError(
+            f"sensors.installed has channels {unknown} that method {entry.method} does not "
+            f"record; valid: {list(made)}"
+        )
+    chain = assumed_defaults()[entry.method]["time_domain"]["sensor_chain"]
+    out = dict(sensors)
+    for name in made:
+        out[name] = replace(
+            sensors[name],
+            offset=given.offset.get(name, 0.0),
+            tau_s=given.tau_s.get(name, float(chain["tau_s"])),
+            delay_s=given.delay_s.get(name, float(chain["delay_s"])),
+            noise_cv=given.noise_cv.get(name),
+        )
+    for name, (low, high) in given.range.items():
+        out[name] = replace(out[name], range=(float(low), float(high)), source=SCENARIO_SOURCE)
+    # Keep the order of the chain, whatever the order in the scenario.
+    return out, tuple(name for name in made if name in installed)

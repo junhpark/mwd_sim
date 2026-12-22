@@ -126,6 +126,7 @@ class UnitConfig(_Model):
     ucs_cv: NonNegativeFloat = 0.2
     abrasivity: UnitFraction = 0.4
     fracture_index: UnitFraction = 0.0
+    density_kg_m3: PositiveFloat = 2700.0  # mass of the cuttings (eq. C1); time domain only
     coefficients: UnitCoefficients = UnitCoefficients()
 
 
@@ -173,7 +174,37 @@ class VoidConfig(_Model):
         return self
 
 
-FeatureConfig = Annotated[FractureZoneConfig | VoidConfig, Field(discriminator="type")]
+class JointConfig(_Model):
+    """A finite joint plane: a disc placed analytically (eqs. G3, G4). Open without a
+    filling, the hole crosses an opening of the aperture; filled, the rock strength is
+    multiplied by ``strength_factor`` over the aperture. Time-domain engine only."""
+
+    type: Literal["joint"]
+    center_m: Vec3
+    strike_deg: float
+    dip_deg: Annotated[float, Field(ge=0, le=90)]
+    radius_m: PositiveFloat
+    aperture_m: NonNegativeFloat = 0.0
+    filling: str | None = None
+    strength_factor: PositiveFloat = 1.0
+
+
+class ThinLayerConfig(_Model):
+    """A layer thinner than the grid, placed analytically: the hole drills the named
+    rock unit over the apparent thickness. Time-domain engine only."""
+
+    type: Literal["thin_layer"]
+    point_m: Vec3
+    strike_deg: float
+    dip_deg: Annotated[float, Field(ge=0, le=90)]
+    thickness_m: PositiveFloat
+    unit: str
+
+
+ANALYTIC_FEATURES = ("joint", "thin_layer")
+FeatureConfig = Annotated[
+    FractureZoneConfig | VoidConfig | JointConfig | ThinLayerConfig, Field(discriminator="type")
+]
 
 
 class GeologyConfig(_Model):
@@ -190,6 +221,12 @@ class GeologyConfig(_Model):
             if layer.unit not in self.units:
                 raise ValueError(
                     f"layering.sequence[{i}].unit '{layer.unit}' is not defined in units "
+                    f"{sorted(self.units)}"
+                )
+        for i, feature in enumerate(self.features):
+            if isinstance(feature, ThinLayerConfig) and feature.unit not in self.units:
+                raise ValueError(
+                    f"features[{i}].unit '{feature.unit}' is not defined in units "
                     f"{sorted(self.units)}"
                 )
         for i, layer in enumerate(sequence[:-1]):
@@ -377,9 +414,38 @@ class HoleListPattern(_Model):
         return self
 
 
+class FanPattern(_Model):
+    """Fan (ring) holes: from one point, in one plane, at several angles.
+
+    The plane holds the horizontal direction ``plane_az_deg`` and, with
+    ``plane_tilt_deg`` 0, the vertical. ``angles_deg`` are measured in the plane from
+    its downward direction towards ``plane_az_deg``: 0 is down, 90 along
+    ``plane_az_deg``, 180 up, negative values the other side. The tilt leans the plane
+    from the vertical towards the azimuth ``plane_az_deg + 90``.
+    """
+
+    type: Literal["fan"]
+    collar_m: Vec3
+    plane_az_deg: Azimuth = 90.0
+    plane_tilt_deg: Annotated[float, Field(gt=-90, lt=90)] = 0.0
+    angles_deg: Annotated[list[Annotated[float, Field(ge=-180, le=180)]], Field(min_length=1)]
+    hole_length_m: PositiveFloat | None = None
+    lengths_m: list[PositiveFloat] | None = None
+    assignment: Assignment = "round_robin"
+
+    @model_validator(mode="after")
+    def _check(self) -> FanPattern:
+        if (self.hole_length_m is None) == (self.lengths_m is None):
+            raise ValueError("give either hole_length_m or lengths_m")
+        if self.lengths_m is not None and len(self.lengths_m) != len(self.angles_deg):
+            raise ValueError("lengths_m needs one length per angle of angles_deg")
+        return self
+
+
 PatternConfigV1 = Annotated[BenchGridPatternV1 | FaceParallelPatternV1, Field(discriminator="type")]
 PatternConfig = Annotated[
-    BenchGridPattern | FaceParallelPattern | HoleListPattern, Field(discriminator="type")
+    BenchGridPattern | FaceParallelPattern | HoleListPattern | FanPattern,
+    Field(discriminator="type"),
 ]
 
 
@@ -479,7 +545,115 @@ class ToolEfficiencyInjection(_Model):
         return self
 
 
-InjectionConfig = Annotated[ToolEfficiencyInjection, Field(discriminator="type")]
+class _TimeInjection(_Model):
+    """An injected cause over a depth range of the time-domain engine. ``hole_id`` and
+    ``config_id`` narrow it; without them it applies to every hole."""
+
+    from_md_m: NonNegativeFloat
+    to_md_m: PositiveFloat
+    config_id: str | None = None
+    hole_id: str | None = None
+
+    @model_validator(mode="after")
+    def _check_range(self) -> _TimeInjection:
+        if self.to_md_m <= self.from_md_m:
+            raise ValueError("to_md_m must be larger than from_md_m")
+        return self
+
+    def applies(self, config_id: str, hole_id: str) -> bool:
+        return self.config_id in (None, config_id) and self.hole_id in (None, hole_id)
+
+
+class SupplyDropInjection(_TimeInjection):
+    """The compressor delivers a share of its flow (virtual experiment T06)."""
+
+    type: Literal["supply_drop"]
+    factor: Annotated[float, Field(gt=0, le=1)]
+
+
+class WaterHeadInjection(_TimeInjection):
+    """Water stands in the hole: back pressure on the hammer exhaust (eq. D2)."""
+
+    type: Literal["water_head"]
+    head_m: PositiveFloat
+
+
+class ClearingCapacityInjection(_TimeInjection):
+    """The return flow carries out a share of what it could (eq. C7; virtual
+    experiment T07)."""
+
+    type: Literal["clearing_capacity"]
+    factor: NonNegativeFloat
+
+
+# Channels with a sensor chain in the time-domain engine (the depth has its own fault).
+FREEZABLE_CHANNELS = (
+    "p_feed_A",
+    "p_feed_B",
+    "p_rot_in",
+    "p_rot_out",
+    "rpm",
+    "p_perc",
+    "freq_hz",
+    "water_p",
+    "water_q",
+    "air_p",
+    "air_q_ref",
+)
+
+
+class _FaultInjection(_Model):
+    """A fault of the measurement that starts when the bit reaches a depth and lasts a
+    time (virtual experiment T08). Time-domain engine only."""
+
+    at_md_m: NonNegativeFloat
+    duration_s: PositiveFloat
+    config_id: str | None = None
+    hole_id: str | None = None
+
+    def applies(self, config_id: str, hole_id: str) -> bool:
+        return self.config_id in (None, config_id) and self.hole_id in (None, hole_id)
+
+
+class SensorFrozenInjection(_FaultInjection):
+    """A channel keeps the value it had when the fault started."""
+
+    type: Literal["sensor_frozen"]
+    channel: str
+
+    @field_validator("channel")
+    @classmethod
+    def _known_channel(cls, value: str) -> str:
+        if value not in FREEZABLE_CHANNELS:
+            raise ValueError(f"must be one of {list(FREEZABLE_CHANNELS)}")
+        return value
+
+
+class DepthJumpInjection(_FaultInjection):
+    """The depth sensor reads ``size_m`` more (or less) than the bit position."""
+
+    type: Literal["depth_jump"]
+    size_m: float
+
+    @field_validator("size_m")
+    @classmethod
+    def _not_zero(cls, value: float) -> float:
+        if value == 0.0:
+            raise ValueError("must not be zero")
+        return value
+
+
+InjectionConfig = Annotated[
+    ToolEfficiencyInjection
+    | SupplyDropInjection
+    | WaterHeadInjection
+    | ClearingCapacityInjection
+    | SensorFrozenInjection
+    | DepthJumpInjection,
+    Field(discriminator="type"),
+]
+# Injections that the quasi-static engine applies as well.
+QUASI_STATIC_INJECTIONS = frozenset({"tool_efficiency"})
 
 _TOGGLES = (
     "control_variation",
@@ -490,7 +664,71 @@ _TOGGLES = (
     "limits",
     "rod_change",
     "sensor_noise",
+    "cuttings",
+    "deviation",
 )
+
+
+class CuttingsEffectConfig(_Model):
+    """Cuttings balance of the time-domain engine (eqs. C1 to C3, C7, C8). Switched
+    off, the clearing efficiency is 1 and the cuttings add no torque."""
+
+    enabled: bool = True
+
+
+class DeviationConfig(_Model):
+    """Deviation of the true hole path from the plan (docs/PHYSICS.md §12): a direction
+    error at the collar and a bend at a constant rate, both drawn per hole from the
+    operation seed. Off by default: the true path is the plan."""
+
+    enabled: bool = False
+    collar_sigma_deg: NonNegativeFloat = 0.5
+    bend_sigma_deg_per_m: NonNegativeFloat = 0.03
+    station_m: PositiveFloat = 1.0  # spacing of the stations of the true path
+
+
+class MeasuredSurveyConfig(_Model):
+    """A survey of every hole after drilling: ``survey`` rows of version ``measured``."""
+
+    enabled: bool = False
+    station_m: PositiveFloat = 3.0
+    sigma_deg: NonNegativeFloat = 0.1  # error of a station reading, across the hole
+
+
+class SurveyConfig(_Model):
+    measured: MeasuredSurveyConfig = MeasuredSurveyConfig()
+
+
+ABORT_REASONS = ("stopped", "fault", "data_loss")
+
+
+class ActionConfig(_Model):
+    """One step of the operating script: what the operator does when the hole reaches
+    a depth (docs/PHASE3.md, design 6). Time-domain engine only."""
+
+    type: Literal["flush_only", "stop", "abort", "reenter"]
+    hole_id: str | None = None
+    config_id: str | None = None
+    at_md_m: NonNegativeFloat
+    duration_s: PositiveFloat | None = None
+    reason: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> ActionConfig:
+        if self.hole_id is None and self.config_id is None:
+            raise ValueError("an action needs hole_id or config_id")
+        if self.type in ("flush_only", "stop") and self.duration_s is None:
+            raise ValueError(f"an action of type {self.type} needs duration_s")
+        if self.type == "abort" and self.reason not in ABORT_REASONS:
+            raise ValueError(f"reason of an abort must be one of {list(ABORT_REASONS)}")
+        return self
+
+    def applies(self, config_id: str, hole_id: str) -> bool:
+        return self.config_id in (None, config_id) and self.hole_id in (None, hole_id)
+
+
+class OperationConfig(_Model):
+    actions: list[ActionConfig] = []
 
 
 class EffectsConfig(_Model):
@@ -502,6 +740,8 @@ class EffectsConfig(_Model):
     limits: LimitsEffectConfig = LimitsEffectConfig()
     rod_change: RodChangeConfig = RodChangeConfig()
     sensor_noise: SensorNoiseConfig = SensorNoiseConfig()
+    cuttings: CuttingsEffectConfig = CuttingsEffectConfig()
+    deviation: DeviationConfig = DeviationConfig()
     injections: list[InjectionConfig] = []
 
     @classmethod
@@ -530,19 +770,36 @@ class ToolEntry(_Model):
     bit_type: str | None = None
 
 
-class ControlEntry(_Model):
-    """Setpoints. Give the feed either as a force or as the supply pressure."""
+ControlMode = Literal["const_feed_force", "const_rop", "const_rpm", "rot_pressure_feed"]
+# Fields of equipment[].control that only the time-domain engine uses.
+CONTROL_TIME_FIELDS = ("rop_m_per_min", "rot_pressure_bar", "tuning")
 
-    mode: Literal["const_feed_force"] = "const_feed_force"
+
+class ControlEntry(_Model):
+    """Setpoints. Give the feed either as a force or as the supply pressure.
+
+    ``mode``, ``rop_m_per_min``, ``rot_pressure_bar`` and ``tuning`` belong to the
+    time-domain engine (docs/PHASE3.md, work item 6). ``tuning`` replaces coefficients of
+    the ``control`` section of ``equipment/assumed_defaults.yaml``.
+    """
+
+    mode: ControlMode = "const_feed_force"
     feed_force_kn: PositiveFloat | None = None
     feed_pressure_bar: PositiveFloat | None = None
     rpm: PositiveFloat | None = None
     percussion_pressure_bar: PositiveFloat | None = None
+    rop_m_per_min: PositiveFloat | None = None  # target of const_rop
+    rot_pressure_bar: PositiveFloat | None = None  # reference of rot_pressure_feed
+    tuning: dict[str, NonNegativeFloat] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check(self) -> ControlEntry:
         if (self.feed_force_kn is None) == (self.feed_pressure_bar is None):
             raise ValueError("give exactly one of feed_force_kn and feed_pressure_bar")
+        if self.mode == "const_rop" and self.rop_m_per_min is None:
+            raise ValueError("mode 'const_rop' needs rop_m_per_min")
+        if self.mode == "rot_pressure_feed" and self.rot_pressure_bar is None:
+            raise ValueError("mode 'rot_pressure_feed' needs rot_pressure_bar")
         return self
 
 
@@ -553,6 +810,7 @@ class SiteLimits(_Model):
     rpm_max: PositiveFloat | None = None
     torque_max_nm: PositiveFloat | None = None
     feed_speed_max_m_per_min: PositiveFloat | None = None
+    percussion_pressure_max_bar: PositiveFloat | None = None
 
 
 class StringEntry(_Model):
@@ -571,6 +829,11 @@ class FeedValues(_Model):
     return_pressure_bar: NonNegativeFloat | None = None
     includes_weight: bool | None = None  # the force reading already contains the string weight
     speed_max_m_per_min: PositiveFloat | None = None
+    # Time-domain engine only (eqs. A6, H6).
+    moving_mass_kg: PositiveFloat | None = None  # mass that moves with the feed
+    tau_s: NonNegativeFloat | None = None  # first-order lag of the feed supply pressure
+    approach_speed_m_per_min: PositiveFloat | None = None
+    retract_speed_m_per_min: PositiveFloat | None = None
 
 
 class RotationValues(_Model):
@@ -579,6 +842,11 @@ class RotationValues(_Model):
     eff_mech: Annotated[float, Field(gt=0, le=1)] | None = None
     eff_gear: Annotated[float, Field(gt=0, le=1)] | None = None
     return_pressure_bar: NonNegativeFloat | None = None
+    # Time-domain engine only (eq. H7).
+    inertia_kgm2: PositiveFloat | None = None  # J_eq at the head
+    eff_vol: Annotated[float, Field(gt=0, lt=1)] | None = None  # volumetric efficiency
+    idle_torque_nm: NonNegativeFloat | None = None
+    damping_nms: NonNegativeFloat | None = None
 
 
 class StringValues(_Model):
@@ -589,6 +857,7 @@ class StringValues(_Model):
     attenuation_per_m: NonNegativeFloat | None = None
     joint_efficiency: Annotated[float, Field(gt=0, le=1)] | None = None
     drag_kn: NonNegativeFloat | None = None
+    wall_torque_nm_per_m: NonNegativeFloat | None = None  # time-domain engine only (eq. H7)
 
 
 class ImpactValues(_Model):
@@ -605,6 +874,43 @@ class WearValues(_Model):
     k_eta: NonNegativeFloat | None = None
 
 
+class ContactValues(_Model):
+    """Contact between bit and hole bottom (eqs. A5, A6; time-domain engine only)."""
+
+    stiffness_kn_per_mm: PositiveFloat | None = None
+    damping_ratio: NonNegativeFloat | None = None
+
+
+class AirValues(_Model):
+    """Compressed air of a DTH hammer or of rotary flushing (eqs. D1 to D9). Time-domain
+    engine only."""
+
+    compressor_flow_m3_per_min: PositiveFloat | None = None  # the profile value if published
+    line_loss_bar: NonNegativeFloat | None = None  # receiver to hammer inlet (eq. D1)
+    leak_m3_per_min: NonNegativeFloat | None = None
+    bypass_m3_per_min: NonNegativeFloat | None = None  # flushing air past the hammer
+    # DTH hammers without a consumption table: flow at the rated pressure, taken as
+    # proportional to the inlet pressure.
+    hammer_flow_m3_per_min: PositiveFloat | None = None
+    nozzle_loss_bar: NonNegativeFloat | None = None  # rotary bit, at the compressor flow (eq. D9)
+
+
+class WaterValues(_Model):
+    """Flushing water of a top hammer. Time-domain engine only."""
+
+    flow_l_per_min: NonNegativeFloat | None = None  # set flow
+    pressure_bar: NonNegativeFloat | None = None  # pressure at the set flow (Δp = k_w·Q²)
+
+
+class CuttingsValues(_Model):
+    """Cuttings and their clearing (eqs. C1 to C3, C7, C8). Time-domain engine only."""
+
+    tau_clear_s: PositiveFloat | None = None
+    m_ref_kg: PositiveFloat | None = None
+    capacity_kg_per_s: NonNegativeFloat | None = None  # at the nominal return velocity
+    torque_debris_nm: NonNegativeFloat | None = None  # with m_ref_kg left in the hole
+
+
 class MechanismValues(_Model):
     """Values that specification sheets do not publish (docs/EQUIPMENT.md §4).
 
@@ -618,17 +924,55 @@ class MechanismValues(_Model):
     string: StringValues = StringValues()
     impact: ImpactValues = ImpactValues()
     wear: WearValues = WearValues()
+    contact: ContactValues = ContactValues()
+    air: AirValues = AirValues()
+    water: WaterValues = WaterValues()
+    cuttings: CuttingsValues = CuttingsValues()
+
+
+# Values under ``assumed`` and ``actual`` that only the time-domain engine uses, by group.
+TIME_DOMAIN_VALUES: dict[str, frozenset[str]] = {
+    "feed": frozenset(
+        {"moving_mass_kg", "tau_s", "approach_speed_m_per_min", "retract_speed_m_per_min"}
+    ),
+    "contact": frozenset({"stiffness_kn_per_mm", "damping_ratio"}),
+    "rotation": frozenset({"inertia_kgm2", "eff_vol", "idle_torque_nm", "damping_nms"}),
+    "string": frozenset({"wall_torque_nm_per_m"}),
+    "air": frozenset(AirValues.model_fields),
+    "water": frozenset(WaterValues.model_fields),
+    "cuttings": frozenset(CuttingsValues.model_fields),
+}
 
 
 class SensorsEntry(_Model):
     gain: dict[str, PositiveFloat] = {}  # actual gain by channel name
     calib_wob: bool = True
     calib_torque: bool = True
+    # Time-domain engine only (docs/PHYSICS.md §11.4): the channels that the logger
+    # records and the sensor chain by channel name, in the stored unit of the channel.
+    # ``range`` is what the site knows (log/); the other values are actual (truth/).
+    installed: list[str] | None = None  # None = every channel that the method makes
+    offset: dict[str, float] = {}
+    tau_s: dict[str, NonNegativeFloat] = {}
+    delay_s: dict[str, NonNegativeFloat] = {}
+    noise_cv: dict[str, NonNegativeFloat] = {}  # replaces effects.sensor_noise.noise_cv
+    range: dict[str, tuple[float, float]] = {}
+
+    @model_validator(mode="after")
+    def _check(self) -> SensorsEntry:
+        for name, (low, high) in self.range.items():
+            if high <= low:
+                raise ValueError(f"range.{name}: the upper end must be above the lower end")
+        return self
+
+
+SENSOR_CHAIN_FIELDS = ("installed", "offset", "tau_s", "delay_s", "noise_cv", "range")
 
 
 class LoggerEntry(_Model):
     log_mode: Literal["depth", "time+depth"] = "depth"
     depth_interval_m: PositiveFloat | None = None  # None = logging.depth_interval_m
+    time_rate_hz: PositiveFloat | None = None  # None = logging.time_rate_hz
     exports_state: bool = True
 
 
@@ -744,15 +1088,31 @@ class Seeds(_Model):
 
 
 class EngineConfig(_Model):
+    """Engine and its steps. ``dz_m`` is the depth step of the quasi-static engine and
+    the spacing of the rock samples along a hole in both engines; ``dt_s``,
+    ``control_dt_s`` and ``max_hole_time_s`` belong to the time-domain engine
+    (docs/PHYSICS.md §11.2)."""
+
     kind: Literal["quasi_static", "time_domain"] = "quasi_static"
-    dz_m: PositiveFloat = 0.01  # depth step of the quasi-static engine
+    dz_m: PositiveFloat = 0.01
     move_time_s: NonNegativeFloat = 60.0  # between the end of a hole and the next start
+    dt_s: PositiveFloat = 0.005  # internal step of the time-domain engine
+    control_dt_s: PositiveFloat = 0.02  # controller period, a multiple of dt_s
+    max_hole_time_s: PositiveFloat = 7200.0  # a hole that takes longer ends as "stopped"
 
     @model_validator(mode="after")
     def _check(self) -> EngineConfig:
-        if self.kind == "time_domain":
-            raise ValueError("kind 'time_domain' is not implemented yet (docs/ROADMAP.md, Phase 3)")
+        ratio = self.control_dt_s / self.dt_s
+        if ratio < 1 - _RATIO_TOL or abs(ratio - round(ratio)) > _RATIO_TOL * ratio:
+            raise ValueError(
+                f"control_dt_s ({self.control_dt_s} s) must be a whole multiple of dt_s "
+                f"({self.dt_s} s)"
+            )
         return self
+
+    @property
+    def time_domain(self) -> bool:
+        return self.kind == "time_domain"
 
 
 class RotaryKitConfig(_Model):
@@ -792,6 +1152,7 @@ class InteractionConfig(_Model):
 
 class LoggingConfig(_Model):
     depth_interval_m: PositiveFloat = 0.05
+    time_rate_hz: PositiveFloat = 10.0  # samples of the time log per second (time domain)
 
 
 class LoggingConfigV1(_Model):
@@ -924,6 +1285,8 @@ class Scenario(_Model):
     engine: EngineConfig = EngineConfig()
     interaction: InteractionConfig = InteractionConfig()
     effects: EffectsConfig = EffectsConfig()
+    operation: OperationConfig = OperationConfig()
+    survey: SurveyConfig = SurveyConfig()
     logging: LoggingConfig = LoggingConfig()
     labels: list[LabelSpec] = []
     output: OutputConfig = OutputConfig()
@@ -951,6 +1314,7 @@ class Scenario(_Model):
         if duplicates:
             raise ValueError(f"equipment: duplicate config_id {duplicates}")
         dz = self.engine.dz_m
+        self._check_engine()
         for i, entry in enumerate(self.equipment):
             interval = self.interval_for(entry)
             ratio = interval / dz
@@ -983,14 +1347,75 @@ class Scenario(_Model):
                     f"effects.injections[{j}].config_id '{injection.config_id}' is not an "
                     f"equipment config_id {ids}"
                 )
+        for j, action in enumerate(self.operation.actions):
+            if action.config_id is not None and action.config_id not in ids:
+                raise ValueError(
+                    f"operation.actions[{j}].config_id '{action.config_id}' is not an "
+                    f"equipment config_id {ids}"
+                )
         return self
+
+    def _check_engine(self) -> None:
+        """What each engine supports (docs/PHASE3.md, design 1)."""
+        if self.engine.time_domain:
+            if self.interaction.model != "kit_v1":
+                raise ValueError(
+                    f"engine.kind 'time_domain' supports interaction.model 'kit_v1' only, "
+                    f"got interaction.model '{self.interaction.model}' (Phase 3 design, "
+                    "docs/PHASE3.md)"
+                )
+            for i, entry in enumerate(self.equipment):
+                rate = self.rate_for(entry)
+                assert rate is not None
+                steps = 1.0 / (rate * self.engine.dt_s)
+                if steps < 1 - _RATIO_TOL or abs(steps - round(steps)) > _RATIO_TOL * steps:
+                    raise ValueError(
+                        f"equipment[{i}] ({entry.config_id}): the sample period of the time "
+                        f"log (1 / time_rate_hz = {1.0 / rate:g} s) must be a whole multiple "
+                        f"of engine.dt_s ({self.engine.dt_s} s)"
+                    )
+            return
+        for where in self._time_domain_only():
+            raise ValueError(
+                f"{where} only has a meaning in the time-domain engine; engine.kind is "
+                "'quasi_static' (docs/PHASE3.md, design 1)"
+            )
+
+    def _time_domain_only(self) -> list[str]:
+        """Settings given in this scenario that only the time-domain engine uses."""
+        found: list[str] = []
+        for i, entry in enumerate(self.equipment):
+            for side in ("assumed", "actual"):
+                given = getattr(entry, side).model_dump(exclude_none=True)
+                for group, names in TIME_DOMAIN_VALUES.items():
+                    for name in sorted(names & set(given.get(group, {}))):
+                        found.append(f"equipment[{i}].{side}.{group}.{name}")
+            for name in SENSOR_CHAIN_FIELDS:
+                if getattr(entry.sensors, name):
+                    found.append(f"equipment[{i}].sensors.{name}")
+            if entry.control.mode != "const_feed_force":
+                found.append(f"equipment[{i}].control.mode")
+            for name in CONTROL_TIME_FIELDS:
+                if getattr(entry.control, name):
+                    found.append(f"equipment[{i}].control.{name}")
+        for i, injection in enumerate(self.effects.injections):
+            if injection.type not in QUASI_STATIC_INJECTIONS:
+                found.append(f"effects.injections[{i}] (type {injection.type})")
+        for i, action in enumerate(self.operation.actions):
+            found.append(f"operation.actions[{i}] (type {action.type})")
+        for i, feature in enumerate(self.geology.features):
+            if feature.type in ANALYTIC_FEATURES:
+                found.append(f"geology.features[{i}] (type {feature.type})")
+        return found
 
     def _check_equipment(self, index: int, entry: EquipmentEntry) -> None:
         """Limit region of one entry (docs/EQUIPMENT.md §3, §4)."""
         from mwd_sim.equipment.rig_config import resolve_rig_config
 
         try:
-            resolve_rig_config(entry, self.interaction.model, self.interval_for(entry))
+            resolve_rig_config(
+                entry, self.interaction.model, self.interval_for(entry), self.rate_for(entry)
+            )
         except ValueError as error:
             raise ValueError(f"equipment[{index}] ({entry.config_id}): {error}") from error
 
@@ -999,7 +1424,9 @@ class Scenario(_Model):
         from mwd_sim.equipment.rig_config import resolve_rig_config
 
         return [
-            resolve_rig_config(entry, self.interaction.model, self.interval_for(entry))
+            resolve_rig_config(
+                entry, self.interaction.model, self.interval_for(entry), self.rate_for(entry)
+            )
             for entry in self.equipment
         ]
 
@@ -1016,6 +1443,14 @@ class Scenario(_Model):
         """Depth interval of the log of one equipment configuration."""
         own = entry.logger.depth_interval_m
         return own if own is not None else self.logging.depth_interval_m
+
+    def rate_for(self, entry: EquipmentEntry) -> float | None:
+        """Sample rate of the time log of one configuration; None in the quasi-static
+        engine, which has no time samples."""
+        if not self.engine.time_domain:
+            return None
+        own = entry.logger.time_rate_hz
+        return own if own is not None else self.logging.time_rate_hz
 
     def samples_per_record(self, entry: EquipmentEntry) -> int:
         return round(self.interval_for(entry) / self.engine.dz_m)

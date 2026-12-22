@@ -1,10 +1,14 @@
-"""Axial force from the feed cylinder to the bit (docs/PHYSICS.md §2, eqs. A1 to A4).
+"""Axial force from the feed cylinder to the bit (docs/PHYSICS.md §2, eqs. A1 to A6).
 
-The drilling direction is positive. All functions are pure and accept scalars or
-arrays in SI units.
+The drilling direction is positive. All functions are pure. Eqs. A1 to A4 accept
+scalars or arrays in SI units; the contact step of the time-domain engine (eqs. A5,
+A6) works on floats.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
+from math import sqrt
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -122,3 +126,111 @@ def effective_mass_kg(
 ) -> np.ndarray:
     """Mass hanging below the force boundary: rods, bit and (DTH) hammer."""
     return np.asarray(string_length, dtype=float) * rod_mass_kg_per_m + bit_mass_kg + hammer_mass_kg
+
+
+# ------------------------------------------------- dynamic contact (eqs. A5, A6)
+
+_BISECTION_STEPS = 80
+
+
+def contact_damping_n_s_per_m(
+    stiffness_n_per_m: float, damping_ratio: float, mass_kg: float
+) -> float:
+    """Damping of the contact (eq. A6): ``c = 2·ζ·sqrt(k·m_move)``."""
+    return 2.0 * damping_ratio * sqrt(stiffness_n_per_m * mass_kg)
+
+
+def step_stiffness_n_s_per_m(
+    stiffness_n_per_m: float, damping_n_s_per_m: float, dt_s: float
+) -> float:
+    """``K = k·Δt + c`` of eq. A6."""
+    return stiffness_n_per_m * dt_s + damping_n_s_per_m
+
+
+def bisect_force_n(
+    rate_m_s: Callable[[float], float], lhs: float, k_rate: float, rhs: float
+) -> float:
+    """Root ``F >= 0`` of ``lhs·F + k_rate·rate(F) = rhs`` by bisection, for a rate that
+    does not fall when the force rises. 0 if the right side is not positive or the rate
+    without force already balances it."""
+    if rhs <= 0.0 or k_rate * rate_m_s(0.0) >= rhs:
+        return 0.0
+    low, high = 0.0, rhs / lhs
+    for _ in range(_BISECTION_STEPS):
+        mid = 0.5 * (low + high)
+        if lhs * mid + k_rate * rate_m_s(mid) > rhs:
+            high = mid
+        else:
+            low = mid
+    return 0.5 * (low + high)
+
+
+def contact_force_n(
+    rate_m_s: Callable[[float], float],
+    stiffness_n_per_m: float,
+    damping_n_s_per_m: float,
+    mass_kg: float,
+    dt_s: float,
+    overlap_m: float,
+    speed_m_s: float,
+    drive_force_n: float,
+) -> float:
+    """Contact force of one backward-Euler step (eq. A6): the root of
+
+    ``F_c·(1 + K·Δt/m_move) + K·v_new(F_c) = k·δ + K·(v + Δt·F_drive/m_move)``.
+
+    ``overlap_m`` is ``δ = x − h``; without overlap there is no contact and no force.
+    """
+    if overlap_m <= 0.0:
+        return 0.0
+    k_step = step_stiffness_n_s_per_m(stiffness_n_per_m, damping_n_s_per_m, dt_s)
+    rhs = stiffness_n_per_m * overlap_m + k_step * (speed_m_s + dt_s * drive_force_n / mass_kg)
+    return bisect_force_n(rate_m_s, 1.0 + k_step * dt_s / mass_kg, k_step, rhs)
+
+
+def contact_force_at_speed_n(
+    rate_m_s: Callable[[float], float],
+    stiffness_n_per_m: float,
+    damping_n_s_per_m: float,
+    dt_s: float,
+    overlap_m: float,
+    speed_new_m_s: float,
+) -> float:
+    """Contact force of a step whose end speed is given (the feed runs at its speed
+    limit): the root of ``F_c + K·v_new(F_c) = k·δ + K·v'`` (eq. A6 with ``v'`` fixed)."""
+    if overlap_m <= 0.0:
+        return 0.0
+    k_step = step_stiffness_n_s_per_m(stiffness_n_per_m, damping_n_s_per_m, dt_s)
+    return bisect_force_n(
+        rate_m_s, 1.0, k_step, stiffness_n_per_m * overlap_m + k_step * speed_new_m_s
+    )
+
+
+def drive_force_at_speed_n(
+    contact_force_n: float, mass_kg: float, speed_m_s: float, speed_new_m_s: float, dt_s: float
+) -> float:
+    """Drive force that the feed really delivered in a step that ended at a given speed
+    (eq. A6): ``F_drive = F_c + m_move·(v' − v) / Δt``. At the speed limit it is below
+    the force of the commanded pressure, which is why the feed pressure reads low
+    during a free advance."""
+    return contact_force_n + mass_kg * (speed_new_m_s - speed_m_s) / dt_s
+
+
+def supply_pressure_for_drive_pa(
+    drive_force_n: float,
+    m_eff_kg: float,
+    gravity_along_m_s2: float,
+    drag_n: float,
+    ratio_efficiency: float,
+    loss_n: float,
+    return_pressure_pa: float,
+    area_a_m2: float,
+    area_b_m2: float,
+) -> float:
+    """Feed supply pressure for a drive force (inverse of eqs. A1 to A3), not below
+    zero. ``gravity_along_m_s2`` is ``g·cosθ``, or 0 if the force reading already
+    contains the string weight."""
+    f_feed = drive_force_n - m_eff_kg * gravity_along_m_s2 + drag_n
+    f_cyl = (f_feed + loss_n) / ratio_efficiency
+    p_a = (f_cyl + return_pressure_pa * area_b_m2) / area_a_m2
+    return p_a if p_a > 0.0 else 0.0

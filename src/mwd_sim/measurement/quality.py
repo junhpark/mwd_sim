@@ -49,12 +49,23 @@ def long_runs(flags: np.ndarray, groups: np.ndarray, min_length: int) -> np.ndar
 
 
 def non_drilling_fraction(interval: pd.DataFrame) -> np.ndarray:
-    """Share of each depth interval without new penetration (bit 4)."""
+    """Share of each depth interval without new penetration (bit 4).
+
+    With a total time (``t_total_s``, time-domain engine) it is the share of the time
+    that was not valid drilling time, ``1 − t_valid_s / t_total_s``. Without it, it is
+    the share of the interval length without new penetration.
+    """
     span = (interval["to_md_m"] - interval["from_md_m"]).to_numpy(dtype=float)
     new = interval["new_length_m"].to_numpy(dtype=float)
     with np.errstate(divide="ignore", invalid="ignore"):
         fraction = np.where(span > 0, 1.0 - new / span, 0.0)
     fraction = np.nan_to_num(fraction, nan=1.0)
+    if {"t_total_s", "t_valid_s"} <= set(interval.columns):
+        total = interval["t_total_s"].to_numpy(dtype=float)
+        valid = np.nan_to_num(interval["t_valid_s"].to_numpy(dtype=float), nan=0.0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            timed = np.where(total > 0, 1.0 - valid / total, 0.0)
+        fraction = np.where(np.isfinite(total), timed, fraction)
     return np.where(fraction > _LENGTH_TOL, np.clip(fraction, 0.0, 1.0), 0.0)
 
 

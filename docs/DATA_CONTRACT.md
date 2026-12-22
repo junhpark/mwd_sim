@@ -37,10 +37,16 @@
 │  ├─ survey_truth.csv
 │  ├─ event_truth.csv
 │  └─ tool_truth.csv
-└─ plots/
+└─ plots/               # 그림 (output.plots, --no-plots)
+   ├─ section.png       # 단면도 (정답 자료가 있을 때)
+   ├─ plan.png          # 평면도
+   ├─ hole_<hole_id>.png  # 공별 깊이 로그
+   └─ time_<hole_id>.png  # 공별 시간 로그 (sample.csv가 있을 때)
 ```
 
 파일은 UTF-8 CSV다. 부동소수는 유효숫자 6자리로 쓴다. 시간 로그의 `t_s`는 예외로 소수 셋째 자리까지 쓴다(경과 시간이 길어져도 표본 간격이 남아야 한다). 같은 시나리오와 시드는 바이트 단위로 같은 CSV를 만든다.
+
+그림은 계약의 표에서 그린다. 시간 로그 그림은 사건, 운전 상태의 띠, 깊이(깊이 센서 `md_m`, 로거의 `bottom_m`, 정답 자료가 있으면 실제 공저), 채널별 시간 곡선(명령은 점선, 측정값은 색 선, 정답은 검은 선)을 한 시간 축에 놓는다. `sample_truth.csv`가 없어도 측정 자료만으로 그린다.
 
 ## 3. 측정 자료의 표
 
@@ -89,6 +95,10 @@
 `version`은 `plan` 또는 `measured`이다. 열은 `md_m`, `theta_deg`, `az_deg`, `e_m`, `n_m`, `u_m`, `sigma_deg`.
 실측이 없으면 `plan`만 쓴다.
 
+- `plan` 행은 공구와 공저 두 점이고 `sigma_deg`는 빈칸이다.
+- `measured` 행은 시나리오의 `survey.measured`를 켰을 때만 있다. 공구에서 공저까지 `station_m` 간격의 측점이고, `theta_deg`와 `az_deg`는 읽은 값, 좌표는 최소곡률(식 T2)로 쌓은 값, `sigma_deg`는 읽기 오차의 표준편차다. 표에는 `plan` 행 전체 다음에 `measured` 행을 둔다.
+- `interval`의 좌표(`e_m`, `n_m`, `u_m`)는 구간 가운데 심도의 좌표다. 실측이 있으면 실측 궤적, 없으면 계획 직선에서 구한다.
+
 ### 3.4 `tool_run` — 키 `run_id`
 
 `run_id`, `config_id`, `bit_serial`, `bit_type`, `t_start_s`, `t_end_s`, `hole_first`, `hole_last`, `drilled_m`, `regrind_count`, `bit_d_measured_m`, `change_reason`.
@@ -132,6 +142,24 @@
 
 `type`: `collar`, `limit`, `anti_jam`, `rod_change`, `reentry`, `ream`, `flush_only`, `stop`, `fault`, `end`, `bit_change`, `logger_gap`, `clock_reset`, `depth_jump`, `value_frozen`.
 
+시간 영역 엔진의 제어기가 적는 `result`(Phase 3):
+
+| `type` | `result` |
+|---|---|
+| `limit` | 걸린 한계: `torque`, `rot_power`, `feed_speed`, `control_output`(제어 출력 포화) |
+| `anti_jam` | `released`(회전이 돌아옴), `no_recovery`(정한 시간 안에 돌아오지 않음), `failed`(전진 없이 되풀이됨) |
+| `rod_change` | `rod_added` |
+| `flush_only`, `stop` | `done`. 운전 스크립트가 낸 사건이고 `source`는 `operator`다 |
+| `reentry` | `done`. 비트를 빼기 시작한 때부터 다시 공저에 닿을 때까지다. `source`는 `operator`, `pass_id`는 새 통과 번호다 |
+| `value_frozen` | 고정된 채널 이름. `source`는 `logger`다. 같은 값이 시작된 표본부터 값이 다시 바뀐 표본까지다 |
+| `depth_jump` | 빈칸. `source`는 `logger`다. 로거가 점프를 본 표본부터 영점 차이가 없어진 표본까지다 |
+| `fault` | `anti_jam_failed`, 운전 스크립트의 `abort`이면 `operator` 또는 `data_loss` |
+| `end` | 공의 `end_reason` |
+
+- 사건의 심도는 제어기가 읽는 깊이(깊이 센서의 지금 값, 설계상 `bottom_m`보다 한 표본 거리 이상 앞서지 않음)다.
+- `LIMIT`과 `ANTI_JAM` 표본에는 품질 비트 32가 선다.
+- 사건은 시작한 시각의 순서로 적는다.
+
 ### 3.7 `interval` — 키 `(hole_id, pass_id, from_md_m, to_md_m)`
 
 깊이 로그다. 집계 규칙은 [PHYSICS.md](PHYSICS.md) §11.3을 따른다.
@@ -173,12 +201,19 @@
 
 - 깊이 로그는 로거가 시간 표본에서 만든다. 구간 경계를 가로지르는 표본은 `bottom_m`의 선형 이동을 가정해 나눈다([PHYSICS.md](PHYSICS.md) §11.3).
 - `new_length_m`은 `bottom_m`이 늘어난 길이다. 로거는 개구나 공동을 건너는 자유 전진을 굴진과 구분하지 못하므로 그 길이도 여기에 들어간다. 그 구간은 천공속도가 이송 속도 상한까지 오르고 피드 압력이 떨어진 것으로 기록된다. 실제로 암반을 깬 길이는 정답 자료의 `rock_length_m`에 있다.
-- `t_valid_s`는 신규 심도가 느는 상태(`COLLAR`, `DRILL`, `LIMIT`)에서 공저가 전진한 시간, `t_total_s`는 그 구간에 머문 전체 시간이다.
+- `t_valid_s`는 신규 심도가 느는 상태(`COLLAR`, `DRILL`, `LIMIT`)에서 공저가 전진한 시간, `t_total_s`는 그 구간에 머문 전체 시간이다. 표본은 그 상태에 있고 `bottom_m`이 마지막으로 늘어난 뒤 1 s(설정판의 `valid_hold_s`, 가정값)가 지나지 않았으면 굴진 중으로 본다. 심도 분해능보다 느린 굴진에서 표본마다 유효와 비유효가 번갈아 나오지 않게 하려는 규칙이다.
+- 접근(`APPROACH`)과 종료(`END`) 표본은 `sample`에만 있고 깊이 로그에 넣지 않는다. 공이 표본 주기 중간에 끝나면 그 표본에는 끝나기 전까지의 평균을 쓰고(구동이 꺼지는 동안의 값을 섞지 않는다), 그 표본의 신규 길이와 시간(끝나기 전까지)은 깊이 로그에 넣는다.
+- 로드 연결이나 `ANTI_JAM`처럼 공 중간에 구동이 꺼지는 순간이 들어 있는 표본은 로거가 나누지 못하므로 측정 채널에 두 구간의 값이 섞인다. 정답 자료의 평균(`wob_true_N` 등)은 피드가 구동한 계산 걸음만으로 낸다.
+- `rod_count`는 제어기가 센 로드 수다. 로드 연결 정지를 끈 시나리오(`effects.rod_change.enabled: false`)에서도 연결 깊이를 지날 때마다 늘어난다.
+- 로거의 심도는 비트 위치다. 비트는 접촉 변형(축력 / 접촉 강성, 수 mm)만큼 실제 공저보다 앞서 있으므로, 공이 계획 심도에서 끝났을 때 정답 자료의 `rock_length_m` 합은 그만큼 짧다. `from_md_m`, `to_md_m`은 준정적 엔진과 같은 값이다.
 - 채널 평균은 신규 굴진 길이로 가중한다. 신규 굴진이 없는 구간(재진입 통과 등)은 시간으로 가중한다.
 - 구간 일은 표본마다의 일(환산 축력 × 신규 길이, 환산 토크 × 회전 각, 착암기 쪽 타격 에너지 × 타격 수)을 더한 값이다. 신규 굴진이 없는 표본의 일은 `work_lost_J`에 더한다.
-- 재진입 통과는 `pass_id`를 올린 새 행으로 쓴다. 이미 뚫은 깊이의 행은 `new_length_m`이 0이고 품질 비트 8이 선다.
+- 재진입 통과는 `pass_id`를 올린 새 행으로 쓴다. 이미 뚫은 깊이의 행은 `new_length_m`이 0이고 품질 비트 8이 선다. 그 행에는 비트가 그 깊이를 지나는 동안의 시간(`t_total_s`)과 일(`work_lost_J`)이 들어간다. 비트를 빼는 동안(`POSITION`)의 표본은 앞 통과의 `sample`에만 있고 깊이 로그에 넣지 않는다.
+- 제어기는 제어 주기마다 움직이므로 앞 통과는 명령한 깊이를 깊이 센서의 한두 눈금만큼 지나서 끝난다. 그 깊이가 든 구간에는 두 통과의 행이 모두 있고, 뒤 통과의 행은 새 깊이를 만들기 전까지의 시간만큼 품질 비트 8을 갖는다.
 - `qfrac_<name>`은 신규 굴진 길이로 가중한다. 비트 4(비굴진)만 시간으로 본다: `t_total_s`가 있으면 `1 − t_valid_s / t_total_s`이고, 없으면 준정적 엔진의 규칙(구간 길이 가운데 신규 굴진이 없는 비율)을 쓴다. 로거와 검사기가 같은 함수를 쓴다.
-- 포화한 채널을 쓰는 환산 채널과 구간 일은 그 표본에서 비운다.
+- 환산 채널(`wob_N`, `torque_bit_Nm`)은 표본마다 계산해 측정 채널과 같은 방법으로 평균한다. 포화한 채널을 쓰는 환산 채널과 구간 일은 그 표본에서 비운다. 필요한 채널을 기록하지 않는 설정판에서는 환산 채널과 그 일, `se_MPa`가 빈다.
+- 표본의 `quality`에는 비트 2, 4(굴진 중이 아닌 표본), 8, 16, 32를 쓴다. `missing_frac`은 기록하는 측정 채널 가운데 빈 값의 비율이다.
+- `rig_truth.yaml`의 `sensor_chain`에 채널별 실제 이득, 영점, 시상수, 순수 지연, 잡음 계수를 적는다. 측정 쪽 설정판 문서에는 범위와 분해능만 있다.
 
 ### 3.8 `label` — 키 `label_id`
 
@@ -226,21 +261,31 @@
 | `rop_true_m_s`, `se_true_MPa` | 센서 오차가 없는 값. `se_true_MPa`는 비트에 닿은 일률의 적분으로 계산(식 S4) |
 | `state_true` | 구간에서 가장 오래 유지한 실제 상태 |
 
-모형에 없는 열은 쓰지 않는다(예: `simple_v0` 회전식에는 타격 열이 없다). 준정적 엔진은 암분 수지를 계산하지 않으므로 `eta_clear`는 1, `m_cut_kg`는 빈칸이다.
+모형에 없는 열은 쓰지 않는다(예: `simple_v0` 회전식에는 타격 열이 없다). 준정적 엔진은 암분 수지를 계산하지 않으므로 `eta_clear`는 1, `m_cut_kg`는 빈칸이다. 시간 영역 엔진도 암분 효과를 끄면 같다. 켜면 두 열은 구간에 든 표본 시각 값의 평균이다.
 
 시간 영역 엔진이 더하는 정답 자료(Phase 3):
 
-- `interval_truth.csv`에 `rock_length_m`(구간에서 실제로 암반을 깬 길이), `dp_hammer_Pa`(DTH 해머의 유효 차압), `u_return_m_s`(귀환 유속)를 더한다. 해당하지 않는 방식의 열은 쓰지 않는다. `rop_true_m_s`와 `se_true_MPa`는 `rock_length_m`과 그 체적으로 계산한다.
+- `rig_truth.yaml`의 `actual.time_domain`에 실제 동특성 값(이동 질량, 접촉 강성과 감쇠비, 피드 시상수, 접근·후퇴 속도)을, `control`에 제어기와 로거의 계수를 적는다. 공칭 동특성 값은 `rig_config`의 `nominal.time_domain`에 출처와 함께 있다. 준정적 엔진의 문서에는 이 항목이 없다.
+- `interval_truth.csv`의 구간 평균은 표본마다 로거의 신규 길이로 가중한다(신규 길이가 없으면 시간). 접촉이 끊긴 구간의 `wob_true_N`은 0이다.
+- `interval_truth.csv`에 `rock_length_m`(구간에서 실제로 암반을 깬 길이), `dp_hammer_Pa`(DTH 해머의 유효 차압), `u_return_m_s`(귀환 유속)를 더한다. 두 값은 피드가 구동한 걸음의 평균이다. 해당하지 않는 방식의 열은 쓰지 않는다. `rop_true_m_s`와 `se_true_MPa`는 `rock_length_m`과 그 체적으로 계산한다.
 - `sample_truth.csv`의 열: `hole_id`, `pass_id`, `t_s`, `seq`, `x_bit_m`(실제 비트 위치), `h_bottom_m`(실제 공저), `wob_true_N`, `torque_bit_true_Nm`, `torque_head_true_Nm`, `rot_speed_true_rad_s`, `rop_true_m_s`, `e_abs_J`, `eta_contact`, `eta_clear`, `m_cut_kg`, `wear_w`, `dp_hammer_Pa`, `state_true`. 값은 표본 시각의 순간값이다. `sample.csv`를 쓰는 설정판에만 쓴다.
-- `survey_truth.csv`: 궤적 편차를 켰을 때의 실제 궤적. 열은 `survey`와 같고 `version`이 없다.
+- `survey_truth.csv`: 궤적 편차(`effects.deviation`)를 켰을 때의 실제 궤적. 열은 `survey`와 같고 `version`이 없다. 측점은 편차 모형의 `station_m` 간격이고 `sigma_deg`는 빈칸이다. 암반과 절리면 교차는 이 궤적에서 구한 것이다.
 - `joints.csv`의 열: `joint_id`, `kind`(`joint`, `thin_layer`), `center_e_m`, `center_n_m`, `center_u_m`, `normal_e`, `normal_n`, `normal_u`, `radius_m`, `thickness_m`(개구 또는 층 두께), `filling`, `unit_name`.
-- 공과 절리면의 교차는 `event_truth.csv`에 `joint_cross`로 적는다. `md_start_m`과 `md_end_m`의 차이가 겉보기 길이(식 G4)다. 접촉이 끊긴 구간은 `contact_loss`와 `contact_regain`으로 적는다.
+- 공과 절리면의 교차는 `event_truth.csv`에 `joint_cross`로 적는다. `md_start_m`과 `md_end_m`의 차이가 겉보기 길이(식 G4)다. `cause`는 `joint_id`, `magnitude`는 법선 방향 두께(m)다. 접촉이 끊긴 구간은 `contact_loss`와 `contact_regain`으로 적는다(`cause`는 `void` 또는 `joint`).
+- 절리면이나 얇은 층이 지나는 구간의 `interval_truth.csv` 암반 열(`unit_id`, `ucs_MPa`, `abrasivity`, `fracture_index`, 모형 계수)은 길이로 가중한 평균이다. 충전된 절리면 구간의 `ucs_MPa`에는 `strength_factor`를 곱한다. 개구 구간은 `void_frac`에 들어간다.
+- `joints.csv`의 `joint_id`는 시나리오에 적은 순서대로 `J001`, `J002`, …다. 얇은 층의 `radius_m`은 비운다.
 
 `event_truth.csv`의 열: `event_id`, `hole_id`, `pass_id`, `md_start_m`, `md_end_m`, `type`, `cause`, `channel`, `magnitude`. `cause`에는 사건의 내용(예: `soft>hard`, `dropout`, `spike`), `channel`에는 영향을 받은 채널, `magnitude`에는 크기(예: 연결부를 지난 뒤의 전달률)를 적는다.
 
 `tool_truth.csv`의 열: `run_id`, `wear_w_end`, `eta_wear_end`, `bit_d_true_m`, `bit_life_m`.
 
 측정 표와 정답 표가 함께 쓰는 열 이름은 식별자, 위치, 종류뿐이다: `hole_id`, `pass_id`, `from_md_m`, `to_md_m`, `config_id`, `run_id`, `event_id`, `md_start_m`, `md_end_m`, `type`, 그리고 시간 로그의 키 `t_s`, `seq`. 그 밖의 열 이름은 한쪽에만 둔다.
+
+시간 영역 엔진이 만드는 채널은 방식마다 정해져 있다: 공통(`p_feed_A`, `p_feed_B`, `p_rot_in`, `p_rot_out`, `rpm`)에 탑해머는 `p_perc`, `freq_hz`, `water_p`, `water_q`, DTH와 회전식은 `air_p`, `air_q_ref`를 더한다. 설정판의 `sensors.installed`가 그 가운데 기록할 채널을 고른다.
+
+`sensor_fault`의 `cause`는 `dropout`, `spike`(무작위 고장), `frozen`(주입한 고정값, `magnitude`는 빈칸), `depth_jump`(주입한 깊이 점프, `channel`은 `md_m`, `magnitude`는 점프 크기 m)다. 주입한 고장의 심도는 시작과 끝의 실제 공저다.
+
+`supply_drop`의 `cause`는 `injected`(주입한 공급 감소, `magnitude`는 유량 배율) 또는 `demand`(압축기가 설정 압력을 지키지 못함)이고, `backpressure_rise`의 `cause`는 `water_head`(`magnitude`는 배압 Pa)다.
 
 `event_truth.csv`의 `type`: `unit_boundary`, `joint_cross`, `void`, `contact_loss`, `contact_regain`, `rod_joint_loss`, `supply_drop`, `backpressure_rise`, `clearing_loss`, `sensor_fault`.
 로드 연결에 따른 변화는 `rod_joint_loss`로 적는다. 지질 사건으로 적지 않는다.
@@ -397,10 +442,16 @@
 | `sequence_gap` | 오류 | 공 안에서 빠진 깊이 구간(앞 행의 `to_md_m`보다 뒤에서 시작), 빠진 `event_id` |
 | `depth_jump` | 오류 | 앞 구간과 겹치거나 뒤로 가는 구간, 길이가 0 이하인 구간. 통과 번호가 바뀌면 보지 않는다 |
 | `long_gap` | 경고 | 한 채널이 3구간 이상 이어서 빔 |
+| `clock_reset` | 오류 | 시간 로그(`sample`)에서 공 안의 `t_s`가 거꾸로 감 |
+| `sequence_gap`, `duplicate` | 오류 | 시간 로그에서 설정판별 `seq`가 빠지거나, 되풀이되거나 거꾸로 감 |
+| `bottom_decrease` | 오류 | 시간 로그에서 공 안의 `bottom_m`이 줄어듦 |
+| `depth_jump` | 경고 | 시간 로그에서 `md_m`이 한 표본 사이에 갈 수 있는 거리보다 크게 바뀜. 품질 비트 2를 세운다 |
 
 - 행의 순서를 로그의 순번으로 본다. 키가 같은 행은 `duplicate`로만 세고 깊이 검사에서는 건너뛴다.
 - 품질 비트: 1은 `clock_reset`이 난 공의 구간, 2는 `depth_jump` 구간, 8은 앞선 통과가 이미 지난 깊이 안의 구간, 4·16·256·1024는 §6의 규칙이다.
 - 설정판 문서가 없어 센서 범위를 모르면 16을, `new_length_m`이 비어 있으면 4를 판정하지 않고 저장된 값을 둔다.
+- 시간 로그의 깊이 점프는 로거와 같은 규칙으로 판정한다([PHYSICS.md](PHYSICS.md) §11.4). 한 표본의 허용 변화는 `1.5 × 이송 속도 상한 × 표본 주기 + 2 × md_m 분해능`이고, 표본 주기는 공 안 `t_s` 간격의 중앙값이다. 설정판 문서에 이송 속도 상한이 없으면 판정하지 않는다.
+- 시간 로그가 있는 공에서는 깊이 오류(2)와 포화(16)가 표본 몇 개에만 걸리므로 구간 평균으로는 보이지 않을 수 있다. 검사기는 이런 공에서 두 비트를 더하기만 한다. 구간 값이나 표본에서 찾으면 세우고, 로거가 세워 둔 비트는 지우지 않는다. 표본이 속한 구간은 로거와 같은 규칙으로 찾는다: 표본 하나는 같은 공·통과의 앞 표본의 `bottom_m`에서 자기 `bottom_m`까지를 맡고, 그 시작이 든 구간과 지나간 구간에 모두 걸린다. 구간 경계에서 끝난 표본은 다음 구간에 걸리지 않는다.
 - `--write`는 판정한 비트만 `quality`와 `qfrac_<name>`에 다시 쓰고 `manifest.json`의 해시를 고친다. 32, 64, 128과 `consumer` 비트는 건드리지 않는다.
 - 단위 판정의 문턱값은 흔한 실수를 잡기 위한 값이다. 암반이나 장비의 상태를 판정하지 않는다.
 

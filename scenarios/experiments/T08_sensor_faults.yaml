@@ -1,0 +1,64 @@
+# 가상 실험 T08 (docs/SCENARIOS.md), 시간 영역: 계측 고장 세 가지를 한 공에 차례로 넣는다.
+#   0.5 m부터 5초   회전수 채널이 고정된다(sensor_frozen). 로거가 같은 값이 이어지는 것을 보고
+#                   event에 value_frozen을 적는다.
+#   1.2~1.7 m       배출 능력을 낮춰 잔류 암분의 토크로 회전 압력이 오르고, 좁게 잡은 센서
+#                   범위(69 bar)의 위 끝에서 잘린다. 품질 비트 16이 서고 그 구간의 토크와
+#                   비에너지는 빈칸이다.
+#   2.4 m부터 5초   깊이 센서가 0.5 m 더 읽는다(depth_jump). event에 depth_jump가 남고 품질
+#                   비트 2가 선다. 신뢰 최대 심도 bottom_m은 점프 전후로 이어진다.
+# 주입한 고장은 정답 자료의 sensor_fault에 원인과 함께 적힌다. 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T08_sensor_faults
+seeds: {geology: 8, sensor: 8}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [10, 10, 6]
+    cell_m: [1, 1, 0.5]
+  units:
+    rock: {class: medium, ucs_mean_mpa: 100, ucs_cv: 0.0, abrasivity: 0.4, fracture_index: 0.0}
+  layering:
+    ref_point_m: [5, 5]
+    sequence:
+      - {unit: rock}
+
+equipment:
+  - config_id: T08-TH
+    method: TH
+    tool: {bit_d_mm: 64}
+    control: {percussion_pressure_bar: 200, feed_pressure_bar: 80, rpm: 120}
+    limits: {torque_max_nm: 2000}
+    logger: {log_mode: time+depth}
+    sensors:
+      range: {p_rot_in: [0, 6.9e6]}   # Pa. 정상 굴진의 회전 압력은 65~68 bar
+    assumed:
+      impact: {energy_rated_j: 300, freq_rated_hz: 60, pressure_rated_bar: 200}
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: F1, collar_m: [5.5, 5.5, 6.0], theta_deg: 0, length_m: 3.0, config_id: T08-TH}
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: false}
+  limits: {enabled: false}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: true, noise_cv: 0.005, p_dropout: 0.0, p_spike: 0.0}
+  cuttings: {enabled: true}
+  injections:
+    - {type: sensor_frozen, channel: rpm, at_md_m: 0.5, duration_s: 5}
+    - {type: clearing_capacity, from_md_m: 1.2, to_md_m: 1.7, factor: 0.03}
+    - {type: depth_jump, at_md_m: 2.4, size_m: 0.5, duration_s: 5}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

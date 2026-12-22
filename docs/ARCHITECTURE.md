@@ -72,28 +72,37 @@
 | 표현하지 못하는 것 | 접촉 소실, 재진입, 세척만 하는 구간, 끼임 대응, 센서 지연 | 타격 하나하나의 파형 |
 | 출력 | 깊이 로그, 사건 | 시간 로그, 깊이 로그, 사건 |
 | 용도 | 대량 자료 생성, 회귀 기준 | 운전 재현, 수동 조작, 사건 실험 |
-| 구현 | Phase 1에서 구현. Phase 2에서 계약과 모형을 맞춤 | Phase 3 |
+| 구현 | Phase 1에서 구현. Phase 2에서 계약과 모형을 맞춤 | Phase 3에서 구현(`kit_v1`만) |
 
 두 엔진은 암반장, 궤적, 장비 설정판, 상호작용 모형, 계약 기록기를 함께 쓴다.
+
+- 엔진은 시나리오의 `engine.kind`로 고른다(`quasi_static`이 기본값). 지질 생성, 공 목록, 시드 나누기, 결과 표 조립은 `engine/run.py`에 있고 두 엔진이 같이 쓴다.
+- 시간 영역 엔진은 `kit_v1`만 계산한다. `simple_v0`를 고르면 구성 오류다.
+- 시간 영역에서만 뜻이 있는 설정(운전 조작, 유한 절리와 얇은 층, 공급·배출·계측 고장 주입, `const_feed_force` 밖의 제어 모드, 센서 사슬 값, 시간 영역 가정값)을 준정적 엔진에 주면 구성 오류다. 시간 로그(`log_mode: time+depth`)는 시간 영역 엔진에서만 쓴다.
+- 준정적 엔진의 출력은 Phase 2와 바이트 단위로 같다. 시간 영역 엔진을 더하면서 바꾸지 않았다.
 
 ## 5. 시간 영역 엔진의 한 걸음
 
 ```
-for t in 시뮬레이션 시계:
-    지연된 센서 값을 읽는다
-    제어 주기이면 상태와 명령을 갱신한다
-    구동 한계와 유체 수지를 푼다            (식 H5, D1~D4)
-    비트 위치에서 암반장과 이전 공저를 읽는다  (식 G3, G4)
-    접촉, 회전, 관입을 푼다                 (식 A3~A6, H3, H7, M1~M3)
-    공구 위치, 공저, 암분, 마모를 전진시킨다   (식 C1~C5)
-    정답 자료를 따로 쓴다
-    지연·잡음·양자화를 넣어 센서를 표본한다
-    에너지, 체적, 사건을 적산하고 깊이 구간을 닫는다  (식 S4, L1)
+for 걸음 in 공 하나의 시계(dt_s):
+    제어 주기(control_dt_s)이면 센서 사슬의 출력으로 상태기계와 제어기를 갱신한다  (식 K1)
+    구동 출력을 명령 쪽으로 1차 지연시키고 공압 운전점과 귀환 유속을 구한다        (식 H6, D1~D9)
+    공저 심도에서 암반 계수와 지질 구간을 읽는다. 개구와 공동은 공저를 끝으로 옮긴다  (식 G3, G4)
+    타격 전달과 접촉 효율을 구한다                                              (식 W2, W3, D8)
+    접촉력과 공저 전진을 함께 푼다                                              (식 A6)
+    요구 토크로 회전 속도를 갱신한다                                            (식 H7)
+    암분과 마모를 전진시킨다                                                    (식 C1~C8)
+    정답 쪽 값을 적산하고 센서 사슬을 한 걸음 전진시킨다
+    표본 주기가 차면 표본을 쓰고, 깊이 구간이 닫히면 구간을 쓴다                   (식 L1, L2)
 ```
 
-- 계산 간격의 시작값은 [PHYSICS.md](PHYSICS.md) §11.2에 있다. 걸음 안의 자세한 순서와 미리 정한 설계는 [PHASE3.md](PHASE3.md)에 있다.
-- 한 걸음을 계산하는 함수는 부동소수와 배열만 받는 순수 함수로 둔다. 필요하면 그대로 컴파일(numba)할 수 있게 하기 위해서다.
-- 닫힌 깊이 구간마다 부르는 콜백을 둔다. 화면과 외부 도구가 여기에 붙는다.
+- 계산 간격의 기본값은 `dt_s` 0.005초, `control_dt_s` 0.02초다([PHYSICS.md](PHYSICS.md) §11.2). 미리 정한 설계와 구현하면서 정한 것은 [PHASE3.md](PHASE3.md)에 있다.
+- 한 걸음을 계산하는 함수(`engine/step.py`의 `step`)는 부동소수 목록 다섯 개(상태, 명령, 암반, 상수, 출력)만 받는다. 설정 객체, 배열 객체, 난수를 읽지 않는다. 필요하면 그대로 컴파일(numba)할 수 있게 하기 위해서다. 지금은 순수 파이썬으로 성능 기준을 지켜서 numba를 쓰지 않는다.
+- 공 하나의 실행(`engine/time_domain.py`의 `HoleRun`)이 걸음 함수, 상태기계, 센서 사슬, 로거를 순서대로 부른다. 암반 계수는 공을 시작할 때 심도 방향 배열로 미리 만든다.
+- 제어기와 로거는 센서 사슬의 출력만 읽는다. 실제 축력, 실제 공저, 암반 물성은 읽지 않는다.
+- 난수는 표본마다 뽑는다. 계산 간격을 바꿔도 뽑는 수와 순서가 같다.
+- 접근, 후진, 재진입 중의 이동은 정한 속도의 운동으로 둔다. 로드 연결, 세척만 하는 구간, 정지에서는 공저를 그대로 두고 시간만 보낸다(`idle_step`).
+- 닫힌 깊이 구간마다 부르는 콜백은 Phase 4에서 화면을 붙일 때 더한다.
 
 ## 6. 운전 상태
 
@@ -106,7 +115,7 @@ for t in 시뮬레이션 시계:
 
 ## 7. 패키지 구조
 
-`있음`은 Phase 2까지 구현한 코드, 숫자는 구현할 단계다.
+`있음`은 Phase 3까지 구현한 코드, 숫자는 구현할 단계다.
 
 ```
 src/mwd_sim/
@@ -120,14 +129,17 @@ src/mwd_sim/
 │  ├─ rig_config.py         #    장비 설정판(config_id), 한계 영역 검사
 │  └─ assumed_defaults.yaml #    제원표에 없는 값의 기본 가정값
 ├─ geology/                 # 있음: 격자, 층, 강도장, 파쇄대, 공동, 가상 시험값(labels.py)
-│                           #   → 3: 유한 절리, 얇은 층, 추가 물성장
-├─ trajectory/plan.py       # 있음: 계획 궤적, survey 표 → 3: 편차, 최소곡률(식 T2)
-├─ mechanics/
-│  ├─ axial.py              # 있음: 식 A1~A4 → 3: 식 A5, A6
-│  ├─ impact.py             # 있음: 식 W1~W5
-│  ├─ rotation.py           # 3: 식 H1~H7
-│  ├─ pneumatics.py         # 3: 식 D1~D9, 운전점
-│  └─ cuttings.py           # 3: 식 C1~C8
+│  └─ joints.py             #    유한 절리면, 얇은 층, 개구(해석 형상, 식 G3·G4)
+├─ trajectory/              # 있음
+│  ├─ plan.py               #    계획 궤적, survey 표, 실제·실측 궤적 붙이기
+│  ├─ curvature.py          #    최소곡률(식 T2), 궤적 위의 점과 접선
+│  └─ deviation.py          #    공구 방향 오차와 휨, 실측 측점
+├─ mechanics/               # 있음
+│  ├─ axial.py              #    식 A1~A6
+│  ├─ impact.py             #    식 W1~W5
+│  ├─ rotation.py           #    식 H1~H7
+│  ├─ pneumatics.py         #    식 D1~D9, 운전점
+│  └─ cuttings.py           #    식 C1~C8
 ├─ interaction/             # 있음
 │  ├─ base.py               #    모형 인터페이스
 │  ├─ simple_v0.py          #    식 R1~R4, P1~P5
@@ -135,27 +147,30 @@ src/mwd_sim/
 │  ├─ percussive_kit_v1.py  #    식 M2, M3
 │  ├─ rock_map.py           #    암반 물성 → 모형 계수(§9.3)
 │  ├─ energy.py             #    식 S1~S5
-│  └─ kernel.py             # 3: 식 M1~M3의 부동소수 판(시간 영역 엔진용)
-├─ control/                 # 3: 상태기계, 제어 모드(식 K1), 끼임 대응
+│  └─ kernel.py             #    식 M1~M3의 부동소수 판(시간 영역 엔진용)
+├─ control/                 # 있음
+│  ├─ state_machine.py      #    운전 상태, 사건, 끼임 대응, 운전 조작
+│  ├─ modes.py              #    제어 모드 네 가지(식 K1)
+│  └─ pi.py                 #    되감기 방지가 있는 PI 제어기
 ├─ engine/
 │  ├─ quasi_static.py       # 있음: 공 하나의 걸음 계산, 구간 집계, 전체 실행
-│  ├─ run.py                # 3: 전체 실행을 quasi_static.py에서 떼어 두 엔진이 함께 씀
+│  ├─ run.py                # 있음: 전체 실행(지질, 공 목록, 시드, 결과 표). 두 엔진이 함께 씀
 │  ├─ controls.py           # 있음: 명령 생성(운전 변동, 공구부)
 │  ├─ effects.py            # 있음: 파쇄·공동, simple_v0 마모, 로드 교체
-│  ├─ time_domain.py        # 3: 공 하나의 시간 실행
-│  └─ step.py               # 3: 한 걸음 계산(부동소수만 쓰는 순수 함수)
+│  ├─ time_domain.py        # 있음: 공 하나의 시간 실행
+│  └─ step.py               # 있음: 한 걸음 계산(부동소수만 쓰는 순수 함수)
 ├─ measurement/
 │  ├─ channels.py           # 있음: 채널 사전, 물리량 → 측정 채널, 환산 채널
 │  ├─ quality.py            # 있음: 품질 비트
-│  ├─ sensors.py            # 있음: 이득, 잡음, 탈락, 이상값 → 3: 지연, 양자화, 포화, 고장
-│  └─ logger.py             # 있음: 깊이 구간 집계 → 3: 시간 로그에서 깊이 로그로(식 L1)
+│  ├─ sensors.py            # 있음: 이득, 잡음, 탈락, 이상값, 센서 사슬(지연, 양자화, 포화, 고장)
+│  └─ logger.py             # 있음: 깊이 구간 집계, 시간 로그에서 깊이 로그로(식 L1), 값 반복 규칙
 ├─ contract/                # 있음
 │  ├─ tables.py             #    표 스키마
 │  ├─ writer.py, reader.py  #    log/ 와 truth/ 기록, 읽기
 │  ├─ check.py              #    검사기
 │  └─ importer.py           #    열 대응표로 외부 로그 가져오기
-├─ drilling/pattern.py      # 있음: 벤치 격자, 막장 평행공, 공 목록 → 3: 부채꼴 장공
-├─ io/plots.py              # 있음: 계약 표로 그리는 단면도와 공별 로그
+├─ drilling/pattern.py      # 있음: 벤치 격자, 막장 평행공, 부채꼴 장공, 공 목록
+├─ io/plots.py              # 있음: 계약 표로 그리는 단면도, 공별 깊이 로그, 공별 시간 로그
 ├─ cli.py                   # 있음
 ├─ api/                     # 4
 └─ web/ (저장소 최상위)      # 4
@@ -263,7 +278,7 @@ def check_run(root: Path) -> tuple[RunData, CheckReport]: ...  # works on simula
 
 ## 9. 시나리오 스키마 2판
 
-Phase 2에서 확정했다. 1판 파일은 읽을 때 2판으로 바꾼다. 전체 필드와 기본값은 `src/mwd_sim/config.py`에 있고, 실행할 때마다 기본값을 채운 `scenario.yaml`을 출력한다.
+Phase 2에서 확정했고 Phase 3에서 시간 영역 엔진의 필드를 더했다. 1판 파일은 읽을 때 2판으로 바꾼다. 전체 필드와 기본값은 `src/mwd_sim/config.py`에 있고, 실행할 때마다 기본값을 채운 `scenario.yaml`을 출력한다.
 
 ```yaml
 schema_version: 2
@@ -282,13 +297,35 @@ equipment:
     actual: {...}                   # 공칭과 다른 실제값 → truth/
     sensors: {gain: {p_rot_in: 1.05}}
 pattern: {type: bench_grid, theta_deg: 0, az_deg: 0, ...}
-engine: {kind: quasi_static, dz_m: 0.01}   # time_domain은 Phase 3
+engine: {kind: quasi_static, dz_m: 0.01}   # quasi_static | time_domain
 interaction: {model: kit_v1}        # kit_v1 | simple_v0. 모형 계수와 암반 대응 상수도 여기에 둔다
 effects: {...}                      # 1판의 효과와 injections(공구 효율 배율)
 logging: {depth_interval_m: 0.05}
 labels: [{method: ucs_lab, hole_every: 12, spacing_m: 3.0}]   # 가상 독립 시험값(선택)
 output: {plots: true}
 ```
+
+Phase 3에서 더한 필드. `시간`은 시간 영역 엔진에서만 쓰는 것이고, 준정적 엔진에 주면 구성 오류다.
+
+| 위치 | 필드 | 내용 | 엔진 |
+|---|---|---|---|
+| `engine` | `kind`, `dt_s`, `control_dt_s`, `max_hole_time_s` | 엔진 선택, 계산 간격(기본 0.005초), 제어 주기(기본 0.02초, `dt_s`의 정수배), 공 하나의 시간 상한 | `kind` 밖은 시간 |
+| `equipment[].control` | `mode` | `const_feed_force`(기본), `const_rop`, `const_rpm`, `rot_pressure_feed` | 뒤의 세 가지는 시간 |
+| | `rop_m_per_min`, `rot_pressure_bar` | `const_rop`과 `rot_pressure_feed`의 목표값 | 시간 |
+| | `tuning` | 제어 계수(이득, 임계값, 지속 시간)를 이름별로 덮어쓴다. 기본값은 `assumed_defaults.yaml`의 `control` | 시간 |
+| `equipment[].logger` | `log_mode`, `time_rate_hz` | `time+depth`이면 `log/sample.csv`를 쓴다. 준정적 엔진은 깊이 로그만 쓴다 | 시간 |
+| `equipment[].sensors` | `offset`, `tau_s`, `delay_s`, `noise_cv`, `range` | 채널별 센서 사슬 값. `range`는 포화 범위(SI) | 시간 |
+| `equipment[].assumed`, `actual` | `feed`, `contact`, `rotation`, `string`, `air`, `water`, `cuttings`의 시간 영역 값 | 움직이는 질량, 접촉 강성, 구동 시상수와 처짐, 공벽 토크, 공압, 수세, 암분의 가정값([EQUIPMENT.md](EQUIPMENT.md) §4) | 시간 |
+| `operation.actions` | `type`: `flush_only`, `stop`, `abort`, `reenter` | `at_md_m`에서 하는 운전 조작. `hole_id`나 `config_id`로 대상을 좁힌다 | 시간 |
+| `geology.features` | `type: joint` | 유한 절리면(`center_m`, `strike_deg`, `dip_deg`, `radius_m`, `aperture_m`, `filling`, `strength_factor`) | 시간 |
+| | `type: thin_layer` | 얇은 층(`point_m`, `strike_deg`, `dip_deg`, `thickness_m`, `unit`) | 시간 |
+| `geology.units.<이름>` | `density_kg_m3` | 암분 질량에 쓰는 밀도 | 시간 |
+| `effects.cuttings` | `enabled` | 암분 잔류와 배출(기본 켬) | 시간 |
+| `effects.injections` | `supply_drop`, `water_head`, `clearing_capacity` | 심도 구간의 공급 저하, 수두, 배출 능력 배율 | 시간 |
+| | `sensor_frozen`, `depth_jump` | `at_md_m`에서 `duration_s` 동안의 채널 고정, 심도 오프셋 | 시간 |
+| `effects.deviation` | `enabled`, `collar_sigma_deg`, `bend_sigma_deg_per_m`, `station_m` | 실제 궤적의 편차(기본 끔) | 둘 다 |
+| `survey.measured` | `enabled`, `station_m`, `sigma_deg` | 실측 측점을 `log/survey.csv`에 더한다(기본 끔) | 둘 다 |
+| `pattern` | `type: fan` | 부채꼴 장공(`collar_m`, `plane_az_deg`, `plane_tilt_deg`, `angles_deg`, `hole_length_m` 또는 `lengths_m`) | 둘 다 |
 
 - 설정값이 장비 한계, 공구 권장 영역, 현장 허용 영역의 교집합 밖이면 구성 오류다([EQUIPMENT.md](EQUIPMENT.md) §4).
 - 스키마에 없는 키는 오류로 처리한다.
@@ -304,36 +341,39 @@ output: {plots: true}
 | 기준 파일 | T03의 구간별 천공속도 | `tests/data/kit_v1/synthetic_T03.csv` |
 | 모형 성질 | 단조성, 한계, 값이 없는 경우의 처리 | 모듈별 테스트 |
 | 수지 | 에너지와 질량 잔차, 시간 간격 절반 재실행 | [SCENARIOS.md](SCENARIOS.md) §3 |
-| 가상 실험 | T01~T12 | [SCENARIOS.md](SCENARIOS.md) §2, `tests/test_experiments.py` |
+| 가상 실험 | T01~T12 | [SCENARIOS.md](SCENARIOS.md) §2, `tests/test_experiments.py`, `tests/test_experiments_time.py` |
 | Phase 1 회귀 | 스키마 1판 시나리오의 천공속도 | `tests/test_v0_regression.py`, `tests/data/v0/` |
 | 계약 | 표 스키마, 단위, 정답 분리 | `mwd-sim check` |
 
 ## 11. CLI
 
 ```
-mwd-sim run SCENARIO --out DIR [--seed N] [--no-plots]   # 있음
+mwd-sim run SCENARIO --out DIR [--seed N] [--no-plots]   # 있음: 엔진은 시나리오의 engine.kind로 고른다
 mwd-sim validate SCENARIO                                # 있음
 mwd-sim presets [--dir DIR]                              # 있음
 mwd-sim version                                          # 있음
 mwd-sim equipment [--profile NAME] [--scenario FILE]     # 있음: 프로파일과 공구 표 보기, 한계 영역 검사
-mwd-sim check LOGDIR [--write] [--all-holes]             # 있음: 계약 검사와 품질 비트 보고
+mwd-sim check LOGDIR [--write] [--all-holes]             # 있음: 계약 검사와 품질 비트 보고(시간 로그 포함)
 mwd-sim import-csv FILE --mapping MAP.yaml --out DIR     # 있음: 외부 로그를 계약 형식으로
 mwd-sim serve                                            # 4
 ```
 
 ## 12. 성능 예산
 
-| 대상 | 목표 |
-|---|---|
-| 준정적 엔진, 공 96개(기록 약 3만 건, 0.05 m 간격) | 그림 없이 5초 안 |
-| 시간 영역 엔진, 4 m 막장공 1개 | 순수 파이썬으로 실시간보다 빠름 |
-| 시간 영역 엔진, 20 m 벤치공 1개 | 순수 파이썬 1분 안, 컴파일하면 수 초 |
+| 대상 | 목표 | 잰 값 |
+|---|---|---|
+| 준정적 엔진, 공 96개(기록 약 3만 건, 0.05 m 간격) | 그림 없이 5초 안 | 약 0.5초 |
+| 시간 영역 엔진, 4 m 막장공 1개 | 순수 파이썬으로 실시간보다 빠름 | 0.55초(모사 시간 266초, 5만 3천 걸음, 걸음당 약 10 μs) |
+| 시간 영역 엔진, 20 m 벤치공 1개 | 순수 파이썬 1분 안 | 4.0초(모사 시간 2,525초, 50만 5천 걸음, 걸음당 약 8 μs) |
+
+- 잰 값은 Phase 3을 끝낼 때 개발 환경(파이썬 3.13)에서 그림 없이 잰 것이다. 걸음당 시간에는 센서 사슬과 로거가 들어 있다.
+- 시간 영역 엔진의 두 기준은 `tests/test_examples_time.py`에서 확인한다.
 
 ## 13. 의존성
 
 - 실행: numpy, scipy, pandas, pydantic(v2), pyyaml, typer, matplotlib
 - 개발: pytest, ruff
-- 선택: numba(시간 영역 엔진 가속, Phase 3)
+- 선택: numba(시간 영역 엔진 가속). 순수 파이썬으로 성능 기준을 지켜서 Phase 3에서는 넣지 않았다
 - Phase 4에서 추가: fastapi, uvicorn
 
 ## 14. 저장소 밖과의 연계

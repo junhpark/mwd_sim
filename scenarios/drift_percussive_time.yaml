@@ -1,0 +1,73 @@
+# 갱내 막장, 탑해머 점보(DD422i, RD525) 붐 하나가 4 m 수평공 6개를 뚫는다. 시간 영역 엔진.
+# 굴진 방향으로 45도 기운 층 경계와 좁은 파쇄대를 지난다. 시간 로그와 깊이 로그를 함께 쓴다.
+# 스키마 2판, kit_v1 모형. 지질과 운전 조건은 모두 가상값이다.
+schema_version: 2
+name: drift_percussive_time
+seeds: {geology: 7, operation: 8, sensor: 9}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [8, 6, 5]
+    cell_m: [0.1, 0.1, 0.1]
+  units:
+    medium: {class: medium, ucs_mean_mpa: 110, ucs_cv: 0.15, abrasivity: 0.4, fracture_index: 0.08}
+    hard:   {class: hard,   ucs_mean_mpa: 180, ucs_cv: 0.12, abrasivity: 0.7, fracture_index: 0.03}
+  layering:
+    ref_point_m: [4, 3]
+    dip_deg: 45
+    dip_dir_deg: 90
+    undulation_m: 0.1
+    undulation_corr_len_m: 3
+    sequence:
+      - {unit: medium, thickness_m: 2.2}
+      - {unit: hard}
+  ucs_field:
+    corr_len_m: [1.5, 1.5, 1.0]
+  features:
+    - type: fracture_zone
+      point_m: [3.0, 3, 2.5]
+      strike_deg: 0
+      dip_deg: 80
+      thickness_m: 0.3
+      ucs_factor: 0.5
+      fracture_index: 0.9
+
+equipment:
+  - config_id: J1-B1
+    rig_id: J1
+    boom_id: B1
+    operator_id: OP1
+    profile: DD422i_RD525_OMS125
+    method: TH
+    tool: {bit_d_mm: 45}
+    control: {percussion_pressure_bar: 180, feed_pressure_bar: 60, rpm: 180}
+    string: {rod_length_m: 4.3}
+    logger: {log_mode: time+depth}
+
+pattern:
+  type: face_parallel
+  face_origin_m: [1.5, 2.0, 1.5]   # 막장 사각형의 왼쪽 아래 모서리
+  width_m: 2.0                     # y 방향
+  height_m: 1.5                    # z 방향
+  n_horizontal: 3
+  n_vertical: 2
+  hole_length_m: 4.0
+  theta_deg: 90                    # 수평공
+  az_deg: 90                       # +x(동쪽)으로 굴진
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: true}
+  collar: {enabled: true, length_m: 0.3}
+  bit_wear: {enabled: true, bit_life_m: 60}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: true, noise_cv: 0.03, p_dropout: 0.002, p_spike: 0.001}
+
+logging: {depth_interval_m: 0.02}
+
+output:
+  plots: true

@@ -1,0 +1,67 @@
+# 가상 실험 T06 (docs/SCENARIOS.md), 시간 영역: 같은 DTH 공에 원인 두 가지를 따로 넣는다.
+# S 공은 1 m부터 압축기 유량이 줄고(supply_drop), W 공은 1 m부터 공 안에 물이 찬다(water_head).
+# 두 경우 모두 해머의 유효 차압과 천공속도가 떨어진다. 공급 감소는 지표의 공급압(air_p)에
+# 나타나고 수두 증가는 나타나지 않는다. air_p를 설치하지 않은 설정판(T06-BLIND)에서는 두 공의
+# 측정 채널이 같은 모양으로 변한다. 수두는 공급 감소와 같은 차압 저하를 내도록 맞춘 값이다.
+# 암분 효과는 끈다(귀환 유속의 차이가 섞이지 않게). 숫자는 모두 합성 시험용이다.
+schema_version: 2
+name: T06_air_supply
+seeds: {geology: 6}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [12, 10, 6]
+    cell_m: [1, 1, 0.5]
+  units:
+    rock: {class: medium, ucs_mean_mpa: 40, ucs_cv: 0.0, abrasivity: 0.4, fracture_index: 0.0}
+  layering:
+    ref_point_m: [5, 5]
+    sequence:
+      - {unit: rock}
+
+equipment:
+  - &rig
+    config_id: T06-AIR
+    method: DTH
+    profile: DI650i_T3_MRH6
+    tool: {id: ROK_600A, bit_d_mm: 165}
+    control: {percussion_pressure_bar: 24, feed_pressure_bar: 60, rpm: 40}
+    limits: {torque_max_nm: 5000}
+    logger: {log_mode: time+depth}
+  - <<: *rig
+    config_id: T06-BLIND
+    sensors:
+      installed: [p_feed_A, p_feed_B, p_rot_in, p_rot_out, rpm]
+
+pattern:
+  type: hole_list
+  holes:
+    - {hole_id: S1, collar_m: [2.5, 5.5, 6.0], theta_deg: 0, length_m: 2.0, config_id: T06-AIR}
+    - {hole_id: W1, collar_m: [4.5, 5.5, 6.0], theta_deg: 0, length_m: 2.0, config_id: T06-AIR}
+    - {hole_id: S2, collar_m: [6.5, 5.5, 6.0], theta_deg: 0, length_m: 2.0, config_id: T06-BLIND}
+    - {hole_id: W2, collar_m: [8.5, 5.5, 6.0], theta_deg: 0, length_m: 2.0, config_id: T06-BLIND}
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: false}
+  collar: {enabled: false}
+  fracture: {enabled: false}
+  void: {enabled: false}
+  bit_wear: {enabled: false}
+  limits: {enabled: false}
+  rod_change: {enabled: false}
+  sensor_noise: {enabled: false}
+  cuttings: {enabled: false}
+  injections:
+    - {type: supply_drop, hole_id: S1, from_md_m: 1.0, to_md_m: 2.0, factor: 0.9}
+    - {type: supply_drop, hole_id: S2, from_md_m: 1.0, to_md_m: 2.0, factor: 0.9}
+    - {type: water_head, hole_id: W1, from_md_m: 1.0, to_md_m: 2.0, head_m: 6.3753}
+    - {type: water_head, hole_id: W2, from_md_m: 1.0, to_md_m: 2.0, head_m: 6.3753}
+
+logging: {depth_interval_m: 0.05}
+
+output: {plots: false}

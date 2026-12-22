@@ -10,6 +10,7 @@ import { useResource } from "../api/resource";
 import { IntervalDetail } from "../components/IntervalDetail";
 import { formatNumber } from "../format";
 import { useMeta } from "../state/meta";
+import { ScenePanel } from "../scene/ScenePanel";
 import { useSession } from "../state/session";
 import { SPEEDS, useViewer } from "../state/viewer";
 import { S } from "../strings";
@@ -29,6 +30,8 @@ import { TrackView } from "../tracks/TrackView";
 type HoleTable = Schemas["HoleTable"];
 type SampleTable = Schemas["SampleTable"];
 type Detail = Schemas["IntervalDetail"];
+type Paths = Schemas["Paths"];
+type Geology = Schemas["Geology"];
 
 const TEXT: DrawText = {
   eventLabel: (type) => S.events[type] ?? type,
@@ -98,6 +101,29 @@ export function Viewer() {
     truth,
   });
   const predicted = useResource<HoleTable>(prediction && holeBase ? `${holeBase}/prediction` : null);
+
+  // The 3D view: hole paths of the measured data, and the rock grid only with truth on.
+  const scene = viewer.scene;
+  const pathChannels = run?.channels ?? [];
+  const pathChannel = pathChannels.includes(viewer.pathChannel)
+    ? viewer.pathChannel
+    : (pathChannels[0] ?? null);
+  const paths = useResource<Paths>(scene && run ? `${base}/paths` : null, { channel: pathChannel });
+  const geology = useResource<Geology>(
+    scene && truth && run?.has_geology ? `${base}/geology` : null,
+    { truth: true },
+  );
+  const rockSource = useMemo(
+    () =>
+      truth && geology.data?.has_truth
+        ? {
+            info: geology.data,
+            fieldPath: (name: string) => `${base}/geology/${name}.bin`,
+            params: { truth: true },
+          }
+        : null,
+    [truth, geology.data, base],
+  );
 
   const [cursor, setCursor] = useState<number | null>(null);
   const [picked, setPicked] = useState<number | null>(null); // row of the depth log
@@ -309,6 +335,15 @@ export function Viewer() {
             />
             {v.truth}
           </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              data-testid="scene-switch"
+              checked={scene}
+              onChange={(event) => viewer.set({ scene: event.target.checked })}
+            />
+            {S.scene.show}
+          </label>
           <label className="check" title={run.has_prediction ? "" : v.noPrediction}>
             <input
               type="checkbox"
@@ -346,6 +381,22 @@ export function Viewer() {
       </div>
 
       <div className="viewer-body">
+        {scene && (
+          <div className="viewer-scene panel">
+            <ScenePanel
+              meta={meta}
+              rock={rockSource}
+              rockNote={!run.has_geology ? S.scene.noRock : !truth ? S.scene.rockHidden : undefined}
+              paths={paths.data}
+              channels={pathChannels}
+              channel={pathChannel}
+              onChannel={(name) => viewer.set({ pathChannel: name })}
+              selected={holeId}
+              bitMd={cursorMd}
+              onPick={goHole}
+            />
+          </div>
+        )}
         <div className="viewer-tracks panel">
           {set && set.tracks.length > 0 ? (
             <TrackView

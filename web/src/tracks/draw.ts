@@ -348,7 +348,7 @@ function drawEvents(ctx: CanvasRenderingContext2D, scene: Scene, box: TrackBox, 
         ctx.stroke();
         const key = `${lane}:${item.type}`;
         if (a - lastLabelEnd[lane]! >= 11 && a - (lastOfType.get(key) ?? -Infinity) >= repeat) {
-          const shown = fit(ctx, label, r.w / 2 - 14);
+          const shown = fit(ctx, label, r.w / 2 - 9);
           if (shown) {
             ctx.fillText(shown, x + 7, Math.max(r.y + 6, a + 5));
             lastLabelEnd[lane] = a;

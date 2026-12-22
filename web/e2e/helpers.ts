@@ -1,4 +1,4 @@
-import { expect, type Page, test as base } from "@playwright/test";
+import { expect, type Locator, type Page, test as base } from "@playwright/test";
 import path from "node:path";
 
 /** A page whose console errors and failed requests fail the test. */
@@ -25,4 +25,42 @@ export { expect };
 /** Save a picture below test-results/shots (CI uploads them; some go to docs/images). */
 export async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join("test-results", "shots", `${name}.png`) });
+}
+
+/**
+ * Colours of a picture taken of an element: "r,g,b" -> number of pixels, for the
+ * colours that fill at least `least` pixels. The picture is decoded in the page.
+ */
+export async function shotColors(page: Page, locator: Locator, least = 12): Promise<Map<string, number>> {
+  const png = (await locator.screenshot()).toString("base64");
+  const found = await page.evaluate(
+    async ([data, min]) => {
+      const blob = await (await fetch(`data:image/png;base64,${data}`)).blob();
+      const bitmap = await createImageBitmap(blob);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      const pixels = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      const counts = new Map<string, number>();
+      for (let i = 0; i < pixels.length; i += 4) {
+        const key = `${pixels[i]},${pixels[i + 1]},${pixels[i + 2]}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      return [...counts].filter(([, n]) => n >= (min as number));
+    },
+    [png, least] as const,
+  );
+  return new Map(found);
+}
+
+/** Pixels of a picture whose colour is within `tolerance` of the given one. */
+export function pixelsNear(colors: Map<string, number>, rgb: [number, number, number], tolerance = 4): number {
+  let total = 0;
+  for (const [key, count] of colors) {
+    const [r, g, b] = key.split(",").map(Number);
+    if (Math.max(Math.abs(r! - rgb[0]), Math.abs(g! - rgb[1]), Math.abs(b! - rgb[2])) <= tolerance) {
+      total += count;
+    }
+  }
+  return total;
 }

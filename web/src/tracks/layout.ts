@@ -27,12 +27,12 @@ export interface Layout {
 
 export const SIZES = {
   depth: {
-    gutter: 54, // depth ticks on the left
+    gutter: 46, // depth ticks on the left
     header: 74,
-    curveMin: 104,
-    band: 66,
-    bandLane: 52,
-    events: 118,
+    curveMin: 78,
+    band: 58,
+    bandLane: 50,
+    events: 112,
     qualityLane: 12,
     qualityPad: 20,
     gap: 6,

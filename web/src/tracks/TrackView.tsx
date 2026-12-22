@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import type { Meta } from "../api/client";
 import { drawCrosshair, type DrawText, drawTracks, type Scene } from "./draw";
-import { inSpan, layoutTracks } from "./layout";
+import { inSpan, type Layout, layoutTracks } from "./layout";
 import type { TrackSet } from "./model";
 import { type Domain, invert, panDomain, zoomDomain } from "./scale";
 
@@ -34,6 +34,14 @@ function prepare(canvas: HTMLCanvasElement, width: number, height: number) {
   const ctx = canvas.getContext("2d")!;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   return ctx;
+}
+
+/** Pixels across the main axis that the plots cover (for the browser tests). */
+function plotsAcross(layout: Layout): [number, number] {
+  const first = layout.boxes[0]?.plot;
+  const last = layout.boxes[layout.boxes.length - 1]?.plot;
+  if (!first || !last) return [0, 0];
+  return layout.axis === "depth" ? [first.x, last.x + last.w] : [first.y, last.y + last.h];
 }
 
 export function TrackView({
@@ -127,6 +135,8 @@ export function TrackView({
         data-rows={set.rows}
         data-tracks={set.tracks.map((track) => track.key).join(",")}
         data-view={`${view[0]},${view[1]}`}
+        data-span={layout.span.join(",")}
+        data-plots={plotsAcross(layout).join(",")}
         data-series={set.tracks
           .flatMap((track) =>
             track.type === "curve" ? track.series.map((series) => `${series.name}:${series.role}`) : [],

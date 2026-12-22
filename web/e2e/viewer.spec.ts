@@ -39,11 +39,12 @@ async function pointAt(page: Page, position: number, across = 0.5): Promise<[num
   const axis = await tracks(page).getAttribute("data-axis");
   const [v0, v1] = (await tracks(page).getAttribute("data-view"))!.split(",").map(Number);
   const share = (position - v0!) / (v1! - v0!);
-  // Layout of src/tracks/layout.ts: header above (depth) or left (time) of the plots.
+  const [s0, s1] = (await tracks(page).getAttribute("data-span"))!.split(",").map(Number);
+  const [p0, p1] = (await tracks(page).getAttribute("data-plots"))!.split(",").map(Number);
+  const along = s0! + (s1! - s0!) * share;
+  const cross = p0! + (p1! - p0!) * across;
   const point: [number, number] =
-    axis === "depth"
-      ? [box.x + 54 + (box.width - 54) * across, box.y + 74 + (box.height - 74 - 10) * share]
-      : [box.x + 172 + (box.width - 172 - 14) * share, box.y + 8 + (box.height - 38) * across];
+    axis === "depth" ? [box.x + cross, box.y + along] : [box.x + along, box.y + cross];
   await page.mouse.move(point[0], point[1]);
   return point;
 }

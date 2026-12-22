@@ -171,10 +171,19 @@ def _write_yaml(data: Any, path: Path) -> None:
     path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
-def write_run(result: RunResult, out_dir: str | Path, plots: bool | None = None) -> dict[str, Path]:
+RUN_KINDS = ("simulated", "manual", "imported")
+
+
+def write_run(
+    result: RunResult,
+    out_dir: str | Path,
+    plots: bool | None = None,
+    kind: str = "simulated",
+) -> dict[str, Path]:
     """Write every output file into ``out_dir`` and return the paths by name.
 
-    ``plots`` overrides ``output.plots`` of the scenario when given.
+    ``plots`` overrides ``output.plots`` of the scenario when given. ``kind`` goes to
+    the manifest: ``simulated`` or, for a run of manual control, ``manual``.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -216,9 +225,12 @@ def write_run(result: RunResult, out_dir: str | Path, plots: bool | None = None)
         rows,
         {
             "scenario": cfg.name,
+            "kind": kind,
             "engine": cfg.engine.kind,
             "seeds": cfg.seeds.model_dump(mode="json"),
             "grid_shape": list(result.grid.shape),
+            # What became of the commands by time (docs/PHASE4.md, design 5).
+            **({"commands": result.commands} if result.commands else {}),
         },
     )
     return paths

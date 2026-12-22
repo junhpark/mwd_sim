@@ -16,7 +16,7 @@
 
 ```
 <실행 디렉터리>/
-├─ manifest.json        # 패키지 판, 계약 판, 시드, 생성 시각, 파일별 행 수와 해시
+├─ manifest.json        # 패키지 판, 계약 판, 종류(kind), 시드, 생성 시각, 파일별 행 수와 해시
 ├─ scenario.yaml        # 기본값을 채운 실행 시나리오
 ├─ log/                 # 측정 자료
 │  ├─ rig_config.csv    # 장비 설정판 요약
@@ -37,12 +37,16 @@
 │  ├─ survey_truth.csv
 │  ├─ event_truth.csv
 │  └─ tool_truth.csv
+├─ prediction/          # 저장소 밖의 도구가 쓰는 표 (§3.9). 시뮬레이터는 만들지 않는다
+│  └─ <이름>.csv
 └─ plots/               # 그림 (output.plots, --no-plots)
    ├─ section.png       # 단면도 (정답 자료가 있을 때)
    ├─ plan.png          # 평면도
    ├─ hole_<hole_id>.png  # 공별 깊이 로그
    └─ time_<hole_id>.png  # 공별 시간 로그 (sample.csv가 있을 때)
 ```
+
+`manifest.json`의 `kind`는 실행의 종류다: `simulated`(시나리오 실행), `manual`(수동 조작), `imported`(가져온 로그). `kind`가 없는 옛 실행은 정답 자료가 있으면 `simulated`, 없으면 `imported`로 읽는다. 시각으로 준 명령(`operation.commands`)이 있었으면 `commands`에 명령마다 `hole_id`, `t_s`, `type`, 받았는지(`taken`), 버린 이유(`note`)를 적는다.
 
 파일은 UTF-8 CSV다. 부동소수는 유효숫자 6자리로 쓴다. 시간 로그의 `t_s`는 예외로 소수 셋째 자리까지 쓴다(경과 시간이 길어져도 표본 간격이 남아야 한다). 같은 시나리오와 시드는 바이트 단위로 같은 CSV를 만든다.
 
@@ -230,9 +234,22 @@
 
 ### 3.9 `prediction` — 키 `(model_id, hole_id, pass_id, from_md_m, to_md_m, target)`
 
-이 저장소 밖의 도구가 쓰는 표다. 형식만 정의하고, 화면에서 정답과 겹쳐 볼 때 읽는다.
+이 저장소 밖의 도구가 쓰는 표다. 형식만 정의하고, 화면에서 측정값이나 정답과 겹쳐 볼 때 읽는다. 시뮬레이터는 이 표를 만들지 않고 값을 평가하지도 않는다.
 
-`model_id`, `hole_id`, `pass_id`, `from_md_m`, `to_md_m`, `target`, `value`, `lower`, `upper`, `out_of_range`, `withheld_reason`, `input_version`.
+실행 디렉터리의 `prediction/` 아래에 CSV 파일을 몇 개든 둘 수 있다. 읽을 때는 모든 파일의 행을 하나로 합친다.
+
+| 열 | 형 | 내용 |
+|---|---|---|
+| `model_id` | 문자열 | 표를 쓴 도구나 모형의 이름 |
+| `hole_id`, `pass_id`, `from_md_m`, `to_md_m` | | 깊이 구간. `interval`의 구간과 같을 필요는 없다 |
+| `target` | 문자열 | 값의 이름. 측정 채널이나 정답 열의 이름과 같으면 화면이 그 트랙에 겹쳐 그린다 |
+| `value` | 실수 | 값. 보류한 구간은 비운다 |
+| `lower`, `upper` | 실수 | 값의 범위 (선택) |
+| `out_of_range` | 참·거짓 | 입력이 도구가 다루는 범위 밖인지 (선택) |
+| `withheld_reason` | 문자열 | 값을 내지 않은 이유 (선택) |
+| `input_version` | 문자열 | 입력으로 쓴 자료의 판 (선택) |
+
+검사기는 열 이름과 형, 키의 중복, `hole_id`가 `hole` 표에 있는지만 본다.
 
 ## 4. 정답 자료의 표
 
@@ -448,6 +465,7 @@
 | `depth_jump` | 경고 | 시간 로그에서 `md_m`이 한 표본 사이에 갈 수 있는 거리보다 크게 바뀜. 품질 비트 2를 세운다 |
 
 - 행의 순서를 로그의 순번으로 본다. 키가 같은 행은 `duplicate`로만 세고 깊이 검사에서는 건너뛴다.
+- `prediction/`에 표가 있으면 형식만 본다(§3.9): 모르는 열·빠진 필수 열·형 불일치·키 중복은 `schema`, `hole` 표에 없는 `hole_id`는 `reference` 오류다. 값은 보지 않는다.
 - 품질 비트: 1은 `clock_reset`이 난 공의 구간, 2는 `depth_jump` 구간, 8은 앞선 통과가 이미 지난 깊이 안의 구간, 4·16·256·1024는 §6의 규칙이다.
 - 설정판 문서가 없어 센서 범위를 모르면 16을, `new_length_m`이 비어 있으면 4를 판정하지 않고 저장된 값을 둔다.
 - 시간 로그의 깊이 점프는 로거와 같은 규칙으로 판정한다([PHYSICS.md](PHYSICS.md) §11.4). 한 표본의 허용 변화는 `1.5 × 이송 속도 상한 × 표본 주기 + 2 × md_m 분해능`이고, 표본 주기는 공 안 `t_s` 간격의 중앙값이다. 설정판 문서에 이송 속도 상한이 없으면 판정하지 않는다.

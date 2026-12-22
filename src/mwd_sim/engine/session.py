@@ -100,7 +100,7 @@ class ManualSession:
 
     @staticmethod
     def _dump(cfg: Scenario) -> dict[str, Any]:
-        return cfg.model_dump(mode="json", exclude_unset=True)
+        return cfg.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
     # ------------------------------------------------------------------- state
 

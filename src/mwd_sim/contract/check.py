@@ -678,14 +678,41 @@ def merged_quality(
 # ------------------------------------------------------------------------ entry
 
 
+def _check_prediction(
+    prediction: pd.DataFrame, log: dict[str, pd.DataFrame], out: _Collector
+) -> None:
+    """The format of a ``prediction`` table (docs/DATA_CONTRACT.md §3.9) and its holes.
+    The values are not judged: the table belongs to the tool that wrote it."""
+    for problem in tables.validate("prediction", prediction, check_key=True):
+        out.add("schema", "error", "prediction", 1, problem)
+    hole = log.get("hole")
+    if hole is not None and "hole_id" in hole.columns and "hole_id" in prediction.columns:
+        unknown = ~prediction["hole_id"].isin(hole["hole_id"])
+        if unknown.any():
+            names = sorted(prediction["hole_id"][unknown].dropna().unique())[:5]
+            out.add(
+                "reference",
+                "error",
+                "prediction",
+                int(unknown.sum()),
+                f"hole_id not in the hole table: {', '.join(map(str, names))}",
+            )
+
+
 def check_log(
-    log: dict[str, pd.DataFrame], rig_documents: dict[str, dict[str, Any]] | None = None
+    log: dict[str, pd.DataFrame],
+    rig_documents: dict[str, dict[str, Any]] | None = None,
+    prediction: pd.DataFrame | None = None,
 ) -> CheckReport:
-    """Check the measured tables of a run."""
+    """Check the measured tables of a run and, if given, the format of its
+    ``prediction`` table."""
     out = _Collector()
     rows = {name: len(frame) for name, frame in log.items()}
     ranges = sensor_ranges(rig_documents or {})
     _check_schemas(log, out)
+    if prediction is not None:
+        rows["prediction"] = len(prediction)
+        _check_prediction(prediction, log, out)
     _check_duplicates(log, out)
     _check_references(log, out)
     _check_ranges(log, ranges, out)
@@ -749,7 +776,7 @@ def check_log(
 def check_run(root: str | Path) -> tuple[RunData, CheckReport]:
     """Read a run directory (or its ``log/`` directory) and check it."""
     data = read_run(root)
-    return data, check_log(data.log, data.rig_documents)
+    return data, check_log(data.log, data.rig_documents, data.prediction)
 
 
 def write_quality(data: RunData, report: CheckReport) -> Path | None:

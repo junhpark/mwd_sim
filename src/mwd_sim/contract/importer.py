@@ -271,6 +271,7 @@ def import_csv(
         {name: len(frame) for name, frame in log.items()},
         {
             "scenario": mapping.name or source_path.stem,
+            "kind": "imported",
             "imported_from": {
                 "file": source_path.name,
                 "sha256": hashlib.sha256(source_path.read_bytes()).hexdigest(),

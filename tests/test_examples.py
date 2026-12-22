@@ -4,7 +4,6 @@ contract output, checker, reproducibility and what the plots are meant to show."
 from __future__ import annotations
 
 import time
-from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -17,15 +16,10 @@ from mwd_sim.contract.check import check_run
 from mwd_sim.contract.writer import write_run
 from mwd_sim.engine.quasi_static import RunResult, run_scenario
 
-from .conftest import SCENARIO_DIR, SCENARIO_FILES
+from .conftest import SCENARIO_DIR, SCENARIO_FILES, example
 
 KEY = ["hole_id", "pass_id", "from_md_m", "to_md_m"]
 NAMES = tuple(name.removesuffix(".yaml") for name in SCENARIO_FILES)
-
-
-@cache
-def example(name: str) -> RunResult:
-    return run_scenario(load_scenario(SCENARIO_DIR / f"{name}.yaml"))
 
 
 def view(result: RunResult) -> pd.DataFrame:

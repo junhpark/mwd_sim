@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -10,11 +11,21 @@ import pandas as pd
 import pytest
 import yaml
 
-from mwd_sim.config import Scenario
+from mwd_sim.config import Scenario, load_scenario
+from mwd_sim.engine import RunResult, run_scenario
 
 SCENARIO_DIR = Path(__file__).resolve().parents[1] / "scenarios"
 SCENARIO_FILES = ("bench_rotary.yaml", "drift_percussive.yaml")
 V0_SCENARIO_DIR = SCENARIO_DIR / "v0"  # the same two examples in schema 1 (simple_v0)
+
+
+EXAMPLES = ("bench_rotary", "drift_percussive", "bench_rotary_time", "drift_percussive_time")
+
+
+@cache
+def example(name: str) -> RunResult:
+    """An example scenario of scenarios/, run once for the whole test session."""
+    return run_scenario(load_scenario(SCENARIO_DIR / f"{name}.yaml"))
 
 
 def phase1_interval_pr(cfg: Scenario) -> pd.DataFrame:

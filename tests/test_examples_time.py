@@ -5,14 +5,13 @@ from __future__ import annotations
 
 import shutil
 import time
-from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from mwd_sim.config import Scenario, load_scenario
+from mwd_sim.config import Scenario
 from mwd_sim.contract import tables
 from mwd_sim.contract.check import check_run
 from mwd_sim.contract.reader import read_run
@@ -20,14 +19,9 @@ from mwd_sim.contract.writer import write_run
 from mwd_sim.engine import RunResult, run_scenario
 from mwd_sim.io.plots import plot_time_log, write_plots
 
-from .conftest import SCENARIO_DIR
+from .conftest import SCENARIO_DIR, example
 
 NAMES = ("drift_percussive_time", "bench_rotary_time")
-
-
-@cache
-def example(name: str) -> RunResult:
-    return run_scenario(load_scenario(SCENARIO_DIR / f"{name}.yaml"))
 
 
 def one_hole(name: str) -> dict[str, Any]:

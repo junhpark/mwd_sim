@@ -348,3 +348,16 @@ def test_the_openapi_document_lists_the_routes() -> None:
     paths = document()["paths"]
     assert "/api/runs/{run_id}/holes/{hole_id}/interval" in paths
     assert all(path.startswith("/api/") for path in paths)
+
+
+def test_the_openapi_document_does_not_depend_on_the_python_version() -> None:
+    """The UI types are generated from the document and CI checks that they are up to
+    date: status phrases of ``http`` (they differ between Python versions) stay out."""
+    import json
+    from http import HTTPStatus
+
+    from mwd_sim.api.openapi import document
+
+    text = json.dumps(document())
+    for phrase in ("Unprocessable", HTTPStatus(422).phrase, HTTPStatus(404).phrase):
+        assert phrase not in text

@@ -415,10 +415,12 @@ class JobList(_Model):
     jobs: list[Job]
 
 
+# The descriptions are given here: the default ones are the status phrases of the
+# Python version, and the OpenAPI document must not depend on it.
 ERRORS: dict[int | str, dict[str, Any]] = {
-    400: {"model": ErrorBody},
-    403: {"model": ErrorBody},
-    404: {"model": ErrorBody},
-    409: {"model": ErrorBody},
-    422: {"model": ErrorBody},
+    400: {"model": ErrorBody, "description": "Bad request"},
+    403: {"model": ErrorBody, "description": "Not allowed"},
+    404: {"model": ErrorBody, "description": "Not found"},
+    409: {"model": ErrorBody, "description": "Conflict"},
+    422: {"model": ErrorBody, "description": "Not valid"},
 }

@@ -28,6 +28,7 @@ test("the first screen shows the four sites and what the scenario of each says",
   // A card shows its summary and what to watch; the choices start at "auto" and "hidden".
   const detail = page.getByTestId("site-detail");
   await expect(page.getByTestId("site-title")).toHaveText("노천 벤치 · 회전식");
+  await shot(page, "sites");
   await page.getByTestId("site-card-bench_dth").click();
   await expect(page.getByTestId("site-title")).toHaveText("노천 벤치 · DTH");
   await expect(detail).toContainText("8 m 수직공 3개");
@@ -53,7 +54,6 @@ test("the first screen shows the four sites and what the scenario of each says",
 
   // Drilling and the result are not there yet.
   await expect(page.locator(".nav-item.disabled")).toHaveText(["천공", "결과"]);
-  await shot(page, "sites");
 });
 
 test("the site screen speaks the language of the site", async ({ page }) => {

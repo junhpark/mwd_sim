@@ -61,7 +61,11 @@ test("the rig drills: the head and the depth go on, a rod is added, the next hol
   await expect(page.getByTestId("log-legend")).toHaveText("계측값");
 
   // At 1.8 m a rod is changed: the head runs back, a rod comes in, and then there are two.
-  await page.getByTestId("drill-speed-60").click();
+  // (Fast up to the joint and slowly through it: the change is not to be over before it
+  // has been looked at.)
+  await page.getByTestId("drill-speed-20").click();
+  await expect.poll(() => number(page, "data-bit"), { timeout: 30_000 }).toBeGreaterThan(1.3);
+  await page.getByTestId("drill-speed-5").click();
   await expect(scene(page)).toHaveAttribute("data-state", "ROD_CHANGE", { timeout: 30_000 });
   await expect(scene(page)).toHaveAttribute("data-rods", "1");
   await expect(page.getByTestId("drill-state")).toHaveText("로드 교체");

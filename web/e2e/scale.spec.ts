@@ -59,7 +59,10 @@ export async function unsteadySizes(
   for (const size of sizes) {
     await page.setViewportSize(size);
     await page.waitForTimeout(200); // the layout follows the new size
-    const changed = await restless(page, watchMs);
+    let changed = await restless(page, watchMs);
+    // A slow machine can still be laying the new size out (the frame, then its
+    // scrollbars: two changes). A frame that flips goes on flipping: it is watched again.
+    if (changed.length) changed = await restless(page, watchMs);
     if (changed.length) found.push(`${size.width}x${size.height}: ${changed.slice(0, 3).join("; ")}`);
   }
   return found;

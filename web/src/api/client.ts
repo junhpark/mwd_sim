@@ -134,4 +134,9 @@ export const api = {
     post<Schemas["Job"]>("/compare", { yaml, variants, name }),
   openSession: (yaml: string, truth: boolean) =>
     post<Schemas["SessionInfo"]>("/sessions", { yaml, truth }),
+  sites: () => get<Schemas["Sites"]>("/sites"),
+  /** Open a session for a site card. */
+  openSite: (site: string, truth: boolean) =>
+    post<Schemas["SessionInfo"]>("/sessions", { site, truth }),
+  runSite: (runId: string) => get<Schemas["RunSite"]>(`/runs/${encodeURIComponent(runId)}/site`),
 };

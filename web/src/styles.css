@@ -1628,3 +1628,521 @@ p {
   margin: 6px 0 0;
   padding-left: 16px;
 }
+
+/* ======================================================================== */
+/* Phase 5: the top band's menu, the "?" marks, the site screen, the console */
+/* ======================================================================== */
+
+.nav-menu {
+  position: relative;
+  display: flex;
+}
+.nav-button {
+  font: inherit;
+  background: none;
+  border-left: none;
+  border-right: none;
+  cursor: pointer;
+  gap: 4px;
+}
+.menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 30;
+  min-width: 190px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 20px rgba(20, 24, 32, 0.14);
+}
+.menu-item {
+  display: block;
+  padding: 6px 10px;
+  color: var(--ink);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.menu-item:hover {
+  background: #eceef1;
+  text-decoration: none;
+}
+.menu-item.active {
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+/* A "?" beside a term and its one or two sentences. */
+.help {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+}
+.help-mark {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 14px;
+  color: var(--ink-2);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.help-mark:hover,
+.help-mark[aria-expanded="true"] {
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.help-text {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -8px;
+  z-index: 25;
+  width: 280px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 20px rgba(20, 24, 32, 0.14);
+}
+
+/* Two or three choices of which one holds. */
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.segment {
+  min-width: 44px;
+  height: 28px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+  border: none;
+  border-left: 1px solid var(--line-strong);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.segment:first-child {
+  border-left: none;
+}
+.segment:hover {
+  background: #f6f7f9;
+}
+.segment.on {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.btn-large {
+  height: 40px;
+  padding: 0 22px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------ site selection */
+
+.sites {
+  --picto-rock: #d9dde3;
+  --picto-open: #ffffff;
+  --picto-line: #5b6370;
+  --picto-hole: var(--accent);
+  max-width: 1280px;
+}
+.sites-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 20px;
+  align-items: start;
+}
+.sites-list {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.site-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.site-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.site-card:hover {
+  border-color: var(--line-strong);
+}
+.site-card.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.site-card:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.pictogram {
+  flex: none;
+  width: 120px;
+  height: 80px;
+  border-radius: 4px;
+}
+.site-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.site-card-title {
+  font-size: 16px;
+  font-weight: 650;
+}
+.site-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.site-problem {
+  color: var(--danger);
+}
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.saved-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.saved-item {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 8px 12px;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.saved-item.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.saved-name {
+  font-weight: 600;
+}
+.recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.recent-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 64px 120px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.recent-list li:last-child {
+  border-bottom: none;
+}
+.recent-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.site-detail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+}
+.site-detail h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.site-detail p {
+  margin: 0;
+}
+.site-detail h3 {
+  margin: 4px 0 0;
+}
+.site-watch {
+  margin: 0;
+  padding-left: 18px;
+}
+.site-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  border: none;
+}
+.site-choice legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.site-choice .segmented {
+  align-self: flex-start;
+}
+.site-choice .small {
+  min-height: 36px; /* two lines: the panel keeps its height when the choice changes */
+}
+.site-custom {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 1000px) {
+  .sites-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .site-detail {
+    position: static;
+  }
+}
+@media (max-width: 760px) {
+  .site-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ------------------------------------------------- the console (drill screen) */
+
+/* The operator's seat is dark; the analysis screens stay light. Every colour of the
+   drill screen is one of these variables. One accent (amber); the rest is grey. */
+.console {
+  --c-bg: #12151a;
+  --c-panel: #1a1e25;
+  --c-panel-2: #232830;
+  --c-line: #333a46;
+  --c-ink: #eceef2;
+  --c-ink-2: #aab1bd;
+  --c-ink-3: #7d8593;
+  --c-accent: #f0a63a;
+  --c-accent-ink: #1b1508;
+  --c-good: #45c279;
+  --c-warn: #f0a63a;
+  --c-danger: #f0605c;
+  --c-measured: #6cb2ff; /* measured values: the blue line of the plots, lighter */
+  --c-truth: #eceef2; /* truth: the black line of the plots becomes a light one */
+  --c-band-normal: #2f6b4a;
+  --c-band-limit: #8a3b39;
+  --c-band-low: #4a5261;
+  color: var(--c-ink);
+  background: var(--c-bg);
+}
+.console-page {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+}
+.console a {
+  color: var(--c-accent);
+}
+.console-wait,
+.console-notice {
+  margin: 40px auto;
+  padding: 16px 20px;
+  color: var(--c-ink-2);
+}
+.console-notice {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-danger);
+  border-radius: var(--radius);
+  color: var(--c-ink);
+  align-self: start;
+}
+.console-head {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 44px;
+  padding: 6px 16px;
+  background: var(--c-panel);
+  border-bottom: 1px solid var(--c-line);
+}
+.console-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+.console-hole,
+.console-clock {
+  font-size: 14px;
+  color: var(--c-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.console-clock {
+  min-width: 56px;
+}
+.lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 132px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--c-ink-2);
+}
+.lamp::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--c-ink-3);
+}
+.lamp-on {
+  color: var(--c-ink);
+}
+.lamp-on::before {
+  background: var(--c-good);
+  box-shadow: 0 0 6px var(--c-good);
+}
+.console-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 26%);
+  min-height: 0;
+}
+.console-scene {
+  min-width: 0;
+  min-height: 0;
+  background: var(--c-bg);
+}
+.console-log {
+  min-width: 0;
+  min-height: 0;
+  background: var(--c-panel);
+  border-left: 1px solid var(--c-line);
+}
+.console-foot {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 10px 16px;
+  background: var(--c-panel);
+  border-top: 1px solid var(--c-line);
+}
+.depth-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 150px;
+}
+.depth-label {
+  font-size: 12px;
+  color: var(--c-ink-2);
+}
+.depth-value {
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.depth-unit {
+  font-size: 14px;
+  color: var(--c-ink-2);
+}
+.console-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.console-label {
+  font-size: 12px;
+  color: var(--c-ink-2);
+}
+.cbtn {
+  height: 32px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--c-ink);
+  background: var(--c-panel-2);
+  border: 1px solid var(--c-line);
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cbtn:hover {
+  border-color: var(--c-ink-3);
+}
+.cbtn:disabled {
+  color: var(--c-ink-3);
+  cursor: default;
+}
+.cbtn-main {
+  min-width: 96px;
+  font-weight: 650;
+  color: var(--c-accent-ink);
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+}
+.cbtn-main:disabled {
+  color: var(--c-ink-3);
+  background: var(--c-panel-2);
+  border-color: var(--c-line);
+}
+.console .segmented {
+  border-color: var(--c-line);
+}
+.console .segment {
+  color: var(--c-ink-2);
+  background: var(--c-panel-2);
+  border-left-color: var(--c-line);
+}
+.console .segment:hover {
+  color: var(--c-ink);
+  background: var(--c-panel-2);
+}
+.console .segment.on {
+  color: var(--c-accent-ink);
+  background: var(--c-accent);
+}

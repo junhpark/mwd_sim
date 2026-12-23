@@ -43,7 +43,7 @@ test("the 3D view shows the rock sections, structures and hole paths", async ({ 
   expect(pixelsNear(colors, MEDIUM)).toBeGreaterThan(2000);
   expect(pixelsNear(colors, HARD)).toBeGreaterThan(2000);
   const legend = page.getByTestId("scene-legend");
-  await expect(legend).toContainText("암반(정답) · 암종");
+  await expect(legend).toContainText("암반(실제) · 암종");
   await expect(legend).toContainText("soft");
   await expect(legend).toContainText("공동");
   await expect(legend).toContainText("신규 관입률");
@@ -121,7 +121,7 @@ test("with the truth switch off the rock is gone and none is asked for", async (
   });
   await page.getByTestId("truth-switch").uncheck();
   await expect(scene(page)).toHaveAttribute("data-rock", "0");
-  await expect(page.getByTestId("rock-note")).toHaveText("정답을 꺼서 암반과 구조를 숨겼습니다.");
+  await expect(page.getByTestId("rock-note")).toHaveText("실제 암반 보기를 꺼서 암반과 구조를 숨겼습니다.");
   await expect(page.getByTestId("scene-legend")).not.toContainText("암반");
   await expect(page.getByTestId("scene-legend")).not.toContainText("구조");
   await expect(page.getByTestId("rock-field")).toHaveCount(0);
@@ -163,7 +163,7 @@ test("a run of 96 holes opens in the 3D view", async ({ page }) => {
 
 test("a log without positions or rock still opens, and the 3D view can be closed", async ({ page }) => {
   await page.goto("/runs/imported");
-  await expect(page.getByTestId("rock-note")).toHaveText("이 실행에는 암반 자료(정답)가 없습니다.");
+  await expect(page.getByTestId("rock-note")).toHaveText("이 기록에는 실제 암반 자료가 없습니다.");
   await expect(scene(page)).toHaveAttribute("data-rock", "0");
   await expect(tracks(page)).toHaveAttribute("data-rows", "150");
   await page.getByTestId("scene-switch").uncheck();

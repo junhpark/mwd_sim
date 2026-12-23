@@ -82,7 +82,7 @@ test("the tracks of a time-domain hole are drawn on the depth and the time axis"
   await pointAt(page, 7.42);
   await expect(page.getByTestId("cursor-readout")).toContainText(/십자선 7\.4\d* m/);
   await expect(page.getByTestId("cursor-readout")).toContainText("상태 DRILL");
-  await expect(page.getByTestId("cursor-readout")).toContainText("암종(정답) medium");
+  await expect(page.getByTestId("cursor-readout")).toContainText("암종(실제) medium");
   await shot(page, "viewer_depth");
 
   // On the time axis the state band shows the pipe change of this hole.
@@ -116,11 +116,13 @@ test("with the truth switch off, no truth is drawn and none is asked for", async
   await page.getByTestId("hole-select").selectOption("H002");
   await expect(page).toHaveURL(/hole=H002/);
   await expect(tracks(page)).toHaveAttribute("data-rows", "300");
+  // Both holes have 300 rows: wait until the tracks of the new hole are drawn.
+  await expect.poll(async () => (await colors(page)).has(BLUE)).toBe(true);
   const without = await colors(page);
   expect(without.has(ORANGE)).toBe(false); // no rock column
   await expect(tracks(page)).not.toHaveAttribute("data-series", /:truth/); // no truth curve
   expect(without.has(BLUE)).toBe(true);
-  await expect(page.getByTestId("legend")).not.toContainText("정답");
+  await expect(page.getByTestId("legend")).not.toContainText("실제");
 
   const [x, y] = await pointAt(page, 3.02);
   await page.mouse.click(x, y);
@@ -207,7 +209,8 @@ test("an imported log without truth data opens, with the truth switch off", asyn
   expect(await keys(page)).toEqual(expect.arrayContaining(["rop_m_s", "p_feed_A", "rpm"]));
   expect(await keys(page)).not.toContain("lithology");
   expect(await inked(page)).toBeGreaterThan(0.03);
-  await expect(page.getByText("이 실행에는 정답 자료가 없습니다.")).toBeVisible();
+  // Said beside the switch and under the 3D view.
+  await expect(page.getByText("이 기록에는 실제 암반 자료가 없습니다.")).toHaveCount(2);
   const [x, y] = await pointAt(page, 1.0);
   await page.mouse.click(x, y);
   await expect(page.getByTestId("detail-where")).toContainText("m");

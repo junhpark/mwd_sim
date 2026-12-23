@@ -72,7 +72,7 @@ test("a hole is drilled by hand and kept as a manual run", async ({ page }) => {
   await expect(page).toHaveURL(/\/runs\/small_time-\d{8}-\d{6}-\w{4}/);
   await expect(page.getByTestId("viewer-run-name")).toHaveText("small_time");
   const runId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop()!);
-  await page.goto("/");
+  await page.goto("/runs");
   const row = page.locator("tr", { hasText: runId });
   await expect(row.locator(".badge-manual")).toBeVisible();
   const scenario = await (await page.request.get(`/api/runs/${runId}/scenario`)).text();

@@ -7,7 +7,7 @@ export function Placeholder({ title, text }: { title: string; text?: string }) {
     <div className="page">
       <h1>{title}</h1>
       <p className="muted">{text ?? S.common.notBuilt}</p>
-      <Link to="/">{S.common.toRuns}</Link>
+      <Link to="/">{S.common.toHome}</Link>
     </div>
   );
 }

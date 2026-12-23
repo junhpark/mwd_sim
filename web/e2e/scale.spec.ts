@@ -10,7 +10,7 @@
 
 import { type Page } from "@playwright/test";
 
-import { expect, test } from "./helpers";
+import { endDrill, expect, test } from "./helpers";
 
 const WIDTHS = Array.from({ length: 18 }, (_, i) => 1990 + 7 * i); // 1990 ... 2109
 const HEIGHTS = [1001, 1008, 1013];
@@ -91,9 +91,26 @@ test("the viewer keeps its frames still: depth and time axis", async ({ page }) 
 });
 
 test("the run list keeps its frames still", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/runs");
   await expect(page.getByTestId("runs-table")).toBeVisible();
   expect(await unsteadySizes(page, SOME_SIZES)).toEqual([]);
+});
+
+test("the site screen keeps its sizes, with a card chosen and a help text open", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("site-cards").locator("button")).toHaveCount(4);
+  await page.getByTestId("site-card-fan_longhole").click();
+  await page.getByTestId("site-detail").getByRole("button", { name: "풀이" }).first().click();
+  expect(await unsteadySizes(page, SOME_SIZES)).toEqual([]);
+});
+
+test("the drill screen keeps its sizes while a hole is drilled", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("site-card-drift_percussive").click();
+  await page.getByTestId("site-start").click();
+  await expect(page.getByTestId("drill")).toHaveAttribute("data-running", "true");
+  expect(await unsteadySizes(page, SOME_SIZES)).toEqual([]);
+  await endDrill(page);
 });
 
 test("the scenario screen keeps its frames still", async ({ page }) => {

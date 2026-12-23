@@ -64,3 +64,17 @@ export function pixelsNear(colors: Map<string, number>, rgb: [number, number, nu
   }
   return total;
 }
+
+/**
+ * Leave the drill screen and end its session, so that the server has room for the
+ * sessions of the next tests. The record that ending makes is removed.
+ */
+export async function endDrill(page: Page): Promise<void> {
+  const id = new URL(page.url()).pathname.match(/\/drill\/([0-9a-f]+)$/)?.[1];
+  expect(id, "the page is a drill screen").toBeTruthy();
+  await page.goto("about:blank");
+  const done = await page.request.post(`/api/sessions/${id}/finish`);
+  expect(done.ok()).toBe(true);
+  const { run_id: runId } = (await done.json()) as { run_id: string };
+  expect((await page.request.delete(`/api/runs/${encodeURIComponent(runId)}`)).ok()).toBe(true);
+}

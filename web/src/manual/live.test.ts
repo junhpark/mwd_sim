@@ -33,12 +33,37 @@ const status: Status = {
   open_events: [],
   commands: { taken: 0, dropped: 0 },
 };
-const hole: HoleInfo = { type: "hole", hole_id: "H001", index: 0, length_m: 3 };
+const hole: HoleInfo = {
+  type: "hole",
+  hole_id: "H001",
+  index: 0,
+  length_m: 3,
+  collar_m: [4, 5, 16],
+  theta_deg: 0,
+  az_deg: 0,
+};
 const hello: Hello = {
   type: "hello",
   session_id: "s",
   name: "n",
+  title: null,
   truth: false,
+  site: {
+    kind: "bench",
+    bounds: { origin_m: [0, 0, 0], size_m: [20, 12, 16] },
+    geometry: { floor_z_m: 1, top_z_m: 16 },
+    holes: [],
+  },
+  rig: {
+    kind: "surface",
+    method: "ROTARY",
+    config_id: "R1-A",
+    bit_diameter_m: 0.229,
+    display: { feed_length_m: 11.6, body_m: [7, 3.4, 2.8], boom_length_m: 0 },
+  },
+  gauges: [],
+  warning_states: [],
+  warning_events: [],
   config_id: "R1-A",
   method: "ROTARY",
   channels: ["rpm"],
@@ -130,7 +155,7 @@ describe("helpers", () => {
   });
 
   it("joins the rock samples of a hole into runs", () => {
-    const truth = { md_m: [0.5, 1.5, 2.5, 3.5], unit_id: [2, 2, 1, 1], is_void: [false, false, true, false], units: [] };
+    const truth = { md_m: [0.5, 1.5, 2.5, 3.5], unit_id: [2, 2, 1, 1], is_void: [false, false, true, false], units: [], marks: [] };
     expect(rockRuns(truth, 4)).toEqual([
       { from: 0, to: 2, unit: 2, open: false },
       { from: 2, to: 3, unit: 1, open: true },

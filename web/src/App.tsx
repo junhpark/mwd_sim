@@ -1,19 +1,24 @@
-// The frame: top band, error bar and the five screens.
+// The frame: top band, error bar and the screens (docs/PHASE5.md, design 1).
 
-import { Component, type ErrorInfo, type ReactNode, useEffect } from "react";
-import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "react-router-dom";
 
 import { buildLabel } from "./build";
 import { ErrorBar } from "./components/ErrorBar";
 import { Placeholder } from "./components/Placeholder";
 import { Compare } from "./pages/Compare";
+import { Drill } from "./pages/Drill";
 import { Manual } from "./pages/Manual";
 import { Scenario } from "./pages/Scenario";
 import { Runs } from "./pages/Runs";
+import { Sites } from "./pages/Sites";
 import { Viewer } from "./pages/Viewer";
 import { useMeta } from "./state/meta";
 import { useSession } from "./state/session";
 import { S } from "./strings";
+
+// The analysis screens: the entry of the top band is lit on these paths.
+const ANALYSIS = ["/runs", "/scenario", "/compare", "/manual"];
 
 class Boundary extends Component<{ children: ReactNode; resetKey: string }, { failed: string | null }> {
   state = { failed: null as string | null };
@@ -37,15 +42,78 @@ class Boundary extends Component<{ children: ReactNode; resetKey: string }, { fa
         <div className="notice notice-error" role="alert">
           <strong>{S.errors.unexpected}</strong>
           <div className="mono">{this.state.failed}</div>
-          <Link to="/">{S.common.toRuns}</Link>
+          <Link to="/">{S.common.toHome}</Link>
         </div>
       </div>
     );
   }
 }
 
-function TopBar() {
+/** The analysis screens (Phase 4) behind one entry of the top band. */
+function AnalysisMenu() {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const location = useLocation();
   const lastRunId = useSession((state) => state.lastRunId);
+  const inside = ANALYSIS.some((path) => location.pathname === path || location.pathname.startsWith(`${path}/`));
+
+  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !root.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+
+  const item = ({ isActive }: { isActive: boolean }) => (isActive ? "menu-item active" : "menu-item");
+  return (
+    <div className="nav-menu" ref={root}>
+      <button
+        type="button"
+        className={inside ? "nav-item nav-button active" : "nav-item nav-button"}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid="nav-analysis"
+        onClick={() => setOpen((now) => !now)}
+      >
+        {S.nav.analysis} <span aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="menu" role="menu" data-testid="analysis-menu">
+          <NavLink to="/runs" end role="menuitem" className={item}>
+            {S.nav.runs}
+          </NavLink>
+          {lastRunId && (
+            <NavLink to={`/runs/${encodeURIComponent(lastRunId)}`} role="menuitem" className={item}>
+              {S.nav.viewer}
+            </NavLink>
+          )}
+          <NavLink to="/scenario" role="menuitem" className={item}>
+            {S.nav.scenario}
+          </NavLink>
+          <NavLink to="/compare" role="menuitem" className={item}>
+            {S.nav.compare}
+          </NavLink>
+          <NavLink to="/manual" role="menuitem" className={item}>
+            {S.nav.manual}
+          </NavLink>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TopBar() {
+  const drillSessionId = useSession((state) => state.drillSessionId);
+  const reviewRunId = useSession((state) => state.reviewRunId);
   const version = useMeta((state) => state.meta?.version);
   const item = ({ isActive }: { isActive: boolean }) => (isActive ? "nav-item active" : "nav-item");
   return (
@@ -56,30 +124,37 @@ function TopBar() {
       </Link>
       <nav className="nav" aria-label="screens">
         <NavLink to="/" end className={item}>
-          {S.nav.runs}
+          {S.nav.sites}
         </NavLink>
-        {lastRunId ? (
-          <NavLink to={`/runs/${encodeURIComponent(lastRunId)}`} className={item}>
-            {S.nav.viewer}
+        {drillSessionId ? (
+          <NavLink to={`/drill/${encodeURIComponent(drillSessionId)}`} className={item}>
+            {S.nav.drill}
           </NavLink>
         ) : (
-          <span className="nav-item disabled" title={S.viewer.noRun}>
-            {S.nav.viewer}
+          <span className="nav-item disabled" title={S.nav.noDrill} aria-disabled="true">
+            {S.nav.drill}
           </span>
         )}
-        <NavLink to="/scenario" className={item}>
-          {S.nav.scenario}
-        </NavLink>
-        <NavLink to="/manual" className={item}>
-          {S.nav.manual}
-        </NavLink>
-        <NavLink to="/compare" className={item}>
-          {S.nav.compare}
-        </NavLink>
+        {reviewRunId ? (
+          <NavLink to={`/review/${encodeURIComponent(reviewRunId)}`} className={item}>
+            {S.nav.review}
+          </NavLink>
+        ) : (
+          <span className="nav-item disabled" title={S.nav.noReview} aria-disabled="true">
+            {S.nav.review}
+          </span>
+        )}
+        <AnalysisMenu />
       </nav>
       <span className="version">{version ? `v${version}` : ""}</span>
     </header>
   );
+}
+
+/** Until the result screen is there, a record opens in the viewer. */
+function ToViewer() {
+  const { runId = "" } = useParams();
+  return <Navigate to={`/runs/${encodeURIComponent(runId)}`} replace />;
 }
 
 export function App() {
@@ -95,7 +170,10 @@ export function App() {
       <main className="main">
         <Boundary resetKey={location.pathname}>
           <Routes>
-            <Route path="/" element={<Runs />} />
+            <Route path="/" element={<Sites />} />
+            <Route path="/drill/:sessionId" element={<Drill />} />
+            <Route path="/review/:runId" element={<ToViewer />} />
+            <Route path="/runs" element={<Runs />} />
             <Route path="/runs/:runId" element={<Viewer />} />
             <Route path="/scenario" element={<Scenario />} />
             <Route path="/manual" element={<Manual />} />

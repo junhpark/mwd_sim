@@ -18,7 +18,7 @@ test("strategies are compared in the same rock: table, bars and the same hole", 
   await expect(page.getByTestId("compare-run")).toBeDisabled();
   await third.getByTestId("change-value").fill("80");
   await third.getByTestId("variant-name").fill("base");
-  await expect(third.locator(".field-error")).toContainText("기준 시나리오의 이름");
+  await expect(third.locator(".field-error")).toContainText("기준 현장 설정의 이름");
   await third.getByTestId("variant-name").fill("slow");
   await third.getByTestId("add-change").click();
   await third.getByTestId("change-path").nth(1).fill("geology.layering.dip_deg");

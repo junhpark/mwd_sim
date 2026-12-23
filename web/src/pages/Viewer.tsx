@@ -432,7 +432,7 @@ export function Viewer() {
       </div>
       {holeIds.length === 0 && (
         <div className="notice">
-          {v.emptyHole} <Link to="/">{S.common.toRuns}</Link>
+          {v.emptyHole} <Link to="/runs">{S.common.toRuns}</Link>
         </div>
       )}
     </div>

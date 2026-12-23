@@ -1,17 +1,17 @@
 import { expect, shot, test } from "./helpers";
 
-test("the run list shows the runs of the workspace and opens the viewer", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "실행 목록" })).toBeVisible();
+test("the list of records shows the runs of the workspace and opens the viewer", async ({ page }) => {
+  await page.goto("/runs");
+  await expect(page.getByRole("heading", { name: "천공 기록" })).toBeVisible();
   const table = page.getByTestId("runs-table");
   await expect(table.locator("tbody tr")).toHaveCount(4);
 
   const time = page.getByTestId("run-bench_rotary_time");
   await expect(time).toContainText("시뮬레이션");
-  await expect(time).toContainText("시간 영역");
+  await expect(time).toContainText("실시간 계산");
   await expect(time.locator("td").nth(3)).toHaveText("2");
   const bench = page.getByTestId("run-bench_rotary");
-  await expect(bench).toContainText("준정적");
+  await expect(bench).toContainText("빠른 계산");
   await expect(bench.locator("td").nth(3)).toHaveText("96");
   const imported = page.getByTestId("run-imported");
   await expect(imported).toContainText("가져온 로그");
@@ -25,11 +25,32 @@ test("the run list shows the runs of the workspace and opens the viewer", async 
   await time.getByRole("link", { name: "열기" }).click();
   await expect(page).toHaveURL(/\/runs\/bench_rotary_time$/);
   await expect(page.getByTestId("viewer-run-name")).toHaveText("bench_rotary_time");
-  // The viewer is now reachable from the top band.
-  await page.getByRole("link", { name: "실행 목록" }).click();
+  // The analysis screens are behind one entry of the top band; the viewer is among
+  // them once a record has been opened.
+  const analysis = page.getByTestId("nav-analysis");
+  await expect(analysis).toHaveClass(/active/);
+  await analysis.click();
+  const menu = page.getByTestId("analysis-menu");
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "천공 기록",
+    "기록 보기",
+    "현장 설정",
+    "운전 방법 비교",
+    "직접 운전(예전 화면)",
+  ]);
+  await menu.getByRole("menuitem", { name: "천공 기록" }).click();
   await expect(table).toBeVisible();
-  await page.getByRole("link", { name: "보기", exact: true }).click();
+  await expect(menu).toHaveCount(0); // the menu closes when a screen is chosen
+  await analysis.click();
+  await page.getByRole("menuitem", { name: "기록 보기" }).click();
   await expect(page).toHaveURL(/\/runs\/bench_rotary_time$/);
+  // Escape and a click outside close the menu.
+  await analysis.click();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await analysis.click();
+  await page.getByTestId("viewer-run-name").click();
+  await expect(menu).toHaveCount(0);
 });
 
 test("a screen path opens directly and an unknown run shows the error", async ({ page, problems }) => {

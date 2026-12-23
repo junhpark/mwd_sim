@@ -230,7 +230,7 @@ def test_the_scenario_of_a_session_plays_it_back(mixed: ManualSession, tmp_path:
     # The order of the keys is kept: the rock units are numbered in their order.
     data = scenario.model_dump(mode="json", exclude_unset=True)
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-    replay = run_scenario(Scenario.model_validate(yaml.safe_load(path.read_text())))
+    replay = run_scenario(Scenario.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))))
     ours, theirs = csv_bytes(result, tmp_path / "a"), csv_bytes(replay, tmp_path / "b")
     assert sorted(ours) == sorted(theirs)
     assert "log/sample.csv" in ours and "truth/sample_truth.csv" in ours

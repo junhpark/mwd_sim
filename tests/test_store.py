@@ -194,7 +194,7 @@ def test_the_manifest_holds_the_kind_and_the_commands(tmp_path: Path) -> None:
     session.submit({"type": "stop", "duration_s": 3})
     result = session.finish()
     write_run(result, tmp_path / "manual", plots=False, kind="manual")
-    manifest = json.loads((tmp_path / "manual" / "manifest.json").read_text())
+    manifest = json.loads((tmp_path / "manual" / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["kind"] == "manual"
     assert [(c["type"], c["taken"]) for c in manifest["commands"]] == [
         ("flush_only", True),
@@ -202,7 +202,7 @@ def test_the_manifest_holds_the_kind_and_the_commands(tmp_path: Path) -> None:
         ("abort", True),
     ]
     write_example("drift_percussive_time", tmp_path / "plain")
-    plain = json.loads((tmp_path / "plain" / "manifest.json").read_text())
+    plain = json.loads((tmp_path / "plain" / "manifest.json").read_text(encoding="utf-8"))
     assert plain["kind"] == "simulated" and "commands" not in plain
 
 

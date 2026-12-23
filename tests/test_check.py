@@ -310,12 +310,16 @@ def test_write_restores_the_checkable_bits(run_dir: Path) -> None:
     data, report = check_run(run_dir)
     n_changed = int(((original["quality"] & CHECKABLE) != 0).sum())
     assert report.ok and report.quality_changed == n_changed > 0
-    before = json.loads((run_dir / "manifest.json").read_text())["files"]["log/interval.csv"]
+    before = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["files"][
+        "log/interval.csv"
+    ]
     path = write_quality(data, report)
     assert path == run_dir / "log" / "interval.csv"
     restored = read_run(run_dir).log["interval"]
     pd.testing.assert_frame_equal(restored, original)
-    after = json.loads((run_dir / "manifest.json").read_text())["files"]["log/interval.csv"]
+    after = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["files"][
+        "log/interval.csv"
+    ]
     assert after["rows"] == before["rows"] and after["sha256"] == before["sha256"]
     assert check_run(run_dir)[1].quality_changed == 0
 

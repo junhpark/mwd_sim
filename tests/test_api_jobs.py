@@ -359,7 +359,7 @@ def test_presets_and_saved_scenarios(client: TestClient, ws: Workspace) -> None:
 
     saved = client.put("/api/presets/my_case", json={"yaml": small(1)})
     assert saved.status_code == 200 and saved.json()["source"] == "workspace"
-    assert (ws.scenarios_dir / "my_case.yaml").read_text() == small(1)
+    assert (ws.scenarios_dir / "my_case.yaml").read_text(encoding="utf-8") == small(1)
     presets = {p["name"]: p for p in client.get("/api/presets").json()["presets"]}
     assert presets["my_case"]["source"] == "workspace"
     assert client.get("/api/presets/my_case").json()["yaml"] == small(1)

@@ -45,7 +45,7 @@ def test_variants_are_every_combination_in_the_order_of_the_lists() -> None:
         "g1-o43-s8-a-d10",
     ]
     assert len(variants) == 8 and {v.bench for v in variants} == {"g1", "g2"}
-    raw = yaml.safe_load(BASE.read_text())
+    raw = yaml.safe_load(BASE.read_text(encoding="utf-8"))
     cfg = bundle.variant_scenario(wanted, raw, variants[1])
     assert (cfg.seeds.geology, cfg.seeds.operation, cfg.seeds.sensor) == (1, 43, 7)
     assert cfg.equipment[0].control.rpm == 80 and cfg.logging.depth_interval_m == 0.1
@@ -137,14 +137,14 @@ def test_cli_bundle(tmp_path: Path) -> None:
     assert "holes by split: " in result.output and "train 2" in result.output
     splits = pd.read_csv(out / "splits.csv")
     assert splits["split"].value_counts().to_dict() == {"train": 2, "test": 2}
-    written = yaml.safe_load((out / "bundle.yaml").read_text())
+    written = yaml.safe_load((out / "bundle.yaml").read_text(encoding="utf-8"))
     assert written["split"]["group_by"] == "bench" and written["split"]["seed"] == 0  # defaults
     assert written["variants"]["seeds"]["geology"] == [1, 2]
     checked = runner.invoke(app, ["check", str(out / "runs" / "g1-o43-s44")])
     assert checked.exit_code == 0, checked.output
 
     # Grouped by hole: the two holes of a bench go to different splits.
-    spec_by_hole = yaml.safe_load(path.read_text())
+    spec_by_hole = yaml.safe_load(path.read_text(encoding="utf-8"))
     spec_by_hole["split"]["group_by"] = "hole"
     path.write_text(yaml.safe_dump(spec_by_hole))
     result = runner.invoke(app, ["bundle", str(path), "--out", str(tmp_path / "by_hole")])

@@ -56,7 +56,7 @@ def test_run_twice_gives_identical_logs_and_seed_override_changes_them(tmp_path:
     assert (tmp_path / "a" / log).read_bytes() == (tmp_path / "b" / log).read_bytes()
     assert (tmp_path / "a" / log).read_bytes() != (tmp_path / "c" / log).read_bytes()
     assert not (tmp_path / "a" / "plots").exists()
-    written = yaml.safe_load((tmp_path / "c" / "scenario.yaml").read_text())
+    written = yaml.safe_load((tmp_path / "c" / "scenario.yaml").read_text(encoding="utf-8"))
     assert written["seeds"] == {"geology": 8, "operation": 8, "sensor": 8}
 
 
@@ -85,7 +85,7 @@ def test_run_schema_1_scenarios(name: str, tmp_path: Path) -> None:
     args = ["run", str(V0_SCENARIO_DIR / name), "--out", str(out), "--no-plots"]
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
-    written = yaml.safe_load((out / "scenario.yaml").read_text())
+    written = yaml.safe_load((out / "scenario.yaml").read_text(encoding="utf-8"))
     assert written["schema_version"] == 2
     assert written["interaction"]["model"] == "simple_v0"
     assert runner.invoke(app, ["check", str(out / "log")]).exit_code == 0
@@ -273,7 +273,7 @@ def test_serve_build_builds_only_when_the_build_is_out_of_date(
     assert result.exit_code == 0, result.output
     assert ran == [["ci"], ["run", "build"]]
     assert "building the web UI: the sources are newer than the build" in result.output
-    assert built.read_text() == "<html>new</html>\n"
+    assert built.read_text(encoding="utf-8") == "<html>new</html>\n"
     ran.clear()
     assert runner.invoke(app, args).exit_code == 0 and ran == []
 

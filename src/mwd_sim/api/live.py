@@ -493,7 +493,7 @@ class Sessions:
         now = time.monotonic()
         with self._lock:
             for key, session in list(self._sessions.items()):
-                if not session.connected and now - session.left_at > self.idle_s:
+                if not session.connected and now - session.left_at >= self.idle_s:
                     del self._sessions[key]
 
     def create(

@@ -48,7 +48,7 @@ def detail(response: Any, status: int) -> dict[str, Any]:
 
 
 def changed(name: str, **columns: Any) -> bytes:
-    data = yaml.safe_load((EXAMPLE_DIR / name).read_text())
+    data = yaml.safe_load((EXAMPLE_DIR / name).read_text(encoding="utf-8"))
     data["columns"].update(columns)
     return yaml.safe_dump(data).encode()
 

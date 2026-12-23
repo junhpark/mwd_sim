@@ -280,7 +280,7 @@ def test_same_seed_gives_identical_files(tmp_path: Path) -> None:
     for name in ("a", "b"):
         write_run(run(raw), tmp_path / name)
         found = sorted((tmp_path / name).rglob("*.csv"))
-        files.append({str(p.relative_to(tmp_path / name)): p.read_bytes() for p in found})
+        files.append({p.relative_to(tmp_path / name).as_posix(): p.read_bytes() for p in found})
     assert files[0] == files[1]
     assert {"log/sample.csv", "truth/sample_truth.csv", "log/interval.csv"} <= set(files[0])
     other = copy.deepcopy(raw)

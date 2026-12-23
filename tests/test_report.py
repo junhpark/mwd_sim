@@ -71,6 +71,7 @@ def test_figures_match_the_tables(name: str) -> None:
         assert run[f"n_{kind}"] == counts.get(kind, 0)
         assert isinstance(run[f"n_{kind}"], int)
     assert run["bit_changes"] == counts.get("bit_change", 0)
+    assert run["n_rod_change"] == counts.get("rod_change", 0)
     work = sum(interval[c].sum() for c in ("work_axial_J", "work_rot_J", "work_impact_J"))
     work += interval["work_lost_J"].sum() if "work_lost_J" in interval else 0.0
     assert run["energy_kwh_per_m"] == pytest.approx(

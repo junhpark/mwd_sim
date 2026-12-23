@@ -4,7 +4,7 @@ test("the list of records shows the runs of the workspace and opens the viewer",
   await page.goto("/runs");
   await expect(page.getByRole("heading", { name: "천공 기록" })).toBeVisible();
   const table = page.getByTestId("runs-table");
-  await expect(table.locator("tbody tr")).toHaveCount(4);
+  await expect(table.locator("tbody tr")).toHaveCount(5);
 
   const time = page.getByTestId("run-bench_rotary_time");
   await expect(time).toContainText("시뮬레이션");

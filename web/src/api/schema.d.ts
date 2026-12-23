@@ -477,7 +477,8 @@ export interface paths {
         /**
          * Run Site
          * @description The site and the rig of a run as its scenario gives them, and the gauges of
-         *     its time log. All empty for a run without a scenario (an imported log).
+         *     its time log. A run without a scenario (an imported log) has no site and no rig;
+         *     its gauges have scales from the values of the log and no bands.
          */
         get: operations["run_site_api_runs__run_id__site_get"];
         put?: never;

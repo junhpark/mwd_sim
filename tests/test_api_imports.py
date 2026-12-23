@@ -88,6 +88,19 @@ def test_a_time_log_becomes_a_run_with_samples(client: TestClient) -> None:
     summary = client.get(f"/api/runs/{run_id}").json()
     assert summary["kind"] == "imported" and summary["has_truth"] is False
     assert summary["has_time_log"] is True and run_id.startswith(summary["name"] + "-")
+    # No scenario: no site and no rig, and gauges on the scales of the log itself.
+    described = client.get(f"/api/runs/{run_id}/site").json()
+    assert (described["site"], described["rig"]) == (None, None)
+    assert [g["channel"] for g in described["gauges"]] == [
+        "rop_m_s",
+        "p_feed_A",
+        "p_rot_in",
+        "rpm",
+        "air_p",
+    ]
+    assert all(g["bands"] == [] for g in described["gauges"])
+    # The scales hold the bulk of the log, not the spikes of its sensors (400 bar here).
+    assert {g["channel"]: g["max"] for g in described["gauges"]}["p_feed_A"] == 200.0
     sample = client.get(f"/api/runs/{run_id}/holes/H001/sample").json()
     columns = sample["columns"]
     assert {"t_s", "md_m", "bottom_m", "rop_m_s", "p_feed_A", "state"} <= set(columns)

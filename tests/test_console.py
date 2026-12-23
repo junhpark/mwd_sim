@@ -141,6 +141,21 @@ def test_a_channel_that_is_not_logged_has_no_gauge() -> None:
     assert set(made["warning_events"]) >= {"depth_jump", "value_frozen"}
 
 
+def test_a_log_without_a_configuration_has_gauges_on_its_own_scales() -> None:
+    """A log that was brought in: no limits to take, so no bands; every scale ends on
+    a round number above the high values of the log."""
+    gauges = console.log_gauges(
+        {"rop_m_s": 0.02, "p_feed_A": 152e5, "rpm": 0.0, "p_rot_in": float("nan"), "air_p": 4.1e5}
+    )
+    assert [g["channel"] for g in gauges] == ["rop_m_s", "p_feed_A", "air_p"]
+    assert all(g["bands"] == [] and g["setting"] is None and g["min"] == 0.0 for g in gauges)
+    rate, feed, air = gauges
+    assert (rate["unit"], rate["kind"], rate["max"]) == ("m/min", "derived", 1.5)  # 1.2 m/min
+    assert (feed["unit"], feed["kind"], feed["max"]) == ("bar", "measured", 200.0)  # 152 bar
+    assert air["max"] == 5.0  # 4.1 bar abs
+    assert console.log_gauges({}) == []
+
+
 @pytest.mark.parametrize(
     ("value", "rounded"),
     [

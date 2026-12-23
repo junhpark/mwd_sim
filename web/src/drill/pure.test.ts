@@ -7,6 +7,7 @@ import { isDark } from "../tracks/draw";
 import { arrive, type Motion, shownAt, START } from "./motion";
 import { dropNote, settingProblem } from "./Controls";
 import { angleOf, arcPath, bandOf, decimalsOf, pointAt, share, shownValue, SWEEP_DEG } from "./gauge";
+import { advance, closedAt, deepest, eventsAt, indexAt, momentAt, recordedOf, rowsUpTo, spanOf, takeRows } from "./replay";
 import { cellAt, depthOf, paintPanel, panelSize, reveal, runsUpTo } from "./rock";
 import { cutOf, holeStrip, onCut, sitePanels } from "./shape";
 import { CONSOLE_COLORS } from "./theme";
@@ -386,5 +387,74 @@ describe("rock view", () => {
       { from: 2, to: 3, unit: 1 },
     ]);
     expect(runsUpTo(runs, 0)).toEqual([]);
+  });
+});
+
+describe("replay", () => {
+  const record = recordedOf({
+    t_s: [0.1, 0.2, 0.3, null, 0.5],
+    md_m: [-0.1, 0, 0.1, 9, 0.2],
+    bottom_m: [0, 0, 0.1, 9, 0.2],
+    state: ["APPROACH", "COLLAR", "DRILL", "DRILL", "ROD_CHANGE"],
+    rod_count: [1, 1, 1, 1, 2],
+    p_feed_A: [0, 1e6, 2e6, 9e6, null],
+    mode: ["a", "a", "a", "a", "a"],
+    quality: [0, 0, 0, 0, 0],
+  });
+
+  it("a sample table becomes a record; rows without a time are left out", () => {
+    expect(record.t_s).toEqual([0.1, 0.2, 0.3, 0.5]);
+    expect(record.state).toEqual(["APPROACH", "COLLAR", "DRILL", "ROD_CHANGE"]);
+    expect(record.rods).toEqual([1, 1, 1, 2]);
+    expect(Object.keys(record.values)).toEqual(["p_feed_A"]);
+    expect(spanOf(record)).toEqual([0.1, 0.5]);
+    expect(deepest(record)).toBe(0.2);
+  });
+
+  it("a moment is the last sample at or before the time", () => {
+    expect(indexAt(record.t_s, 0)).toBe(0);
+    expect(indexAt(record.t_s, 0.2)).toBe(1);
+    expect(indexAt(record.t_s, 0.29)).toBe(1);
+    expect(indexAt(record.t_s, 0.45)).toBe(2);
+    expect(indexAt(record.t_s, 99)).toBe(3);
+    expect(indexAt([], 1)).toBe(-1);
+    expect(momentAt(record, 0.31)).toEqual({
+      index: 2,
+      t_s: 0.3,
+      md_m: 0.1,
+      bottom_m: 0.1,
+      state: "DRILL",
+      rods: 1,
+      mode: "a",
+      latest: { p_feed_A: 2e6 },
+    });
+    expect(momentAt(record, 0.5)?.latest.p_feed_A).toBeNull(); // a missing value stays missing
+    expect(momentAt(recordedOf({}), 1)).toBeNull();
+  });
+
+  it("playing moves the time by the speed and stops at the ends", () => {
+    expect(advance(10, 100, 20, [0, 60])).toBeCloseTo(12, 9);
+    expect(advance(59.5, 100, 20, [0, 60])).toBe(60);
+    expect(advance(-3, 0, 1, [0.1, 60])).toBe(0.1);
+  });
+
+  it("the log shows the rows that were closed at the depth", () => {
+    const columns = { from_md_m: [0, 0.1, 0.2], to_md_m: [0.1, 0.2, 0.3], rop_m_s: [0.01, 0.02, null] };
+    expect(rowsUpTo(columns, 0.2)).toEqual([
+      { from_md_m: 0, to_md_m: 0.1, rop_m_s: 0.01 },
+      { from_md_m: 0.1, to_md_m: 0.2, rop_m_s: 0.02 },
+    ]);
+    expect(rowsUpTo(columns, 0.05)).toEqual([]);
+    expect(rowsUpTo(columns, null)).toEqual([]);
+    expect(rowsUpTo(columns, 5)).toHaveLength(3);
+    expect(closedAt(columns, 0.2)).toEqual([0, 1]);
+    expect(takeRows({ a: [1, 2, 3], b: ["x", "y", "z"], c: undefined }, [0, 2])).toEqual({ a: [1, 3], b: ["x", "z"], c: undefined });
+  });
+
+  it("events are listed once they have begun and are open until they end", () => {
+    const events = { t_start_s: [3, 10, 20, null], t_end_s: [5, 30, null, 1], type: ["collar", "limit", "depth_jump", "x"] };
+    expect(eventsAt(events, 2)).toEqual({ begun: [], open: [] });
+    expect(eventsAt(events, 12)).toEqual({ begun: [0, 1], open: [1] });
+    expect(eventsAt(events, 30)).toEqual({ begun: [0, 1, 2], open: [] });
   });
 });

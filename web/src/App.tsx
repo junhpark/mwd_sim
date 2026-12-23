@@ -1,13 +1,15 @@
 // The frame: top band, error bar and the screens (docs/PHASE5.md, design 1).
 
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 
 import { buildLabel } from "./build";
 import { ErrorBar } from "./components/ErrorBar";
 import { Placeholder } from "./components/Placeholder";
 import { Compare } from "./pages/Compare";
 import { Drill } from "./pages/Drill";
+import { Replay } from "./pages/Replay";
+import { Review } from "./pages/Review";
 import { Scenario } from "./pages/Scenario";
 import { Rigs } from "./pages/Rigs";
 import { Runs } from "./pages/Runs";
@@ -148,12 +150,6 @@ function TopBar() {
   );
 }
 
-/** Until the result screen is there, a record opens in the viewer. */
-function ToViewer() {
-  const { runId = "" } = useParams();
-  return <Navigate to={`/runs/${encodeURIComponent(runId)}`} replace />;
-}
-
 export function App() {
   const load = useMeta((state) => state.load);
   const location = useLocation();
@@ -169,7 +165,8 @@ export function App() {
           <Routes>
             <Route path="/" element={<Sites />} />
             <Route path="/drill/:sessionId" element={<Drill />} />
-            <Route path="/review/:runId" element={<ToViewer />} />
+            <Route path="/review/:runId" element={<Review />} />
+            <Route path="/replay/:runId" element={<Replay />} />
             <Route path="/rigs" element={<Rigs />} />
             <Route path="/runs" element={<Runs />} />
             <Route path="/runs/:runId" element={<Viewer />} />

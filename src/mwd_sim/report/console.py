@@ -11,7 +11,7 @@ with the coefficients of ``shown = stored * factor + offset`` beside them.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from math import floor, isfinite, log10
 from typing import Any
 
@@ -30,6 +30,9 @@ _COMMON: tuple[tuple[str, str, str | None], ...] = (
 _PERCUSSION = ("p_perc", "Percussion pressure", "percussion_pressure_bar")
 _AIR = ("air_p", "Air pressure", None)
 _AIR_DTH = ("air_p", "Air pressure", "percussion_pressure_bar")
+
+# Every channel that can have a gauge.
+GAUGE_CHANNELS: tuple[tuple[str, str, str | None], ...] = (*_COMMON, _PERCUSSION, _AIR)
 
 # Full scale of the penetration rate gauge by method, m/s. A drawing value: there is
 # no limit on the rate itself, and the feed speed limit is far above drilling rates.
@@ -157,6 +160,40 @@ def gauges(rig: RigConfig, channels: Sequence[str]) -> list[dict[str, Any]]:
         for channel, label, setting in rows
         if channel in channels
     ]
+
+
+# Share of the samples of a log that the scale of a gauge without limits must hold:
+# the few largest values of a log are often spikes of a sensor.
+LOG_SCALE_QUANTILE = 0.99
+
+
+def log_gauges(highs: Mapping[str, float]) -> list[dict[str, Any]]:
+    """The gauges of a time log that has no equipment configuration (a log that was
+    brought in): the channels of the console that the log holds, each on a scale that
+    ends on a round number above the high values of the log, without bands.
+    ``highs`` gives a high value of every channel in its stored unit (the
+    ``LOG_SCALE_QUANTILE`` quantile of its samples)."""
+    out: list[dict[str, Any]] = []
+    for channel, label, _setting in GAUGE_CHANNELS:
+        high = highs.get(channel)
+        if high is None or not isfinite(high) or high <= 0.0:
+            continue
+        unit, factor, offset = field_unit(channel)
+        out.append(
+            {
+                "channel": channel,
+                "label": label,
+                "unit": unit,
+                "factor": factor,
+                "offset": offset,
+                "kind": "derived" if CHANNELS[channel].origin == "derived" else "measured",
+                "setting": None,
+                "min": 0.0,
+                "max": six(round_up((high * factor + offset) * 1.1)),
+                "bands": [],
+            }
+        )
+    return out
 
 
 def console(rig: RigConfig | None, channels: Sequence[str]) -> dict[str, Any]:

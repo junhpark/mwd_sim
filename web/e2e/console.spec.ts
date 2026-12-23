@@ -60,7 +60,12 @@ test("the operator's inputs are taken, shown on the gauges and kept in a record 
   const rate = await mean(page, "rop_m_s");
   expect(rate).toBeGreaterThan(0.5);
   // The gauge and the live log show the same channel in the same unit.
-  expect(await page.getByTestId("value-p_perc").textContent()).toBe((await gauge(page, "p_perc")).toFixed(0));
+  // (Both are read in one go: the values move while the hole is drilled.)
+  const [text, stored] = await page.getByTestId("gauge-p_perc").evaluate((element) => [
+    element.querySelector('[data-testid="value-p_perc"]')!.textContent,
+    element.getAttribute("data-value"),
+  ]);
+  expect(text).toBe(Number(stored).toFixed(0));
 
   // Less percussion pressure: the command is taken, the gauge and the rate come down.
   await page.getByTestId("set-percussion_pressure_bar").fill("100");
@@ -128,8 +133,21 @@ test("the operator's inputs are taken, shown on the gauges and kept in a record 
 
   // The record is kept; its scenario holds the commands.
   await page.getByTestId("drill-end").click();
-  await expect(page).toHaveURL(/\/runs\/drift_percussive_time-\d{8}-\d{6}-\w{4}/);
+  await expect(page).toHaveURL(/\/review\/drift_percussive_time-\d{8}-\d{6}-\w{4}/);
   const runId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop()!);
+  await expect(page.getByTestId("review")).toHaveAttribute("data-kind", "manual");
+  await expect(page.getByTestId("review-name")).toContainText("직접 운전");
+  // In replay the controls are off and the recorded commands show as marks.
+  await page.getByTestId("review-replay").click();
+  await expect(page.getByTestId("cmd-stop")).toHaveCount(0);
+  const recorded = page.getByTestId("recorded").locator("li");
+  await expect(recorded).toHaveCount(5);
+  await expect(recorded.filter({ hasText: "받음" })).toHaveCount(5);
+  await expect(page.getByTestId("recorded").locator('li[data-past="1"]')).toHaveCount(0);
+  await page.getByTestId("replay-time").fill((await page.getByTestId("replay-time").getAttribute("max"))!);
+  await expect(page.getByTestId("recorded").locator('li[data-past="1"]')).toHaveCount(5);
+  await expect(page.getByTestId("events").locator('[data-kind="command"]')).toHaveCount(5);
+  await expect(page.getByTestId("replay").getByTestId("scene")).toHaveAttribute("data-rig", "jumbo");
   const scenario = await (await page.request.get(`/api/runs/${runId}/scenario`)).text();
   expect(scenario).toMatch(/type: flush_only/);
   expect(scenario).toMatch(/percussion_pressure_bar: 100/);
@@ -202,8 +220,8 @@ test("a control mode with its target, a command that is not taken, and coming ba
   await page.goBack();
 
   await page.getByTestId("drill-end").click();
-  await expect(page).toHaveURL(/\/runs\/small_time-/);
-  await expect(page.getByTestId("tracks")).toBeVisible();
+  await expect(page).toHaveURL(/\/review\/small_time-/);
+  await expect(page.getByTestId("review")).toHaveAttribute("data-kind", "manual");
   const runId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop()!);
   await page.goto("/runs");
   await expect(page.locator("tr", { hasText: runId }).locator(".badge-manual")).toBeVisible();

@@ -139,3 +139,19 @@ test("the drill screen keeps its sizes while a session waits", async ({ page }) 
   expect(await unsteadySizes(page, SOME_SIZES)).toEqual([]);
   await endDrill(page);
 });
+
+test("the result screen and the replay keep their sizes, playing too", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/review/bench_rotary_time");
+  await expect(page.getByTestId("rate-H002")).toHaveAttribute("data-drawn", "1");
+  expect(await unsteadySizes(page, SOME_SIZES)).toEqual([]);
+  await page.getByTestId("review-replay").click();
+  await expect(page.getByTestId("replay")).toHaveAttribute("data-hole", "H001");
+  await page.getByTestId("replay-play").click();
+  await expect(page.getByTestId("replay")).toHaveAttribute("data-playing", "true");
+  expect(await unsteadySizes(page, SOME_SIZES)).toEqual([]);
+  await page.goto("/replay/imported_time");
+  await expect(page.getByTestId("hole-only")).toBeVisible();
+  await page.getByTestId("replay-play").click();
+  expect(await unsteadySizes(page, SOME_SIZES)).toEqual([]);
+});

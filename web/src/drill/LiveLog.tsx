@@ -21,9 +21,12 @@ const TEXT: DrawText = {
   withheld: S.viewer.withheld,
 };
 
+type Gauge = Hello["gauges"][number];
+type Columns = Record<string, (number | string | null)[] | undefined>;
+
 /** The tracks to start with: what the gauges show, without the rotation speed. */
-export function defaultTracks(hello: Hello): string[] {
-  return hello.gauges.map((gauge) => gauge.channel).filter((channel) => channel !== "rpm");
+export function defaultTracks(gauges: Gauge[]): string[] {
+  return gauges.map((gauge) => gauge.channel).filter((channel) => channel !== "rpm");
 }
 
 function Picker({ all, chosen, onChange }: { all: { key: string; title: string }[]; chosen: string[]; onChange: (keys: string[]) => void }) {
@@ -79,58 +82,75 @@ export function rockBand(meta: Meta, truth: NonNullable<HoleInfo["truth"]>, leng
   return { type: "band", key: "lithology", title: S.viewer.tracks.lithology, lanes: [{ label: "", truth: true, segments }] };
 }
 
+/** The rock band of a saved record: the band that the viewer draws from its truth columns. */
+export function recordBand(meta: Meta, columns: Columns, truth: Columns): BandTrack | null {
+  const built = depthTracks(
+    { interval: { columns: columns as never, truth: truth as never } },
+    { axis: "depth", truth: true, prediction: false, meta, labels: S.viewer.tracks },
+  );
+  return built.tracks.find((track): track is BandTrack => track.type === "band" && track.key === "lithology") ?? null;
+}
+
 export function LiveLog({
   meta,
-  hello,
-  hole,
+  gauges,
+  channels,
+  length_m,
   intervals,
-  rockUpTo_m,
+  band,
+  prediction,
+  title = T.log,
 }: {
   meta: Meta;
-  hello: Hello;
-  hole: HoleInfo;
+  gauges: Gauge[];
+  /** The channels that the log holds. */
+  channels: string[];
+  /** Length of the hole: the whole of it is on the axis from the start. */
+  length_m: number;
   intervals: Interval[];
-  /** Rock view: how deep the rock band goes (null: the whole hole); undefined: no band. */
-  rockUpTo_m?: number | null;
+  /** Rock view: the rock along the hole (drawn first); none while the rock is hidden. */
+  band?: BandTrack | null;
+  /** Predictions of a saved record, drawn over the curves. */
+  prediction?: { columns: Columns } | null;
+  title?: string;
 }) {
-  const [chosen, setChosen] = useState<string[]>(() => defaultTracks(hello));
+  const [chosen, setChosen] = useState<string[]>(() => defaultTracks(gauges));
   const [cursor, setCursor] = useState<number | null>(null);
   const dark = useMemo(() => consoleMeta(meta), [meta]);
   // The channels that this rig logs, in the order of the viewer's tracks.
   const all = useMemo(() => {
     const names = new Map(meta.channels.map((channel) => [channel.name, channel.meaning || channel.name]));
-    const logged = new Set([...hello.channels, "rop_m_s"]);
-    const order = defaultTracks(hello);
+    const logged = new Set([...channels, "rop_m_s"]);
+    const order = defaultTracks(gauges);
     return meta.tracks.depth
       .filter((spec) => logged.has(spec.channel))
       .map((spec) => ({ key: spec.channel, title: names.get(spec.channel) ?? spec.channel }))
       .sort((a, b) => (order.indexOf(a.key) + 1 || 99) - (order.indexOf(b.key) + 1 || 99));
-  }, [meta, hello]);
+  }, [meta, channels, gauges]);
   const set = useMemo(() => {
     if (intervals.length === 0) return null;
     const built = depthTracks(
-      { interval: { columns: intervalColumns(intervals) } },
-      { axis: "depth", truth: false, prediction: false, meta: dark, labels: S.viewer.tracks },
+      { interval: { columns: intervalColumns(intervals) }, prediction: prediction ? { columns: prediction.columns as never } : null },
+      { axis: "depth", truth: false, prediction: !!prediction, meta: dark, labels: S.viewer.tracks },
     );
     const curves = new Map(built.tracks.filter((track): track is CurveTrack => track.type === "curve").map((track) => [track.key, track]));
     const tracks: Track[] = all.flatMap((item) => (chosen.includes(item.key) && curves.has(item.key) ? [curves.get(item.key)!] : []));
-    // Rock view: the rock that the server has sent for this hole, beside the curves.
-    if (hole.truth && rockUpTo_m !== undefined) tracks.unshift(rockBand(dark, hole.truth, hole.length_m, rockUpTo_m));
-    // The whole hole is on the axis from the start: the log grows down into it.
-    return { ...built, tracks, extent: [0, hole.length_m] as const };
-  }, [intervals, dark, all, chosen, hole, rockUpTo_m]);
+    if (band) tracks.unshift(band);
+    return { ...built, tracks, extent: [0, length_m] as const };
+  }, [intervals, dark, all, chosen, band, prediction, length_m]);
 
   return (
     <section
       className="console-log"
-      aria-label={T.log}
+      aria-label={title}
       data-testid="live-log"
       data-rows={intervals.length}
       data-tracks={set?.tracks.map((track) => track.key).join(",") ?? ""}
-      data-rock={hole.truth && rockUpTo_m !== undefined ? 1 : 0}
+      data-rock={band ? 1 : 0}
+      data-predicted={prediction ? 1 : 0}
     >
       <header className="log-head">
-        <h2>{T.log}</h2>
+        <h2>{title}</h2>
         <span className="log-legend" data-testid="log-legend">
           <svg width="18" height="8" aria-hidden="true">
             <line x1="1" y1="4" x2="17" y2="4" stroke={dark.tracks.colors.measured} strokeWidth="2" />

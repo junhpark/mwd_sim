@@ -4,21 +4,21 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
-import type { Schemas } from "../api/client";
-import { forgetCached, useBytes, useResource } from "../api/resource";
+import { forgetCached } from "../api/resource";
 import { Commands, Settings } from "../drill/Controls";
 import { EventList } from "../drill/EventList";
 import { Gauges } from "../drill/Gauges";
 import { HoleMap } from "../drill/HoleMap";
-import { LiveLog } from "../drill/LiveLog";
+import { LiveLog, rockBand } from "../drill/LiveLog";
 import type { Reading } from "../drill/motion";
-import { ROCK_VIEWS, type RockGrid, type RockView } from "../drill/rock";
+import type { RockView } from "../drill/rock";
+import { RockLegend, RockSwitch } from "../drill/RockView";
+import { consoleMeta } from "../drill/theme";
+import { useRock } from "../drill/useRock";
 import { warningsOf } from "../drill/warning";
 import { formatDuration } from "../format";
 import type { Speed } from "../manual/live";
 import { type CameraName, CAMERAS } from "../rig/camera";
-import { hexToRgb, slotColor } from "../scene/colors";
-import { fieldArray, gridOf } from "../scene/grid";
 import { useLive } from "../state/live";
 import { useMeta } from "../state/meta";
 import { useSession } from "../state/session";
@@ -56,32 +56,7 @@ export function Drill() {
     if (view !== "hidden") setShown(view);
     if ((view !== "hidden") !== data.truth) send({ type: "truth", on: view !== "hidden" });
   };
-  const rockPath = `/sessions/${sessionId}/geology`;
-  const geology = useResource<Schemas["Geology"]>(data.truth ? rockPath : null);
-  const fields = geology.data?.fields ?? [];
-  const unitField = fields.find((field) => field.name === "unit_id");
-  const hasVoids = fields.some((field) => field.name === "is_void" && (field.max ?? 0) > 0);
-  const unitBytes = useBytes(data.truth && unitField ? `${rockPath}/unit_id.bin` : null);
-  const voidBytes = useBytes(data.truth && hasVoids ? `${rockPath}/is_void.bin` : null);
-  const rock = useMemo<RockGrid | null>(() => {
-    const grid = gridOf(geology.data);
-    if (!grid || !unitField || !unitBytes.data || (hasVoids && !voidBytes.data)) return null;
-    return {
-      grid,
-      units: fieldArray(unitBytes.data, unitField.dtype),
-      voids: voidBytes.data ? fieldArray(voidBytes.data, "uint8") : null,
-    };
-  }, [geology.data, unitField, unitBytes.data, hasVoids, voidBytes.data]);
-  // Rock view off: the screen drops what it holds of the rock.
-  const truthOn = data.truth;
-  useEffect(() => {
-    if (!truthOn) forgetCached(rockPath);
-  }, [truthOn, rockPath]);
-  const palette = meta?.tracks.colors;
-  const rockColors = useMemo(
-    () => ({ unit: slotColor(palette?.categorical ?? ["#888888"]), open: hexToRgb(palette?.void ?? "#888888") }),
-    [palette],
-  );
+  const rock = useRock(`/sessions/${sessionId}/geology`, data.truth);
 
   useEffect(() => {
     connect(sessionId);
@@ -159,6 +134,12 @@ export function Drill() {
       send({ type: "finish" });
     }
   }, [countdown, remaining, send]);
+
+  // Rock view: the rock along the hole in progress, beside the curves of the log.
+  const band = useMemo(() => {
+    if (!meta || !hole?.truth || rockView === "hidden" || !status) return null;
+    return rockBand(consoleMeta(meta), hole.truth, hole.length_m, rockView === "drilled" ? status.bottom_m : null);
+  }, [meta, hole, rockView, status]);
 
   const reading = useMemo<Reading | null>(
     // A hole that is over, however it ended, is drawn as ended: the rods are out.
@@ -238,24 +219,7 @@ export function Drill() {
         >
           {warnings.length > 0 ? `${T.warning} · ${warnings.join(", ")}` : T.warningOff}
         </span>
-        <span className="console-rock" title={T.rockNote}>
-          <span className="console-label">{T.rock}</span>
-          <span className="segmented" role="radiogroup" aria-label={T.rock}>
-            {ROCK_VIEWS.map((view) => (
-              <button
-                key={view}
-                type="button"
-                role="radio"
-                aria-checked={rockView === view}
-                className={rockView === view ? "segment on" : "segment"}
-                data-testid={`rock-${view}`}
-                onClick={() => chooseRock(view)}
-              >
-                {T.rockViews[view]}
-              </button>
-            ))}
-          </span>
-        </span>
+        <RockSwitch view={rockView} onChoose={chooseRock} />
         <button className="cbtn console-end" data-testid="drill-end" title={T.endNote} onClick={() => send({ type: "finish" })}>
           {T.end}
         </button>
@@ -281,8 +245,8 @@ export function Drill() {
                 follow={follow}
                 warningStates={hello.warning_states}
                 rockView={rockView}
-                rock={rock}
-                rockColors={rockColors}
+                rock={rock.grid}
+                rockColors={rock.colors}
               />
             )}
           </Suspense>
@@ -307,23 +271,7 @@ export function Drill() {
               {T.follow}
             </label>
           </div>
-          {rockView !== "hidden" && geology.data?.unit_names && palette && (
-            <div className="rock-legend" data-testid="rock-legend">
-              <strong>{T.rockLegend}</strong>
-              {geology.data.unit_names.map((name, id) => (
-                <span key={name} className="rock-key">
-                  <i style={{ background: palette.categorical[id % palette.categorical.length] }} />
-                  {name}
-                </span>
-              ))}
-              {hasVoids && (
-                <span className="rock-key">
-                  <i style={{ background: palette.void }} />
-                  {T.openSpace}
-                </span>
-              )}
-            </div>
-          )}
+          {rockView !== "hidden" && <RockLegend rock={rock} />}
           {data.error && (
             <div className="scene-error" role="alert" data-testid="drill-error">
               {data.error}
@@ -339,10 +287,11 @@ export function Drill() {
         <LiveLog
           key={status.hole_id}
           meta={meta}
-          hello={hello}
-          hole={hole}
+          gauges={hello.gauges}
+          channels={hello.channels}
+          length_m={hole.length_m}
           intervals={data.intervals}
-          rockUpTo_m={rockView === "hidden" ? undefined : rockView === "drilled" ? status.bottom_m : null}
+          band={band}
         />
       </div>
       <footer className="console-foot">

@@ -8,6 +8,7 @@ Runs (the run id is the name):
   drift_percussive_time  time-domain example, six top-hammer holes
   bench_rotary           quasi-static example, 96 holes
   imported               the imported example log (no truth data)
+  imported_time          the imported example time log (no truth data, no scenario)
 
 Scenarios kept in the workspace (they are presets of the scenario screen):
   small_time             bench_rotary_time with one 3 m hole, quick to run
@@ -44,6 +45,11 @@ def build(root: Path) -> Workspace:
     example = REPO / "examples" / "import"
     import_csv(
         example / "vendor_log.csv", load_mapping(example / "mapping.yaml"), ws.runs_dir / "imported"
+    )
+    import_csv(
+        example / "vendor_time_log.csv",
+        load_mapping(example / "mapping_time.yaml"),
+        ws.runs_dir / "imported_time",
     )
     small = yaml.safe_load((REPO / "scenarios" / "bench_rotary_time.yaml").read_text("utf-8"))
     small["name"] = "small_time"

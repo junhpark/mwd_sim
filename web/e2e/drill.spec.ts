@@ -46,8 +46,8 @@ test("the rig drills: the head and the depth go on, a rod is added, the next hol
   const bit = await number(page, "data-bit");
   const deep = await depth();
   await expect.poll(() => number(page, "data-head-travel")).toBeGreaterThan(travel + 0.05);
-  expect(await number(page, "data-bit")).toBeGreaterThan(bit + 0.05);
-  expect(await depth()).toBeGreaterThan(deep);
+  await expect.poll(() => number(page, "data-bit")).toBeGreaterThan(bit + 0.05);
+  await expect.poll(depth).toBeGreaterThan(deep);
   // The picture and the number are the same depth (the picture is one message behind).
   expect(Math.abs((await number(page, "data-bit")) - (await depth()))).toBeLessThan(0.15);
   await expect(page.getByTestId("drill-rods")).toHaveText("로드 1개");
@@ -92,7 +92,9 @@ test("the rig drills: the head and the depth go on, a rod is added, the next hol
   await shot(page, "drill_fan_follow");
   await page.getByTestId("follow").uncheck();
 
-  // The hole is drilled to its end; the next one starts by itself.
+  // The hole is drilled to its end. (The next hole waits until the end has been looked
+  // at: a slow machine can take longer for that than the three seconds of the note.)
+  await page.getByTestId("auto-next").uncheck();
   await page.getByTestId("drill-speed-max").click();
   await expect(page.getByTestId("hole-over")).toContainText("H001 끝 · 계획 깊이 도달", { timeout: 60_000 });
   await page.getByTestId("drill-speed-1").click(); // the next hole is not to run away from the checks
@@ -100,6 +102,9 @@ test("the rig drills: the head and the depth go on, a rod is added, the next hol
   await expect(scene(page)).toHaveAttribute("data-rods", "1"); // the rods are out
   expect(await depth()).toBeCloseTo(6, 1);
   await expect(page.getByTestId("map-H001")).toHaveAttribute("data-state", "current");
+  // With "the next hole by itself" on, the next one starts after a moment.
+  await page.getByTestId("auto-next").check();
+  await expect(page.getByTestId("hole-over")).toContainText("뒤 다음 공");
   await expect(page.getByTestId("drill-hole")).toHaveText("공 2/5 (H002)", { timeout: 15_000 });
   await expect(scene(page)).toHaveAttribute("data-hole", "H002");
   await expect(page.getByTestId("map-H001")).toHaveAttribute("data-state", "done");

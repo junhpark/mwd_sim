@@ -5,9 +5,13 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { forgetCached } from "../api/resource";
+import { Commands, Settings } from "../drill/Controls";
+import { EventList } from "../drill/EventList";
+import { Gauges } from "../drill/Gauges";
 import { HoleMap } from "../drill/HoleMap";
 import { LiveLog } from "../drill/LiveLog";
 import type { Reading } from "../drill/motion";
+import { warningsOf } from "../drill/warning";
 import { formatDuration } from "../format";
 import type { Speed } from "../manual/live";
 import { type CameraName, CAMERAS } from "../rig/camera";
@@ -119,7 +123,15 @@ export function Drill() {
   }, [countdown, remaining, send]);
 
   const reading = useMemo<Reading | null>(
-    () => status && { hole: status.hole_id, md_m: status.md_m, t_s: status.t_s, state: status.state, rods: status.rod_count ?? null },
+    // A hole that is over, however it ended, is drawn as ended: the rods are out.
+    () =>
+      status && {
+        hole: status.hole_id,
+        md_m: status.md_m,
+        t_s: status.t_s,
+        state: status.hole_open ? status.state : "END",
+        rods: status.rod_count ?? null,
+      },
     [status],
   );
 
@@ -146,7 +158,9 @@ export function Drill() {
     );
   }
 
-  const state = status.running || over ? status.state : null;
+  const state = over ? "END" : status.running ? status.state : null;
+  // The warning lamp: a state or an open event that the server names as a warning.
+  const warnings = warningsOf(hello, status.state, status.open_events).map((code) => T.states[code] ?? S.events[code] ?? code);
   const index = hello.site.holes.findIndex((item) => item.hole_id === status.hole_id);
   const next = () => {
     send({ type: "next_hole" });
@@ -178,9 +192,24 @@ export function Drill() {
         <span className="console-rods" data-testid="drill-rods">
           {hello.rig.rod_length_m != null ? T.rods(status.rod_count) : ""}
         </span>
+        <span
+          className={warnings.length > 0 ? "lamp lamp-warning lamp-on" : "lamp lamp-warning"}
+          role="status"
+          data-testid="drill-warning"
+          data-on={warnings.length > 0}
+        >
+          {warnings.length > 0 ? `${T.warning} · ${warnings.join(", ")}` : T.warningOff}
+        </span>
+        <button className="cbtn console-end" data-testid="drill-end" title={T.endNote} onClick={() => send({ type: "finish" })}>
+          {T.end}
+        </button>
       </header>
+
       <div className="console-body">
-        <HoleMap site={hello.site} current={status.hole_id} ends={ends} />
+        <aside className="console-side">
+          <HoleMap site={hello.site} current={status.hole_id} ends={ends} />
+          <EventList lines={data.lines} open={status.open_events} />
+        </aside>
         <section className="console-scene" aria-label={T.scene}>
           <Suspense fallback={null}>
             {index >= 0 && (
@@ -219,6 +248,11 @@ export function Drill() {
               {T.follow}
             </label>
           </div>
+          {data.error && (
+            <div className="scene-error" role="alert" data-testid="drill-error">
+              {data.error}
+            </div>
+          )}
           {over && (
             <div className="scene-note" role="status" data-testid="hole-over">
               <strong>{T.holeDone(status.hole_id, T.endReasons[status.end_reason ?? ""] ?? status.end_reason ?? "")}</strong>
@@ -229,53 +263,59 @@ export function Drill() {
         <LiveLog key={status.hole_id} meta={meta} hello={hello} hole={hole} intervals={data.intervals} />
       </div>
       <footer className="console-foot">
-        <div className="depth-readout">
-          <span className="depth-label">{T.depth}</span>
-          <span className="depth-value" data-testid="drill-depth">
-            {status.bottom_m.toFixed(2)}
-          </span>
-          <span className="depth-unit">m</span>
-        </div>
-        <div className="console-buttons">
-          {over ? (
-            remaining > 0 ? (
-              <button className="cbtn cbtn-main" data-testid="drill-next" onClick={next}>
-                {T.nextHole}
+        <div className="foot-run">
+          <div className="depth-readout">
+            <span className="depth-label">{T.depth}</span>
+            <span className="depth-value" data-testid="drill-depth">
+              {status.bottom_m.toFixed(2)}
+            </span>
+            <span className="depth-unit">m</span>
+          </div>
+          <div className="console-buttons">
+            {over ? (
+              remaining > 0 ? (
+                <button className="cbtn cbtn-main" data-testid="drill-next" onClick={next}>
+                  {T.nextHole}
+                </button>
+              ) : (
+                <button className="cbtn cbtn-main" data-testid="drill-finish" onClick={() => send({ type: "finish" })}>
+                  {T.finish}
+                </button>
+              )
+            ) : status.running ? (
+              <button className="cbtn cbtn-main" data-testid="drill-pause" onClick={() => send({ type: "pause" })}>
+                {T.pause}
               </button>
             ) : (
-              <button className="cbtn cbtn-main" data-testid="drill-finish" onClick={() => send({ type: "finish" })}>
-                {T.finish}
+              <button className="cbtn cbtn-main" data-testid="drill-start" onClick={() => send({ type: "start" })}>
+                {T.start}
               </button>
-            )
-          ) : status.running ? (
-            <button className="cbtn cbtn-main" data-testid="drill-pause" onClick={() => send({ type: "pause" })}>
-              {T.pause}
-            </button>
-          ) : (
-            <button className="cbtn cbtn-main" data-testid="drill-start" onClick={() => send({ type: "start" })}>
-              {T.start}
-            </button>
-          )}
-          <span className="console-label">{T.speed}</span>
-          <div className="segmented" role="radiogroup" aria-label={T.speed}>
-            {hello.speeds.map((speed) => (
-              <button
-                key={String(speed)}
-                type="button"
-                role="radio"
-                aria-checked={status.speed === speed}
-                className={status.speed === speed ? "segment on" : "segment"}
-                data-testid={`drill-speed-${speed}`}
-                onClick={() => send({ type: "speed", value: speed })}
-              >
-                {speedLabel(speed)}
-              </button>
-            ))}
+            )}
+            <div className="segmented" role="radiogroup" aria-label={T.speed}>
+              {hello.speeds.map((speed) => (
+                <button
+                  key={String(speed)}
+                  type="button"
+                  role="radio"
+                  aria-checked={status.speed === speed}
+                  className={status.speed === speed ? "segment on" : "segment"}
+                  data-testid={`drill-speed-${speed}`}
+                  onClick={() => send({ type: "speed", value: speed })}
+                >
+                  {speedLabel(speed)}
+                </button>
+              ))}
+            </div>
           </div>
           <label className="scene-check">
             <input type="checkbox" checked={autoNext} data-testid="auto-next" onChange={(event) => setAutoNext(event.target.checked)} />
             {T.autoNext}
           </label>
+        </div>
+        <Gauges gauges={hello.gauges} latest={data.latest} />
+        <div className="foot-controls">
+          <Commands status={status} send={send} />
+          <Settings hello={hello} status={status} lines={data.lines} send={send} />
         </div>
       </footer>
     </div>

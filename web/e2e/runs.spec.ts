@@ -36,7 +36,6 @@ test("the list of records shows the runs of the workspace and opens the viewer",
     "기록 보기",
     "현장 설정",
     "운전 방법 비교",
-    "직접 운전(예전 화면)",
   ]);
   await menu.getByRole("menuitem", { name: "천공 기록" }).click();
   await expect(table).toBeVisible();

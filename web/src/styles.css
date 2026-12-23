@@ -2196,8 +2196,6 @@ p {
   gap: 8px;
   min-width: 0;
   padding: 10px 12px;
-  background: var(--c-panel);
-  border-right: 1px solid var(--c-line);
 }
 .hole-map svg {
   width: 100%;
@@ -2258,22 +2256,31 @@ p {
 .map-key.map-planned {
   border: 1.5px solid var(--c-ink-3);
 }
-/* A narrow screen (1366 wide): the hole map folds away. */
-@media (max-width: 1500px) {
-  .console-body {
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 26%);
-  }
-  .hole-map {
-    display: none;
-  }
-}
+/* The bottom band: the depth and the run, the gauges, the controls. */
 .console-foot {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
   align-items: center;
-  gap: 24px;
-  padding: 10px 16px;
+  gap: 20px;
+  padding: 8px 16px;
   background: var(--c-panel);
   border-top: 1px solid var(--c-line);
+}
+.foot-run {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.foot-run .console-buttons {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.foot-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 .depth-readout {
   display: flex;
@@ -2281,6 +2288,344 @@ p {
   gap: 6px;
   min-width: 150px;
 }
+.console-end {
+  margin-left: auto;
+}
+.lamp-warning {
+  min-width: 0;
+}
+.lamp-warning.lamp-on {
+  color: var(--c-accent);
+}
+.lamp-warning.lamp-on::before {
+  background: var(--c-accent);
+  box-shadow: 0 0 8px var(--c-accent);
+}
+.scene-error {
+  position: absolute;
+  top: 52px;
+  left: 12px;
+  right: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--c-ink);
+  background: rgba(18, 21, 26, 0.92);
+  border: 1px solid var(--c-danger);
+  border-radius: 5px;
+}
+.console-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--c-panel);
+  border-right: 1px solid var(--c-line);
+}
+.event-log {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 12px 10px;
+}
+.event-log h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--c-ink-2);
+}
+.event-log ol {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.event-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 12px;
+  color: var(--c-ink);
+  border-bottom: 1px solid var(--c-line);
+}
+.event-row-time {
+  color: var(--c-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.event-row-open .event-row-time {
+  color: var(--c-accent);
+}
+.event-row-dropped,
+.ccommand-dropped {
+  color: var(--c-warn);
+}
+.event-row-none {
+  display: block;
+  color: var(--c-ink-3);
+  border: 0;
+}
+/* Needle gauges. */
+.gauge-row {
+  display: flex;
+  gap: 6px;
+}
+.gauge-dial {
+  width: 112px;
+  margin: 0;
+}
+.gauge-dial figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 18px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-ink-2);
+  white-space: nowrap;
+}
+.gauge-tag {
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--c-ink-2);
+  border: 1px solid var(--c-line);
+  border-radius: 3px;
+}
+.gauge-dial svg {
+  display: block;
+  width: 112px;
+  height: 86px;
+}
+.dial-track,
+.dial-band {
+  fill: none;
+  stroke-width: 6;
+}
+.dial-track {
+  stroke: var(--c-line);
+}
+.dial-normal {
+  stroke: var(--c-good);
+  opacity: 0.6;
+}
+.dial-low {
+  stroke: var(--c-warn);
+  opacity: 0.75;
+}
+.dial-limit {
+  stroke: var(--c-danger);
+}
+.dial-needle {
+  stroke: var(--c-ink);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+.dial-hub {
+  fill: var(--c-ink);
+}
+.dial-end {
+  font-size: 8px;
+  fill: var(--c-ink-3);
+}
+.gauge-dial {
+  position: relative;
+}
+.dial-number {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: center;
+  line-height: 1.05;
+  pointer-events: none;
+}
+.dial-value {
+  display: block;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--c-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.dial-unit {
+  display: block;
+  font-size: 10px;
+  color: var(--c-ink-2);
+}
+/* Commands, control mode and settings. */
+.ccommands,
+.cmode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cbtn-danger {
+  color: var(--c-danger);
+  border-color: var(--c-danger);
+}
+.cbtn-danger:disabled {
+  color: var(--c-ink-3);
+  border-color: var(--c-line);
+}
+.cduration {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--c-ink-2);
+}
+.cset-number,
+.cselect {
+  height: 26px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--c-ink);
+  background: var(--c-bg);
+  border: 1px solid var(--c-line);
+  border-radius: 4px;
+}
+.cset-number {
+  width: 72px;
+  font-variant-numeric: tabular-nums;
+}
+.cset-link {
+  padding: 0;
+  font: inherit;
+  color: var(--c-accent);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.cset-link:disabled {
+  color: var(--c-ink-3);
+  text-decoration: none;
+  cursor: default;
+}
+.cset-number[aria-invalid="true"] {
+  border-color: var(--c-danger);
+}
+.cmode .cset-number {
+  width: 132px;
+}
+.cmode-now {
+  font-size: 12px;
+  color: var(--c-ink-2);
+  white-space: nowrap;
+}
+.cset-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.cset {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.cset-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cset-name {
+  margin-right: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-ink-2);
+  white-space: nowrap;
+}
+.cset-unit {
+  font-size: 12px;
+  color: var(--c-ink-2);
+}
+.cset input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--c-accent);
+}
+.cset-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  height: 16px;
+  font-size: 11px;
+  color: var(--c-ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* Boxes of a fixed share, so that a planned value with other digits moves nothing. */
+.cset-foot > span {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.cset-foot > span:last-child {
+  text-align: right;
+}
+.ccommand-problem {
+  color: var(--c-danger);
+}
+.csettings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ccommand {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  height: 16px;
+  font-size: 11px;
+  color: var(--c-ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* A narrow screen (1366 wide): the hole map and the event list fold away. */
+@media (max-width: 1400px) {
+  .console-body {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 26%);
+  }
+  .console-side {
+    display: none;
+  }
+  .console-foot {
+    gap: 12px;
+    padding: 6px 10px;
+  }
+  .gauge-dial,
+  .gauge-dial svg {
+    width: 96px;
+  }
+  .gauge-dial svg {
+    height: 74px;
+  }
+  .gauge-row {
+    gap: 2px;
+  }
+  .depth-readout {
+    min-width: 0;
+  }
+  .console .foot-run .segment {
+    padding: 0 8px;
+  }
+}
+
 .depth-label {
   font-size: 12px;
   color: var(--c-ink-2);

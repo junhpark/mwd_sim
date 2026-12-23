@@ -8,7 +8,6 @@ import { ErrorBar } from "./components/ErrorBar";
 import { Placeholder } from "./components/Placeholder";
 import { Compare } from "./pages/Compare";
 import { Drill } from "./pages/Drill";
-import { Manual } from "./pages/Manual";
 import { Scenario } from "./pages/Scenario";
 import { Rigs } from "./pages/Rigs";
 import { Runs } from "./pages/Runs";
@@ -19,7 +18,7 @@ import { useSession } from "./state/session";
 import { S } from "./strings";
 
 // The analysis screens: the entry of the top band is lit on these paths.
-const ANALYSIS = ["/runs", "/scenario", "/compare", "/manual"];
+const ANALYSIS = ["/runs", "/scenario", "/compare"];
 
 class Boundary extends Component<{ children: ReactNode; resetKey: string }, { failed: string | null }> {
   state = { failed: null as string | null };
@@ -103,9 +102,6 @@ function AnalysisMenu() {
           <NavLink to="/compare" role="menuitem" className={item}>
             {S.nav.compare}
           </NavLink>
-          <NavLink to="/manual" role="menuitem" className={item}>
-            {S.nav.manual}
-          </NavLink>
         </div>
       )}
     </div>
@@ -178,8 +174,8 @@ export function App() {
             <Route path="/runs" element={<Runs />} />
             <Route path="/runs/:runId" element={<Viewer />} />
             <Route path="/scenario" element={<Scenario />} />
-            <Route path="/manual" element={<Manual />} />
-            <Route path="/manual/:sessionId" element={<Manual />} />
+            {/* The manual screen of Phase 4 is the drill screen now. */}
+            <Route path="/manual/*" element={<Navigate to="/" replace />} />
             <Route path="/compare" element={<Compare />} />
             <Route path="/compare/:compareId" element={<Compare />} />
             <Route path="*" element={<Placeholder title={S.common.notFound} text="" />} />

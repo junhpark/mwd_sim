@@ -5,8 +5,11 @@ import { poseOf, type Vec3 } from "../rig/pose";
 import { type Sample, SAMPLES } from "../rig/samples";
 import { isDark } from "../tracks/draw";
 import { arrive, type Motion, shownAt, START } from "./motion";
+import { dropNote, settingProblem } from "./Controls";
+import { angleOf, arcPath, bandOf, decimalsOf, pointAt, share, shownValue, SWEEP_DEG } from "./gauge";
 import { cutOf, holeStrip, onCut, sitePanels } from "./shape";
 import { CONSOLE_COLORS } from "./theme";
+import { warningsOf } from "./warning";
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -220,5 +223,81 @@ describe("the tracks on the console", () => {
     expect(isDark("#ffffff")).toBe(false);
     expect(isDark("#12151a")).toBe(true);
     expect(isDark("#c2c2c2")).toBe(false);
+  });
+});
+
+describe("a needle gauge", () => {
+  it("the needle sweeps the scale and stops at its ends", () => {
+    expect(angleOf(0, 0, 200)).toBe(-SWEEP_DEG);
+    expect(angleOf(100, 0, 200)).toBe(0);
+    expect(angleOf(200, 0, 200)).toBe(SWEEP_DEG);
+    expect(angleOf(-5, 0, 200)).toBe(-SWEEP_DEG);
+    expect(angleOf(999, 0, 200)).toBe(SWEEP_DEG);
+    expect(share(5, 3, 3)).toBe(0); // a scale without a length
+  });
+
+  it("straight up is above the hub; the arc runs clockwise", () => {
+    const [x, y] = pointAt(60, 54, 44, 0);
+    expect(x).toBeCloseTo(60, 9);
+    expect(y).toBeCloseTo(10, 9);
+    expect(pointAt(60, 54, 44, 90)[0]).toBeCloseTo(104, 9);
+    expect(arcPath(60, 54, 44, -120, 120)).toBe("M 21.89 76.00 A 44.00 44.00 0 1 1 98.11 76.00");
+    expect(arcPath(60, 54, 44, -120, 0)).toBe("M 21.89 76.00 A 44.00 44.00 0 0 1 60.00 10.00");
+  });
+
+  it("values are shown with the server's coefficients; a missing value stays missing", () => {
+    const bar = { factor: 1e-5, offset: 0 };
+    expect(shownValue(bar, 12_000_000)).toBeCloseTo(120, 9);
+    expect(shownValue(bar, null)).toBeNull();
+    expect(shownValue(bar, undefined)).toBeNull();
+    expect(shownValue(bar, Number.NaN)).toBeNull();
+    expect(decimalsOf(200)).toBe(0);
+    expect(decimalsOf(60)).toBe(1);
+    expect(decimalsOf(2)).toBe(2);
+  });
+
+  it("a value is in the band of the scale that holds it", () => {
+    const bands = [
+      { kind: "low", low: 0, high: 20 },
+      { kind: "normal", low: 20, high: 140 },
+      { kind: "limit", low: 140, high: 200 },
+    ];
+    expect(bandOf({ bands }, 10)).toBe("low");
+    expect(bandOf({ bands }, 86)).toBe("normal");
+    expect(bandOf({ bands }, 150)).toBe("limit");
+    expect(bandOf({ bands: [] }, 150)).toBe("normal");
+  });
+});
+
+describe("a setting", () => {
+  const feed = { name: "feed_pressure_bar", unit: "bar", low: 20, high: 140 };
+  it("a value outside the limits is not sent, and the limits are named", () => {
+    expect(settingProblem(feed, 86)).toBeNull();
+    expect(settingProblem(feed, 20)).toBeNull();
+    expect(settingProblem(feed, 141)).toContain("20~140 bar");
+    expect(settingProblem(feed, 5)).toContain("20~140 bar");
+    expect(settingProblem(feed, 0)).not.toBeNull();
+    expect(settingProblem({ ...feed, high: null }, 5)).toContain("20 bar 이상");
+    expect(settingProblem({ ...feed, high: null }, 5000)).toBeNull();
+  });
+
+  it("the note of a command that was not taken is put in the words of the screen", () => {
+    expect(dropNote("not taken in state DRILL")).toBe("지금 상태: 천공 중");
+    expect(dropNote("the hole has ended")).toBe("공이 끝났습니다");
+    expect(dropNote("something else")).toBe("something else");
+  });
+});
+
+describe("the warning lamp", () => {
+  const rules = { warning_states: ["LIMIT", "ANTI_JAM", "FAULT"], warning_events: ["logger_gap", "depth_jump"] };
+  it("is lit by the states and the open events that the server names", () => {
+    expect(warningsOf(rules, "DRILL", [])).toEqual([]);
+    expect(warningsOf(rules, "LIMIT", [])).toEqual(["LIMIT"]);
+    expect(warningsOf(rules, "DRILL", [{ type: "flush_only" }])).toEqual([]);
+    expect(warningsOf(rules, "ANTI_JAM", [{ type: "logger_gap" }, { type: "logger_gap" }, { type: "depth_jump" }])).toEqual([
+      "ANTI_JAM",
+      "logger_gap",
+      "depth_jump",
+    ]);
   });
 });

@@ -128,13 +128,14 @@ test("the comparison keeps its frames still", async ({ page }) => {
   expect(await unsteadySizes(page, SOME_SIZES)).toEqual([]);
 });
 
-test("the manual screen keeps its frames still before a session and in one", async ({ page }) => {
-  await page.goto("/manual");
-  await page.getByTestId("manual-preset").selectOption("small_time");
-  expect(await unsteadySizes(page, SOME_SIZES.slice(0, 6))).toEqual([]);
+test("the drill screen keeps its sizes while a session waits", async ({ page }) => {
+  const preset = await (await page.request.get("/api/presets/small_time")).json();
+  const made = await page.request.post("/api/sessions", { data: { yaml: preset.yaml, truth: false } });
+  const { session_id: id } = await made.json();
   // An open session that has not been started: nothing moves by itself.
-  await page.getByTestId("manual-open").click();
-  await expect(page.getByTestId("manual")).toHaveAttribute("data-running", "0");
-  await expect(page.getByTestId("manual-hole")).toHaveText("H001");
+  await page.goto(`/drill/${id}`);
+  await expect(page.getByTestId("drill")).toHaveAttribute("data-running", "false");
+  await expect(page.getByTestId("gauges").locator("figure").first()).toBeVisible();
   expect(await unsteadySizes(page, SOME_SIZES)).toEqual([]);
+  await endDrill(page);
 });

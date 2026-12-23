@@ -39,8 +39,7 @@ describe("the words of the screens", () => {
     "%s speaks the language of the site",
     (section) => {
       const found = texts(S[section]).filter((text) => INNER.some((word) => text.includes(word)));
-      // The old screen of manual control stays in the menu until the drill screen has taken it over.
-      expect(found.filter((text) => text !== S.nav.manual)).toEqual([]);
+      expect(found).toEqual([]);
     },
   );
 

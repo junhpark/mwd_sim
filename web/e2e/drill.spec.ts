@@ -76,7 +76,8 @@ test("the rig drills: the head and the depth go on, a rod is added, the next hol
   await expect(page.getByTestId("drill-rods")).toHaveText("로드 2개");
   expect(await number(page, "data-head-travel")).toBeLessThan(0.6); // a new rod starts at the rear
 
-  // The cameras.
+  // The cameras. (At the pace of the rig meanwhile: the hole must not end under them.)
+  await page.getByTestId("drill-speed-1").click();
   await page.getByTestId("camera-seat").click();
   await expect(scene(page)).toHaveAttribute("data-camera", "seat");
   await expect.poll(() => drawn(page)).toBeGreaterThan(0.12);
@@ -94,6 +95,7 @@ test("the rig drills: the head and the depth go on, a rod is added, the next hol
   // The hole is drilled to its end; the next one starts by itself.
   await page.getByTestId("drill-speed-max").click();
   await expect(page.getByTestId("hole-over")).toContainText("H001 끝 · 계획 깊이 도달", { timeout: 60_000 });
+  await page.getByTestId("drill-speed-1").click(); // the next hole is not to run away from the checks
   await expect(scene(page)).toHaveAttribute("data-state", "END");
   await expect(scene(page)).toHaveAttribute("data-rods", "1"); // the rods are out
   expect(await depth()).toBeCloseTo(6, 1);

@@ -4,7 +4,10 @@ test("the list of records shows the runs of the workspace and opens the viewer",
   await page.goto("/runs");
   await expect(page.getByRole("heading", { name: "천공 기록" })).toBeVisible();
   const table = page.getByTestId("runs-table");
-  await expect(table.locator("tbody tr")).toHaveCount(5);
+  // The runs that the server of the tests made (other tests may have left records).
+  for (const name of ["bench_rotary_time", "drift_percussive_time", "bench_rotary", "imported", "imported_time"]) {
+    await expect(page.getByTestId(`run-${name}`)).toBeVisible();
+  }
 
   const time = page.getByTestId("run-bench_rotary_time");
   await expect(time).toContainText("시뮬레이션");

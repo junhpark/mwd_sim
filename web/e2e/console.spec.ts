@@ -200,12 +200,15 @@ test("a control mode with its target, a command that is not taken, and coming ba
   await page.getByTestId("auto-next").uncheck();
   await page.getByTestId("drill-speed-max").click();
   await expect(page.getByTestId("hole-over")).toContainText("H001 끝 · 계획 깊이 도달", { timeout: 30_000 });
+  // (Not at the highest speed: the last hole must not be over before the pause.)
+  await page.getByTestId("drill-speed-20").click();
   await page.getByTestId("drill-next").click();
   await expect(page.getByTestId("drill-hole")).toHaveText("공 2/2 (H002)");
   const rows = async () => Number(await page.getByTestId("live-log").getAttribute("data-rows"));
   await expect.poll(rows).toBeGreaterThan(2);
   await page.getByTestId("drill-pause").click();
   await expect(drill(page)).toHaveAttribute("data-running", "false");
+  await expect(drill(page)).toHaveAttribute("data-hole-open", "true");
 
   // The screen comes back to the same session after a reload; the hole waits meanwhile.
   await page.reload();

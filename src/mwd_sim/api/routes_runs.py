@@ -15,8 +15,9 @@ from fastapi.responses import PlainTextResponse, Response
 from mwd_sim.api import schemas
 from mwd_sim.api.common import fast_json, workspace
 from mwd_sim.api.errors import ApiError
-from mwd_sim.report import kpi, view
+from mwd_sim.report import console, kpi, site, view
 from mwd_sim.store import Workspace
+from mwd_sim.validation import check_scenario
 
 router = APIRouter(tags=["runs"], responses=schemas.ERRORS)
 Store = Annotated[Workspace, Depends(workspace)]
@@ -137,6 +138,22 @@ def run_geology_field(run_id: str, field: str, ws: Store, truth: Truth = False) 
     return Response(
         view.geology_field(ws.read(run_id), field), media_type="application/octet-stream"
     )
+
+
+@router.get("/runs/{run_id}/site", response_model=schemas.RunSite)
+def run_site(run_id: str, ws: Store) -> Response:
+    """The site and the rig of a run as its scenario gives them, and the gauges of
+    its time log. All empty for a run without a scenario (an imported log)."""
+    empty: dict[str, Any] = {"site": None, "rig": None, "gauges": []}
+    text = ws.scenario_text(run_id)
+    check = check_scenario(text) if text else None
+    if check is None or check.cfg is None or check.rigs is None:
+        return fast_json(empty | console.console(None, []))
+    run = ws.read(run_id)
+    sample = run.log.get("sample")
+    channels = [] if sample is None else [str(column) for column in sample.columns]
+    rig = check.rigs[0]
+    return fast_json(site.describe(check.cfg) | console.console(rig, channels))
 
 
 @router.get("/runs/{run_id}/kpi", response_model=schemas.Kpi)

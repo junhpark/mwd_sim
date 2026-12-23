@@ -1,0 +1,63 @@
+# 갱내 장공, 탑해머 장공기(DL421, 102 mm) 한 대가 갱도에서 위로 부채꼴 공 5개를 뚫는다. 시간 영역 엔진.
+# 공마다 1.8 m 로드를 여러 번 잇는다. 기운 광체를 지나므로 암종이 바뀌는 깊이가 공마다 다르다.
+# 스키마 2판, kit_v1 모형. 지질과 운전 조건은 모두 가상값이다.
+schema_version: 2
+name: fan_longhole_time
+seeds: {geology: 31, operation: 32, sensor: 33}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [18, 8, 12.5]
+    cell_m: [0.1, 0.5, 0.1]
+  units:
+    hangingwall: {class: medium, ucs_mean_mpa: 100, ucs_cv: 0.15, abrasivity: 0.4, fracture_index: 0.08}
+    ore:         {class: hard,   ucs_mean_mpa: 150, ucs_cv: 0.12, abrasivity: 0.7, fracture_index: 0.03}
+    footwall:    {class: medium, ucs_mean_mpa: 70,  ucs_cv: 0.20, abrasivity: 0.3, fracture_index: 0.10}
+  layering:
+    ref_point_m: [9, 4]         # 갱도 위
+    dip_deg: 12
+    dip_dir_deg: 90             # 광체가 동쪽으로 낮아진다
+    undulation_m: 0.1
+    undulation_corr_len_m: 6
+    sequence:                   # 위에서 아래로
+      - {unit: hangingwall, thickness_m: 4.6}
+      - {unit: ore, thickness_m: 3.0}
+      - {unit: footwall}
+  ucs_field:
+    corr_len_m: [4, 4, 2]
+
+equipment:
+  - config_id: L1-B1
+    rig_id: L1
+    boom_id: B1
+    operator_id: OP1
+    profile: DL421_HL1560ST_ST68
+    method: TH
+    tool: {bit_d_mm: 102}
+    control: {percussion_pressure_bar: 185, feed_pressure_bar: 70, rpm: 80}
+    string: {rod_length_m: 1.8}         # 로드 길이(가상값)
+    logger: {log_mode: time+depth}
+
+pattern:
+  type: fan
+  collar_m: [9.0, 4.0, 4.0]      # 갱도 천장의 한 점. 여기서 위로 뚫는다
+  plane_az_deg: 90               # 동서 연직면. 갱도는 남북으로 뻗는다
+  angles_deg: [125, 152, 180, -152, -125]   # 아래에서 잰 각. 180 = 바로 위
+  lengths_m: [6.0, 7.0, 7.5, 7.0, 6.0]
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: true}
+  collar: {enabled: true, length_m: 0.3}
+  bit_wear: {enabled: true, bit_life_m: 200}
+  rod_change: {enabled: true, time_s: 40}
+  sensor_noise: {enabled: true, noise_cv: 0.03, p_dropout: 0.002, p_spike: 0.001}
+
+logging: {depth_interval_m: 0.02}
+
+output:
+  plots: true

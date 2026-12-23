@@ -1,0 +1,37 @@
+# 현장 선택 화면의 카드(docs/PHASE5.md 설계 2). 카드에 보일 글만 여기에 둔다.
+# 물리 설정은 시나리오 파일에 있다. 글은 시나리오가 실제로 만드는 것과 맞아야 한다
+# (tests/test_catalog.py가 확인한다). 현장은 모두 가상이다.
+sites:
+  - id: bench_rotary
+    scenario: bench_rotary_time.yaml
+    title: 노천 벤치 · 회전식
+    summary: 15 m 수직공 2개. 연암, 중간암, 경암을 차례로 지나고 첫 공은 가운데에서 공동을 만난다.
+    watch:                      # 시연에서 볼 것
+      - 암종이 바뀌는 깊이에서 관입률이 달라진다
+      - 첫 공의 공동에서 피드압과 회전압이 빠진다
+      - 10 m에서 파이프를 한 번 잇는다
+    speed: 20                   # 처음 배속
+  - id: drift_percussive
+    scenario: drift_percussive_time.yaml
+    title: 갱내 막장 · 탑해머
+    summary: 4 m 수평공 6개. 좁은 파쇄대를 지나고, 기운 층 경계에서 경암이 중간암으로 바뀐다.
+    watch:
+      - 1.5 m 근처의 파쇄대에서 관입률이 잠깐 오른다
+      - 층이 기울어 있어 암종이 바뀌는 깊이가 윗줄과 아랫줄에서 다르다
+    speed: 5
+  - id: bench_dth
+    scenario: bench_dth_time.yaml
+    title: 노천 벤치 · DTH
+    summary: 8 m 수직공 3개. 풍화대 아래의 석회암을 뚫고 6 m에서 파이프를 한 번 잇는다. 둘째 공은 도중에 압축기 유량이 줄어든다.
+    watch:
+      - 풍화대를 벗어나면 관입률이 떨어진다
+      - 둘째 공의 4 m부터 공기압과 관입률이 함께 떨어진다
+    speed: 20
+  - id: fan_longhole
+    scenario: fan_longhole_time.yaml
+    title: 갱내 장공 · 부채꼴
+    summary: 갱도에서 위로 부채꼴 공 5개(6~7.5 m). 기운 광체를 지나고 공마다 1.8 m 로드를 서너 번 잇는다.
+    watch:
+      - 로드를 이을 때마다 헤드가 물러났다가 돌아온다
+      - 광체가 기울어 있어 암종이 바뀌는 깊이가 공마다 다르다
+    speed: 20

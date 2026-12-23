@@ -465,6 +465,135 @@ class SessionInfo(_Model):
     name: str
     truth: bool
     holes: int
+    title: str | None = None  # of the site card that the session was made from
+
+
+# ---------------------------------------------------------------- sites (Phase 5)
+
+
+class CardValues(_Model):
+    """What a scenario says of itself on a site card."""
+
+    name: str
+    site_kind: str  # bench, drift, fan
+    rig_kind: str  # surface, jumbo, longhole
+    method: str  # ROTARY, TH, DTH
+    holes: int
+    hole_length_m: list[float]  # shortest, longest
+
+
+class SiteCard(_Model):
+    id: str
+    scenario: str
+    title: str
+    summary: str
+    watch: list[str]
+    speed: float
+    problem: str | None = None  # why the card cannot be drilled
+    values: CardValues | None = None
+
+
+class WorkspaceSite(_Model):
+    """A scenario of the workspace that a session can drill."""
+
+    name: str
+    note: str
+    values: CardValues
+
+
+class Sites(_Model):
+    sites: list[SiteCard]
+    scenarios: list[WorkspaceSite]
+
+
+class Plane(_Model):
+    point_m: list[float]
+    normal: list[float]
+
+
+class SiteBounds(_Model):
+    origin_m: list[float]
+    size_m: list[float]
+
+
+class SiteGeometry(_Model):
+    """A bench (``top_z_m``, ``floor_z_m``, ``face``) or an opening (``axis`` to
+    ``length_m``; a drift ends at ``face``, a fan starts at ``pivot_m``)."""
+
+    floor_z_m: float
+    top_z_m: float | None = None
+    face: Plane | None = None
+    axis: list[float] | None = None
+    across: list[float] | None = None
+    centre_m: list[float] | None = None
+    width_m: float | None = None
+    roof_z_m: float | None = None
+    length_m: float | None = None
+    pivot_m: list[float] | None = None
+
+
+class SiteHole(_Model):
+    hole_id: str
+    index: int
+    collar_m: list[float]
+    direction: list[float]
+    length_m: float
+    theta_deg: float
+    az_deg: float
+
+
+class Site(_Model):
+    kind: str  # bench, drift, fan
+    bounds: SiteBounds
+    geometry: SiteGeometry
+    holes: list[SiteHole]
+
+
+class RigDisplay(_Model):
+    """Drawing sizes; not specifications."""
+
+    feed_length_m: float
+    body_m: list[float]
+    boom_length_m: float
+
+
+class Rig(_Model):
+    kind: str  # surface, jumbo, longhole
+    method: str
+    config_id: str
+    rod_length_m: float | None = None  # None: the hole is drilled in one pass
+    first_rod_length_m: float | None = None
+    bit_diameter_m: float
+    display: RigDisplay
+
+
+class GaugeBand(_Model):
+    kind: str  # low, normal, limit
+    low: float
+    high: float
+
+
+class Gauge(_Model):
+    """A gauge of the console: shown = stored * factor + offset, in ``unit``."""
+
+    channel: str
+    label: str
+    unit: str
+    factor: float
+    offset: float
+    kind: str  # measured, derived
+    setting: str | None = None  # the operator's setting that it belongs to
+    min: float
+    max: float
+    bands: list[GaugeBand]
+
+
+class RunSite(_Model):
+    site: Site | None = None
+    rig: Rig | None = None
+    gauges: list[Gauge]
+    warning_states: list[str]
+    warning_events: list[str]
 
 
 class SessionDone(_Model):

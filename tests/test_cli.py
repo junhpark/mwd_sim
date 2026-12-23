@@ -121,9 +121,12 @@ def test_presets_lists_example_scenarios(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "bench_rotary" in result.output and "drift_percussive" in result.output
     explicit = runner.invoke(app, ["presets", "--dir", str(SCENARIO_DIR)])
-    # Two examples for each engine (the time-domain ones came with docs/PHASE3.md).
-    assert explicit.output.count("\n") == 4
+    # Two examples for each engine (the time-domain ones came with docs/PHASE3.md) and
+    # the two sites of docs/PHASE5.md. The catalog of the site cards is not a scenario.
+    assert explicit.output.count("\n") == 6
     assert "bench_rotary_time" in explicit.output and "drift_percussive_time" in explicit.output
+    assert "bench_dth_time" in explicit.output and "fan_longhole_time" in explicit.output
+    assert "catalog" not in explicit.output
     empty = runner.invoke(app, ["presets", "--dir", str(tmp_path)])
     assert empty.exit_code == 1
 

@@ -199,6 +199,7 @@ def _strings(value: Any) -> set[str]:
         "/holes/H001/prediction",
         "/paths?channel=rop_m_s",
         "/kpi",
+        "/site",
     ],
 )
 def test_without_truth_no_truth_column_goes_out(client: TestClient, path: str) -> None:
@@ -361,3 +362,28 @@ def test_the_openapi_document_does_not_depend_on_the_python_version() -> None:
     text = json.dumps(document())
     for phrase in ("Unprocessable", HTTPStatus(422).phrase, HTTPStatus(404).phrase):
         assert phrase not in text
+
+
+def test_the_site_of_a_run(client: TestClient) -> None:
+    """The site and the rig as the scenario of the run gives them, and the gauges of
+    its time log (docs/PHASE5.md, design 6)."""
+    data = get(client, BASE + "/site")
+    assert (data["site"]["kind"], data["rig"]["kind"], data["rig"]["method"]) == (
+        "drift",
+        "jumbo",
+        "TH",
+    )
+    assert len(data["site"]["holes"]) == 6
+    assert [gauge["channel"] for gauge in data["gauges"]][-1] == "p_perc"
+    assert data["warning_states"] == ["LIMIT", "ANTI_JAM", "FAULT"]
+    bench = get(client, "/api/runs/bench_rotary_time/site")
+    assert (bench["site"]["kind"], bench["rig"]["kind"]) == ("bench", "surface")
+    assert [gauge["channel"] for gauge in bench["gauges"]][-1] == "air_p"
+    # A run without a time log has no gauges; its site is that of its scenario.
+    static = get(client, "/api/runs/bench_rotary/site")
+    assert static["site"]["kind"] == "bench" and len(static["site"]["holes"]) == 96
+    assert static["gauges"] == []
+    # An imported log has no scenario: nothing to draw, and that is not an error.
+    imported = get(client, "/api/runs/imported/site")
+    assert (imported["site"], imported["rig"], imported["gauges"]) == (None, None, [])
+    assert client.get("/api/runs/nothing/site").status_code == 404

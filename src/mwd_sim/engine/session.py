@@ -109,6 +109,11 @@ class ManualSession:
         return self._assembly.rigs[0]
 
     @property
+    def grid(self) -> Any:
+        """The rock grid of the run. Truth: not for the controller or the logger."""
+        return self._assembly.grid
+
+    @property
     def holes(self) -> list[Hole]:
         """All holes of the scenario in drilling order."""
         return self._assembly.order

@@ -130,8 +130,11 @@ jobs:
                       time.sleep(2)
               names = sorted(run["name"] for run in runs)
               print(names)
-              expected = ["bench_rotary", "bench_rotary_time", "drift_percussive"]
-              assert names == [*expected, "drift_percussive_time"], names
+              expected = ["bench_dth_time", "bench_rotary", "bench_rotary_time"]
+              expected += ["drift_percussive", "drift_percussive_time", "fan_longhole_time"]
+              assert names == expected, names
+              sites = json.load(urllib.request.urlopen(base + "/api/sites"))["sites"]
+              assert len(sites) == 4 and not any(site["problem"] for site in sites), sites
               page = urllib.request.urlopen(base + "/").read().decode("utf-8")
               assert '<div id="root">' in page
           finally:
@@ -145,9 +148,9 @@ jobs:
         run: docker compose build
       - name: Start it
         run: docker compose up -d
-      - name: The screen and the four example runs are served
+      - name: The screen, the example runs and the site cards are served
         run: |
-          for i in $(seq 1 60); do
+          for i in $(seq 1 120); do
             if curl -fsS http://127.0.0.1:8000/api/runs -o runs.json; then break; fi
             sleep 2
           done
@@ -156,9 +159,11 @@ jobs:
           runs = json.load(open("runs.json"))["runs"]
           names = sorted(run["name"] for run in runs)
           print(names)
-          expected = ["bench_rotary", "bench_rotary_time", "drift_percussive", "drift_percussive_time"]
+          expected = ["bench_dth_time", "bench_rotary", "bench_rotary_time"]
+          expected += ["drift_percussive", "drift_percussive_time", "fan_longhole_time"]
           assert names == expected, names
           PY
+          curl -fsS http://127.0.0.1:8000/api/sites | grep -q '"id":"fan_longhole"'
           curl -fsS http://127.0.0.1:8000/ | grep -q '<div id="root">'
       - name: Logs
         if: always()

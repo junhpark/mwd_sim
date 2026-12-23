@@ -1,0 +1,68 @@
+# 노천 벤치, DTH 천공기(DI650i, 165 mm 해머) 한 대가 8 m 수직공 3개를 뚫는다. 시간 영역 엔진.
+# 6 m에서 파이프를 한 번 잇는다. 풍화대 아래의 석회암을 지나고, 둘째 공은 도중에 압축기 유량이 줄어든다.
+# 스키마 2판, kit_v1 모형. 지질과 운전 조건은 모두 가상값이다.
+schema_version: 2
+name: bench_dth_time
+seeds: {geology: 21, operation: 22, sensor: 23}
+
+geology:
+  grid:
+    origin_m: [0, 0, 0]
+    size_m: [16, 12, 9]         # 벤치 상면 고도 9 m
+    cell_m: [1.0, 1.0, 0.25]
+  units:
+    weathered: {class: soft,   ucs_mean_mpa: 30, ucs_cv: 0.25, abrasivity: 0.2, fracture_index: 0.20}
+    limestone: {class: medium, ucs_mean_mpa: 42, ucs_cv: 0.15, abrasivity: 0.3, fracture_index: 0.05}
+  layering:
+    ref_point_m: [8, 6]
+    dip_deg: 6
+    dip_dir_deg: 90             # 동쪽으로 낮아진다: 동쪽 공일수록 풍화대가 두껍다
+    undulation_m: 0.3
+    undulation_corr_len_m: 12
+    sequence:                   # 위에서 아래로
+      - {unit: weathered, thickness_m: 2.5}
+      - {unit: limestone}
+  ucs_field:
+    corr_len_m: [10, 10, 2]
+
+equipment:
+  - config_id: D1-A
+    rig_id: D1
+    operator_id: OP1
+    profile: DI650i_T3_MRH6
+    method: DTH
+    tool: {id: ROK_600A, bit_d_mm: 165}
+    control: {percussion_pressure_bar: 24, feed_pressure_bar: 60, rpm: 40}
+    limits: {torque_max_nm: 5000}       # 현장 설정 상한(가상값)
+    string: {rod_length_m: 6.0}         # 파이프 길이 6 m(제원). 6 m에서 한 번 잇는다
+    logger: {log_mode: time+depth}
+
+pattern:
+  type: bench_grid
+  first_collar_m: [4.0, 6.0, 9.0]
+  rows: 1
+  cols: 3
+  burden_m: 4.0
+  spacing_m: 4.0
+  hole_length_m: 8.0
+  theta_deg: 0
+  az_deg: 0
+
+engine: {kind: time_domain, dz_m: 0.01}
+
+interaction: {model: kit_v1}
+
+effects:
+  control_variation: {enabled: true}
+  collar: {enabled: true, length_m: 0.5}
+  bit_wear: {enabled: true, bit_life_m: 600}
+  rod_change: {enabled: true, time_s: 60}
+  sensor_noise: {enabled: true, noise_cv: 0.03, p_dropout: 0.002, p_spike: 0.001}
+  injections:
+    # 둘째 공의 4 m부터 압축기 유량이 줄어든다(가상값).
+    - {type: supply_drop, hole_id: H002, from_md_m: 4.0, to_md_m: 8.0, factor: 0.8}
+
+logging: {depth_interval_m: 0.05}
+
+output:
+  plots: true

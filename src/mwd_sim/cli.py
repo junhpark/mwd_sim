@@ -233,7 +233,9 @@ def presets(
     found = _scenario_dir(directory)
     if found is None:
         raise _fail("no scenarios directory found; pass one with --dir")
-    files = sorted(found.glob("*.yaml"))
+    from mwd_sim.catalog import scenario_files
+
+    files = scenario_files(found)
     if not files:
         raise _fail(f"no scenario files in {found}")
     for path in files:
@@ -245,10 +247,11 @@ def presets(
 def _run_examples(store: Workspace, preset_dir: Path) -> None:
     """Run every preset scenario that has no run of its name in the workspace yet."""
     from mwd_sim.api.common import write_new_run
+    from mwd_sim.catalog import scenario_files
     from mwd_sim.engine import run_scenario
 
     have = {info.name for info in store.list_runs()}
-    for path in sorted(preset_dir.glob("*.yaml")):
+    for path in scenario_files(preset_dir):
         cfg = _load(path)
         if cfg.name in have:
             continue

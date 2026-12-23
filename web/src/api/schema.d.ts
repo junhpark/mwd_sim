@@ -467,6 +467,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Run Site
+         * @description The site and the rig of a run as its scenario gives them, and the gauges of
+         *     its time log. All empty for a run without a scenario (an imported log).
+         */
+        get: operations["run_site_api_runs__run_id__site_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/scenarios/geology-preview": {
         parameters: {
             query?: never;
@@ -546,7 +567,8 @@ export interface paths {
         /**
          * Create Session
          * @description Open a session of manual control for a scenario (time-domain engine, one
-         *     equipment configuration). Drive it over ``WS /api/sessions/{session_id}/ws``.
+         *     equipment configuration): the scenario of a site card (``site``) or a scenario
+         *     text (``yaml``). Drive it over ``WS /api/sessions/{session_id}/ws``.
          */
         post: operations["create_session_api_sessions_post"];
         delete?: never;
@@ -570,6 +592,68 @@ export interface paths {
          *     workspace with ``kind: manual`` and its ``scenario.yaml`` plays the session back.
          */
         post: operations["finish_session_api_sessions__session_id__finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/geology": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Session Geology
+         * @description The rock grid of a session. Only while its rock view is on (message ``truth``).
+         */
+        get: operations["session_geology_api_sessions__session_id__geology_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/geology/{field}.bin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Session Geology Field
+         * @description One field of the rock grid of a session as raw bytes, as
+         *     ``/runs/{run_id}/geology/{field}.bin`` gives it. Only while rock view is on.
+         */
+        get: operations["session_geology_field_api_sessions__session_id__geology__field__bin_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sites
+         * @description The site cards, each with what its scenario says (method, kind of rig and of
+         *     site, holes), and the scenarios of the workspace that a session can drill.
+         */
+        get: operations["sites_api_sites_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -609,6 +693,24 @@ export interface components {
             torque?: boolean | null;
             /** Wob */
             wob?: boolean | null;
+        };
+        /**
+         * CardValues
+         * @description What a scenario says of itself on a site card.
+         */
+        CardValues: {
+            /** Hole Length M */
+            hole_length_m: number[];
+            /** Holes */
+            holes: number;
+            /** Method */
+            method: string;
+            /** Name */
+            name: string;
+            /** Rig Kind */
+            rig_kind: string;
+            /** Site Kind */
+            site_kind: string;
         };
         /** Channel */
         Channel: {
@@ -883,6 +985,41 @@ export interface components {
             /** Type */
             type?: string | null;
         };
+        /**
+         * Gauge
+         * @description A gauge of the console: shown = stored * factor + offset, in ``unit``.
+         */
+        Gauge: {
+            /** Bands */
+            bands: components["schemas"]["GaugeBand"][];
+            /** Channel */
+            channel: string;
+            /** Factor */
+            factor: number;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Max */
+            max: number;
+            /** Min */
+            min: number;
+            /** Offset */
+            offset: number;
+            /** Setting */
+            setting?: string | null;
+            /** Unit */
+            unit: string;
+        };
+        /** GaugeBand */
+        GaugeBand: {
+            /** High */
+            high: number;
+            /** Kind */
+            kind: string;
+            /** Low */
+            low: number;
+        };
         /** Geology */
         Geology: {
             /** Byte Order */
@@ -1150,6 +1287,13 @@ export interface components {
             range?: number[] | null;
             unit?: components["schemas"]["DisplayUnit"] | null;
         };
+        /** Plane */
+        Plane: {
+            /** Normal */
+            normal: number[];
+            /** Point M */
+            point_m: number[];
+        };
         /** Preset */
         Preset: {
             /** Errors */
@@ -1222,6 +1366,34 @@ export interface components {
             /** Set By */
             set_by: string;
         };
+        /** Rig */
+        Rig: {
+            /** Bit Diameter M */
+            bit_diameter_m: number;
+            /** Config Id */
+            config_id: string;
+            display: components["schemas"]["RigDisplay"];
+            /** First Rod Length M */
+            first_rod_length_m?: number | null;
+            /** Kind */
+            kind: string;
+            /** Method */
+            method: string;
+            /** Rod Length M */
+            rod_length_m?: number | null;
+        };
+        /**
+         * RigDisplay
+         * @description Drawing sizes; not specifications.
+         */
+        RigDisplay: {
+            /** Body M */
+            body_m: number[];
+            /** Boom Length M */
+            boom_length_m: number;
+            /** Feed Length M */
+            feed_length_m: number;
+        };
         /** RunBody */
         RunBody: {
             /** Name */
@@ -1257,6 +1429,17 @@ export interface components {
         RunList: {
             /** Runs */
             runs: components["schemas"]["RunInfo"][];
+        };
+        /** RunSite */
+        RunSite: {
+            /** Gauges */
+            gauges: components["schemas"]["Gauge"][];
+            rig?: components["schemas"]["Rig"] | null;
+            site?: components["schemas"]["Site"] | null;
+            /** Warning Events */
+            warning_events: string[];
+            /** Warning States */
+            warning_states: string[];
         };
         /** RunSummary */
         RunSummary: {
@@ -1360,6 +1543,11 @@ export interface components {
             /** Name */
             name?: string | null;
             /**
+             * Site
+             * @description Id of a site card, in place of yaml
+             */
+            site?: string | null;
+            /**
              * Truth
              * @default false
              */
@@ -1368,7 +1556,7 @@ export interface components {
              * Yaml
              * @description Scenario as YAML
              */
-            yaml: string;
+            yaml?: string | null;
         };
         /** SessionDone */
         SessionDone: {
@@ -1383,6 +1571,8 @@ export interface components {
             name: string;
             /** Session Id */
             session_id: string;
+            /** Title */
+            title?: string | null;
             /** Truth */
             truth: boolean;
         };
@@ -1403,6 +1593,90 @@ export interface components {
             low_source?: string | null;
             /** Unit */
             unit: string;
+        };
+        /** Site */
+        Site: {
+            bounds: components["schemas"]["SiteBounds"];
+            geometry: components["schemas"]["SiteGeometry"];
+            /** Holes */
+            holes: components["schemas"]["SiteHole"][];
+            /** Kind */
+            kind: string;
+        };
+        /** SiteBounds */
+        SiteBounds: {
+            /** Origin M */
+            origin_m: number[];
+            /** Size M */
+            size_m: number[];
+        };
+        /** SiteCard */
+        SiteCard: {
+            /** Id */
+            id: string;
+            /** Problem */
+            problem?: string | null;
+            /** Scenario */
+            scenario: string;
+            /** Speed */
+            speed: number;
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            values?: components["schemas"]["CardValues"] | null;
+            /** Watch */
+            watch: string[];
+        };
+        /**
+         * SiteGeometry
+         * @description A bench (``top_z_m``, ``floor_z_m``, ``face``) or an opening (``axis`` to
+         *     ``length_m``; a drift ends at ``face``, a fan starts at ``pivot_m``).
+         */
+        SiteGeometry: {
+            /** Across */
+            across?: number[] | null;
+            /** Axis */
+            axis?: number[] | null;
+            /** Centre M */
+            centre_m?: number[] | null;
+            face?: components["schemas"]["Plane"] | null;
+            /** Floor Z M */
+            floor_z_m: number;
+            /** Length M */
+            length_m?: number | null;
+            /** Pivot M */
+            pivot_m?: number[] | null;
+            /** Roof Z M */
+            roof_z_m?: number | null;
+            /** Top Z M */
+            top_z_m?: number | null;
+            /** Width M */
+            width_m?: number | null;
+        };
+        /** SiteHole */
+        SiteHole: {
+            /** Az Deg */
+            az_deg: number;
+            /** Collar M */
+            collar_m: number[];
+            /** Direction */
+            direction: number[];
+            /** Hole Id */
+            hole_id: string;
+            /** Index */
+            index: number;
+            /** Length M */
+            length_m: number;
+            /** Theta Deg */
+            theta_deg: number;
+        };
+        /** Sites */
+        Sites: {
+            /** Scenarios */
+            scenarios: components["schemas"]["WorkspaceSite"][];
+            /** Sites */
+            sites: components["schemas"]["SiteCard"][];
         };
         /** State */
         State: {
@@ -1516,6 +1790,17 @@ export interface components {
             };
             /** Name */
             name: string;
+        };
+        /**
+         * WorkspaceSite
+         * @description A scenario of the workspace that a session can drill.
+         */
+        WorkspaceSite: {
+            /** Name */
+            name: string;
+            /** Note */
+            note: string;
+            values: components["schemas"]["CardValues"];
         };
     };
     responses: never;
@@ -3481,6 +3766,82 @@ export interface operations {
             };
         };
     };
+    run_site_api_runs__run_id__site_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSite"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     geology_preview_api_scenarios_geology_preview_post: {
         parameters: {
             query?: never;
@@ -3810,6 +4171,233 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionDone"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    session_geology_api_sessions__session_id__geology_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Geology"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    session_geology_field_api_sessions__session_id__geology__field__bin_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                field: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sites_api_sites_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sites"];
                 };
             };
             /** @description Bad request */

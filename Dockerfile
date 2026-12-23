@@ -30,6 +30,6 @@ USER mwd
 VOLUME /workspace
 EXPOSE 8000
 # 0.0.0.0 inside the container; docker-compose.yml publishes the port to this
-# computer only. --examples runs the four example scenarios on the first start.
+# computer only. --examples runs the example scenarios on the first start.
 CMD ["mwd-sim", "serve", "--workspace", "/workspace", "--host", "0.0.0.0", "--port", "8000", \
      "--scenarios", "/app/scenarios", "--static", "/app/web/dist", "--examples"]

@@ -28,6 +28,7 @@ from typing import Any
 
 import yaml
 
+from mwd_sim.catalog import scenario_files
 from mwd_sim.contract.reader import RunData, read_run
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -276,7 +277,7 @@ class Workspace:
         for directory, source in sources:
             if not directory.is_dir():
                 continue
-            for path in sorted(directory.glob("*.yaml")):
+            for path in scenario_files(directory):
                 if path.stem in seen:
                     continue
                 seen.add(path.stem)

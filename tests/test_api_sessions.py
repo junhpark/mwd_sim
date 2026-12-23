@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import time
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from mwd_sim.api import create_app
 from mwd_sim.api.live import TICK_S, LiveSession
+from mwd_sim.catalog import load_catalog
 from mwd_sim.config import Scenario
 from mwd_sim.engine import run_scenario
 from mwd_sim.store import Workspace
@@ -75,7 +77,7 @@ def test_a_session_is_driven_over_the_websocket_and_its_run_plays_back(
             "percussion_pressure_bar",
         ]
         assert all(s["high"] > s["low"] >= 0 for s in hello["settings"])
-        assert hello["speeds"] == [1, 5, 20, "max"]
+        assert hello["speeds"] == [1, 5, 20, 60, "max"]
         assert [h["hole_id"] for h in hello["holes"]] == ["H001", "H002"]
         assert hello["hole"]["hole_id"] == "H001" and hello["hole"]["truth"]["units"]
         status = hello["status"]
@@ -171,19 +173,30 @@ def test_a_session_without_truth_sends_no_truth(client: TestClient) -> None:
         assert word not in text, word
 
 
-def test_a_stretch_at_speed_20_is_computed_within_its_period() -> None:
+@pytest.mark.parametrize("speed", [20, 60])
+def test_a_stretch_is_computed_within_its_period(speed: int) -> None:
     for raw in (bench_raw(1, 3.0), drift_raw(1, 2.0)):
         live = LiveSession("s", Scenario.model_validate(raw), truth=True, name="n")
-        live.handle({"type": "speed", "value": 20})
+        live.handle({"type": "speed", "value": speed})
         live.handle({"type": "start"})
         took = []
-        for _ in range(40):
-            start = time.perf_counter()
-            messages = live.tick(TICK_S)
-            took.append(time.perf_counter() - start)
-            json.dumps(messages)
+        # The time of the computation is measured: a pass of the collector over what
+        # the other tests keep is not part of it.
+        gc.collect()
+        gc.disable()
+        try:
+            for _ in range(40):
+                start = time.perf_counter()
+                messages = live.tick(TICK_S)
+                took.append(time.perf_counter() - start)
+                json.dumps(messages)
+        finally:
+            gc.enable()
         assert max(took) < TICK_S, took
-        assert live.status()["t_s"] == pytest.approx(80.0)
+        if live.hole_open:  # a short hole is done before 40 stretches at speed 60
+            assert live.status()["t_s"] == pytest.approx(4.0 * speed)
+        else:
+            assert speed == 60 and 100 < live.status()["t_s"] < 4.0 * speed
 
 
 def test_messages_that_cannot_be_taken_are_answered_with_an_error(client: TestClient) -> None:
@@ -277,3 +290,203 @@ def test_a_session_needs_a_scenario_that_can_be_driven(client: TestClient) -> No
         with pytest.raises(WebSocketDisconnect) as closed:
             socket.receive_json()
         assert closed.value.code == 4404
+
+
+# ------------------------------------------------------------ Phase 5: rock view
+
+# Names that only truth has: columns of the truth tables, what the rock messages
+# carry, and the unit names of the bench example.
+TRUTH_WORDS = (
+    "truth",
+    "bottom_true",
+    "unit_id",
+    "unit_name",
+    "is_void",
+    "ucs",
+    "marks",
+    "unit_boundary",
+    "void",
+    "soft",
+    "medium",
+    "hard",
+    "rop_true_m_s",
+    "wob_true_N",
+    "h_bottom_m",
+)
+
+
+def truth_words_in(messages: list[Message]) -> set[str]:
+    """Truth names in messages. The switch itself (``truth`` of ``hello``, the answer
+    to the message ``truth``) is not truth."""
+    kept = []
+    for message in messages:
+        if message["type"] == "truth":
+            assert set(message) == {"type", "on"}
+            continue
+        kept.append(
+            {k: v for k, v in message.items() if (message["type"], k) != ("hello", "truth")}
+        )
+    text = json.dumps(kept)
+    return {word for word in TRUTH_WORDS if word in text}
+
+
+def test_rock_view_is_switched_on_and_off_while_drilling(client: TestClient) -> None:
+    """Before rock view is on no message and no response has a truth name. With it on
+    they have; after it is off again they have none (docs/PHASE5.md, design 6)."""
+    session_id = open_session(client, bench_raw(1, 4.5))
+    geology = f"/api/sessions/{session_id}/geology"
+    before: list[Message] = []
+    during: list[Message] = []
+    after: list[Message] = []
+    with client.websocket_connect(f"/api/sessions/{session_id}/ws") as socket:
+        before.append(socket.receive_json())
+        assert before[0]["truth"] is False
+        assert detail(client.get(geology))["code"] == "truth_off"
+        assert client.get(geology + "/unit_id.bin").status_code == 403
+        socket.send_json({"type": "speed", "value": 20})
+        socket.send_json({"type": "start"})
+        until(socket, lambda m: m["type"] == "interval", before)
+        until(socket, lambda m: m["type"] == "status", before)
+
+        socket.send_json({"type": "truth", "on": True})
+        assert until(socket, lambda m: m["type"] == "truth", before)["on"] is True
+        hole = until(socket, lambda m: m["type"] == "hole", during)
+        rock = hole["truth"]
+        assert len(rock["md_m"]) == len(rock["unit_id"]) == len(rock["is_void"]) > 100
+        assert [mark["type"] for mark in rock["marks"]] == ["unit_boundary"]
+        assert until(socket, lambda m: m["type"] == "status", during)["truth"]["bottom_true_m"] > 0
+        grid = client.get(geology)
+        assert grid.status_code == 200 and grid.json()["has_truth"] is True
+        shape = grid.json()["shape"]
+        field = client.get(geology + "/unit_id.bin")
+        assert field.status_code == 200 and len(field.content) == shape[0] * shape[1] * shape[2]
+        assert client.get(geology + "/nothing.bin").status_code == 404
+        # The change of rock is named when the hole bottom passes it.
+        socket.send_json({"type": "speed", "value": 60})
+        passed = until(socket, lambda m: m["type"] == "event" and "truth_event" in m, during)
+        assert passed["truth_event"] == rock["marks"][0]
+        assert passed["truth_event"]["cause"] == "soft>medium"
+        status = until(socket, lambda m: m["type"] == "status", during)
+        assert status["truth"]["bottom_true_m"] >= passed["truth_event"]["md_m"]
+
+        socket.send_json({"type": "truth", "on": False})
+        assert until(socket, lambda m: m["type"] == "truth", during)["on"] is False
+        socket.send_json({"type": "speed", "value": "max"})
+        until(socket, lambda m: m["type"] == "hole_done", after)
+        until(socket, lambda m: m["type"] == "status", after)
+        assert client.get(geology).status_code == 403
+        assert client.get(geology + "/unit_id.bin").status_code == 403
+    assert {m["type"] for m in before} >= {"hello", "samples", "interval", "status"}
+    assert {m["type"] for m in after} >= {"samples", "interval", "status", "hole_done"}
+    assert truth_words_in(before) == set()
+    assert truth_words_in(during) >= {"truth", "bottom_true", "unit_id", "is_void", "marks"}
+    assert truth_words_in(after) == set()
+
+    # A screen that comes back while rock view is off gets no rock either.
+    with client.websocket_connect(f"/api/sessions/{session_id}/ws") as socket:
+        again = socket.receive_json()
+        assert again["truth"] is False and truth_words_in([again]) == set()
+        socket.send_json({"type": "truth", "on": "yes"})
+        error = until(socket, lambda m: m["type"] == "error", [])
+        assert "on is true or false" in error["message"]
+
+
+def test_rock_that_was_passed_with_rock_view_off_is_not_named_later(client: TestClient) -> None:
+    session_id = open_session(client, bench_raw(1, 4.5))
+    seen: list[Message] = []
+    with client.websocket_connect(f"/api/sessions/{session_id}/ws") as socket:
+        socket.receive_json()
+        socket.send_json({"type": "speed", "value": "max"})
+        socket.send_json({"type": "start"})
+        until(socket, lambda m: m["type"] == "hole_done", seen)
+        socket.send_json({"type": "truth", "on": True})
+        hole = until(socket, lambda m: m["type"] == "hole", seen)
+        until(socket, lambda m: m["type"] == "status", seen)
+    assert hole["truth"]["marks"]  # the screen draws them from the rock of the hole
+    assert not [m for m in seen if "truth_event" in m]
+
+
+def test_a_session_of_a_site_card(client: TestClient) -> None:
+    card = load_catalog(SCENARIO_DIR).site("drift_percussive")
+    assert card is not None
+    response = client.post("/api/sessions", json={"site": "drift_percussive"})
+    assert response.status_code == 201, response.text
+    info = response.json()
+    assert (info["name"], info["title"], info["holes"], info["truth"]) == (
+        "drift_percussive_time",
+        card.title,
+        6,
+        False,
+    )
+    with client.websocket_connect(f"/api/sessions/{info['session_id']}/ws") as socket:
+        hello = socket.receive_json()
+        assert hello["title"] == card.title
+        assert hello["status"]["speed"] == card.speed == 5  # the card's speed to start at
+        assert hello["speeds"] == [1, 5, 20, 60, "max"]
+        assert (hello["site"]["kind"], hello["rig"]["kind"]) == ("drift", "jumbo")
+        assert [hole["hole_id"] for hole in hello["site"]["holes"]] == [
+            hole["hole_id"] for hole in hello["holes"]
+        ]
+        assert hello["hole"]["collar_m"] == hello["site"]["holes"][0]["collar_m"]
+        assert [gauge["channel"] for gauge in hello["gauges"]] == [
+            "rop_m_s",
+            "p_feed_A",
+            "p_rot_in",
+            "rpm",
+            "p_perc",
+        ]
+        assert set(hello["warning_states"]) == {"LIMIT", "ANTI_JAM", "FAULT"}
+        # A gauge and the setting that it belongs to have the same limits.
+        settings = {setting["name"]: setting for setting in hello["settings"]}
+        for gauge in hello["gauges"]:
+            if gauge["setting"] is not None:
+                normal = next(band for band in gauge["bands"] if band["kind"] == "normal")
+                setting = settings[gauge["setting"]]
+                assert (normal["low"], normal["high"]) == (setting["low"], setting["high"])
+        assert truth_words_in([hello]) == set()
+        socket.send_json({"type": "speed", "value": 60})
+        assert until(socket, status_with(speed=60), [])["t_s"] == 0
+    # A site with rock view on from the start.
+    shown = client.post("/api/sessions", json={"site": "fan_longhole", "truth": True}).json()
+    with client.websocket_connect(f"/api/sessions/{shown['session_id']}/ws") as socket:
+        hello = socket.receive_json()
+        assert (hello["site"]["kind"], hello["rig"]["kind"]) == ("fan", "longhole")
+        assert hello["hole"]["truth"]["units"] == ["hangingwall", "ore", "footwall"]
+        assert client.get(f"/api/sessions/{shown['session_id']}/geology").status_code == 200
+
+    assert detail(client.post("/api/sessions", json={"site": "nowhere"}))["code"] == "not_found"
+    for body in ({}, {"site": "bench_dth", "yaml": text_of(bench_raw())}, {"truth": True}):
+        assert detail(client.post("/api/sessions", json=body))["code"] == "invalid_request"
+
+
+def test_rock_view_and_speed_do_not_change_what_is_drilled(tmp_path: Path) -> None:
+    """The CSV files of a session in which rock view and speed were changed all the
+    time are those of a session in which they were not touched."""
+
+    def drill(script: list[Message]) -> dict[str, bytes]:
+        cfg = Scenario.model_validate(drift_raw(1, 1.0))
+        session = LiveSession("s", cfg, truth=False, name="s")
+        assert not session.handle({"type": "start"})[-1].get("code")
+        for step in range(100_000):
+            if not session.hole_open:
+                break
+            if script:
+                answer = session.handle(script[step % len(script)])
+                assert answer[-1]["type"] == "status", answer
+            session.tick(TICK_S)
+        else:
+            raise AssertionError("the hole did not end")
+        out = tmp_path / str(len(script))
+        return csv_bytes(session.finish(), out)
+
+    plain = drill([])
+    script: list[Message] = [
+        {"type": "truth", "on": True},
+        {"type": "speed", "value": 60},
+        {"type": "truth", "on": False},
+        {"type": "speed", "value": 1},
+        {"type": "speed", "value": 20},
+        {"type": "truth", "on": True},
+        {"type": "speed", "value": 5},
+    ]
+    assert plain and plain == drill(script)

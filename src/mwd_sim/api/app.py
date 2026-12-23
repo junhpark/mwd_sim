@@ -18,6 +18,7 @@ from mwd_sim.api import (
     routes_runs,
     routes_scenarios,
     routes_sessions,
+    routes_sites,
 )
 from mwd_sim.api.errors import ApiError
 from mwd_sim.api.jobs import Jobs
@@ -68,6 +69,7 @@ def create_app(workspace: Workspace | str | Path, static_dir: str | Path | None 
         routes_runs,
         routes_scenarios,
         routes_sessions,
+        routes_sites,
         routes_compare,
         routes_imports,
     ):

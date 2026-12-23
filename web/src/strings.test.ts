@@ -35,7 +35,7 @@ function texts(node: unknown): string[] {
 }
 
 describe("the words of the screens", () => {
-  it.each(["sites", "drill", "help", "nav", "events"] as const)(
+  it.each(["sites", "drill", "demo", "review", "replay", "help", "nav", "events"] as const)(
     "%s speaks the language of the site",
     (section) => {
       const found = texts(S[section]).filter((text) => INNER.some((word) => text.includes(word)));

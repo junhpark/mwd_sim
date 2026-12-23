@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { expect, shot, test } from "./helpers";
+import { expect, INNER_WORDS, shot, test } from "./helpers";
 
 const scene = (page: Page) => page.getByTestId("scene");
 const replay = (page: Page) => page.getByTestId("replay");
@@ -65,6 +65,8 @@ test("the result screen shows the figures of the KPI response and leads on", asy
   }
   await page.getByTestId("rate-H001").locator("svg").hover();
   await expect(page.getByTestId("rate-H001").locator(".rate-read")).toContainText("m/min");
+  const words = await page.getByTestId("review").innerText();
+  expect(INNER_WORDS.filter((word) => words.includes(word))).toEqual([]);
   await shot(page, "review");
 
   // The ways on: download, analysis, replay, a new site.
@@ -219,4 +221,16 @@ test("a time log that was brought in opens in replay, without a rig and without 
   const times = sample.t_s as number[];
   await expect(replay(page)).toHaveAttribute("data-time", String(times[times.length - 1]));
   expect(requests.filter((url) => /truth=|\/geology/.test(url))).toEqual([]);
+});
+
+test("the viewer leads to the replay of the hole that it shows", async ({ page }) => {
+  await page.goto("/runs/drift_percussive_time?hole=H003");
+  await expect(page.getByTestId("to-replay")).toHaveText("운전석 화면으로 다시 보기");
+  await page.getByTestId("to-replay").click();
+  await expect(page).toHaveURL(/\/replay\/drift_percussive_time\?hole=H003$/);
+  await expect(replay(page)).toHaveAttribute("data-hole", "H003");
+  await expect(scene(page)).toHaveAttribute("data-rig", "jumbo");
+  // A record without a time log has no replay.
+  await page.goto("/runs/bench_rotary");
+  await expect(page.getByTestId("to-replay")).toHaveAttribute("aria-disabled", "true");
 });

@@ -4,7 +4,7 @@
 
 import type { Page } from "@playwright/test";
 
-import { endDrill, expect, shot, test } from "./helpers";
+import { endDrill, expect, INNER_WORDS, shot, test } from "./helpers";
 
 const scene = (page: Page) => page.getByTestId("scene");
 const drill = (page: Page) => page.getByTestId("drill");
@@ -77,8 +77,16 @@ test("every key does its work, and none is listened to in an input field", async
   }
 
   // ?: the help of the keys; Esc closes it.
+  await page.keyboard.press("r"); // (with the rock and its legend on the screen, for the words below)
+  await expect(page.getByTestId("rock-legend")).toBeVisible();
   await page.keyboard.press("?");
   await expect(page.getByTestId("key-help")).toContainText("암반 보기: 가림 → 뚫은 곳 → 전체");
+  // The screen speaks the language of the site here too (design 7).
+  const words = await drill(page).innerText();
+  expect(INNER_WORDS.filter((word) => words.includes(word))).toEqual([]);
+  await page.keyboard.press("r");
+  await page.keyboard.press("r");
+  await expect(scene(page)).toHaveAttribute("data-rock", "hidden");
   await expect(page.getByTestId("key-help")).toContainText("배속 1×, 5×, 20×, 60×, 최대");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("key-help")).toHaveCount(0);
@@ -274,6 +282,8 @@ test("the keys and presentation mode work on a replay", async ({ page }) => {
   await expect(replay).toHaveAttribute("data-hole", "H002");
   await page.keyboard.press("?");
   await expect(page.getByTestId("key-help")).toContainText("배속 1×, 10×, 60×, 300×");
+  const words = await replay.innerText();
+  expect(INNER_WORDS.filter((word) => words.includes(word))).toEqual([]);
   // Leaving the screen leaves presentation mode.
   await page.getByTestId("replay-review").click();
   await expect(page.getByTestId("review")).toBeVisible();

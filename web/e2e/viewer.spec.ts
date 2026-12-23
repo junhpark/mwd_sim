@@ -62,7 +62,7 @@ test("the tracks of a time-domain hole are drawn on the depth and the time axis"
   await page.goto("/runs/bench_rotary_time");
   await expect(tracks(page)).toHaveAttribute("data-axis", "depth");
   await expect(tracks(page)).toHaveAttribute("data-rows", "300");
-  expect(await keys(page)).toEqual([
+  await expect.poll(() => keys(page)).toEqual([
     "lithology",
     "rop_m_s",
     "p_feed_A",
@@ -89,7 +89,7 @@ test("the tracks of a time-domain hole are drawn on the depth and the time axis"
   await page.getByTestId("axis-time").click();
   await expect(tracks(page)).toHaveAttribute("data-axis", "time");
   await expect(tracks(page)).toHaveAttribute("data-rows", /^1\d{4}$/);
-  expect(await keys(page)).toEqual(
+  await expect.poll(() => keys(page)).toEqual(
     expect.arrayContaining(["events", "state", "depth", "p_feed_A", "rpm", "rop_m_s"]),
   );
   expect((await colors(page)).has(STATE_OTHER)).toBe(true);
@@ -102,7 +102,7 @@ test("the tracks of a time-domain hole are drawn on the depth and the time axis"
 test("with the truth switch off, no truth is drawn and none is asked for", async ({ page }) => {
   await page.goto("/runs/bench_rotary_time");
   await expect(tracks(page)).toHaveAttribute("data-rows", "300");
-  expect(await keys(page)).toContain("lithology");
+  await expect.poll(() => keys(page)).toContain("lithology");
   const withTruth = await colors(page);
   expect(withTruth.has(ORANGE)).toBe(true);
   await expect(tracks(page)).toHaveAttribute("data-series", /rop_true_m_s:truth/);
@@ -206,8 +206,8 @@ test("an imported log without truth data opens, with the truth switch off", asyn
   await expect(page.getByTestId("truth-switch")).not.toBeChecked();
   await expect(page.getByTestId("axis-time")).toBeDisabled();
   await expect(tracks(page)).toHaveAttribute("data-rows", "150");
-  expect(await keys(page)).toEqual(expect.arrayContaining(["rop_m_s", "p_feed_A", "rpm"]));
-  expect(await keys(page)).not.toContain("lithology");
+  await expect.poll(() => keys(page)).toEqual(expect.arrayContaining(["rop_m_s", "p_feed_A", "rpm"]));
+  await expect.poll(() => keys(page)).not.toContain("lithology");
   await expect.poll(() => inked(page)).toBeGreaterThan(0.03); // once the tracks are drawn
   // Said beside the switch and under the 3D view.
   await expect(page.getByText("이 기록에는 실제 암반 자료가 없습니다.")).toHaveCount(2);

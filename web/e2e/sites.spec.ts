@@ -1,25 +1,5 @@
-import { endDrill, expect, shot, test } from "./helpers";
+import { endDrill, expect, INNER_WORDS, shot, test } from "./helpers";
 
-// Words of the code and the documents that the site screen and the drill screen do
-// not use (docs/PHASE5.md, design 7: the left column, and "engine", "YAML", "seed").
-export const INNER_WORDS = [
-  "시나리오",
-  "프리셋",
-  "실행",
-  "수동 조작",
-  "전략 비교",
-  "준정적",
-  "시간 영역",
-  "정답",
-  "측정 자료",
-  "표본",
-  "품질 비트",
-  "설정판",
-  "엔진",
-  "YAML",
-  "시드",
-  "truth",
-];
 
 test("the first screen shows the four sites and what the scenario of each says", async ({ page }) => {
   await page.goto("/");

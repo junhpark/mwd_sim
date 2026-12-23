@@ -78,3 +78,24 @@ export async function endDrill(page: Page): Promise<void> {
   const { run_id: runId } = (await done.json()) as { run_id: string };
   expect((await page.request.delete(`/api/runs/${encodeURIComponent(runId)}`)).ok()).toBe(true);
 }
+
+// Words of the code and the documents that the site screen and the drill screen do
+// not use (docs/PHASE5.md, design 7: the left column, and "engine", "YAML", "seed").
+export const INNER_WORDS = [
+  "시나리오",
+  "프리셋",
+  "실행",
+  "수동 조작",
+  "전략 비교",
+  "준정적",
+  "시간 영역",
+  "정답",
+  "측정 자료",
+  "표본",
+  "품질 비트",
+  "설정판",
+  "엔진",
+  "YAML",
+  "시드",
+  "truth",
+];

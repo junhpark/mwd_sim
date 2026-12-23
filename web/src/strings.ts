@@ -93,6 +93,7 @@ export const S = {
   },
   viewer: {
     title: "기록 보기",
+    toReplay: "운전석 화면으로 다시 보기",
     noRun: "열어 둔 천공 기록이 없습니다. 천공 기록에서 하나를 여십시오.",
     hole: "공",
     holes: (n: number) => `공 ${n}개`,

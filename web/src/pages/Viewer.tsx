@@ -356,6 +356,21 @@ export function Viewer() {
           </label>
         </div>
         <div className="toolbar-group">
+          {run.has_time_log ? (
+            <Link
+              className="btn"
+              data-testid="to-replay"
+              to={`/replay/${encodeURIComponent(run.run_id)}${holeId ? `?hole=${encodeURIComponent(holeId)}` : ""}`}
+            >
+              {v.toReplay}
+            </Link>
+          ) : (
+            <span className="btn disabled" aria-disabled="true" title={S.review.noReplay} data-testid="to-replay">
+              {v.toReplay}
+            </span>
+          )}
+        </div>
+        <div className="toolbar-group">
           <button
             className={playing ? "btn on" : "btn"}
             data-testid="play"

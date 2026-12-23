@@ -10,7 +10,7 @@ const MAPPING = path.join(EXAMPLES, "mapping_time.yaml");
 test("a time log is brought in, opens on the time axis and replays without truth", async ({ page }) => {
   const asked: string[] = [];
   page.on("request", (request) => asked.push(request.url()));
-  await page.goto("/");
+  await page.goto("/runs");
   await page.getByTestId("import-open").click();
   const dialog = page.getByTestId("import-dialog");
   await expect(dialog).toBeVisible();
@@ -66,7 +66,7 @@ test("a time log is brought in, opens on the time axis and replays without truth
 });
 
 test("a mapping with a wrong unit shows as errors of the checker", async ({ page, problems }) => {
-  await page.goto("/");
+  await page.goto("/runs");
   await expect(page.getByTestId("runs-table")).toBeVisible();
   const listed = await page.locator('[data-testid^="run-"]').count();
   await page.getByTestId("import-open").click();
@@ -84,7 +84,7 @@ test("a mapping with a wrong unit shows as errors of the checker", async ({ page
 
   const result = page.getByTestId("import-result");
   await expect(result).toHaveAttribute("data-ok", "0");
-  await expect(result).toContainText("검사기가 오류 1개를 찾았습니다. 실행은 만들지 않았습니다.");
+  await expect(result).toContainText("검사기가 오류 1개를 찾았습니다. 기록은 만들지 않았습니다.");
   const finding = page.getByTestId("import-findings").locator("tbody tr");
   await expect(finding).toHaveCount(1);
   await expect(finding).toHaveAttribute("data-severity", "error");

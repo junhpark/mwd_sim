@@ -15,8 +15,9 @@ from fastapi.responses import PlainTextResponse, Response
 from mwd_sim.api import schemas
 from mwd_sim.api.common import fast_json, workspace
 from mwd_sim.api.errors import ApiError
-from mwd_sim.report import kpi, view
+from mwd_sim.report import console, kpi, site, view
 from mwd_sim.store import Workspace
+from mwd_sim.validation import check_scenario
 
 router = APIRouter(tags=["runs"], responses=schemas.ERRORS)
 Store = Annotated[Workspace, Depends(workspace)]
@@ -137,6 +138,30 @@ def run_geology_field(run_id: str, field: str, ws: Store, truth: Truth = False) 
     return Response(
         view.geology_field(ws.read(run_id), field), media_type="application/octet-stream"
     )
+
+
+@router.get("/runs/{run_id}/site", response_model=schemas.RunSite)
+def run_site(run_id: str, ws: Store) -> Response:
+    """The site and the rig of a run as its scenario gives them, and the gauges of
+    its time log. A run without a scenario (an imported log) has no site and no rig;
+    its gauges have scales from the values of the log and no bands."""
+    run = ws.read(run_id)
+    sample = run.log.get("sample")
+    channels = [] if sample is None else [str(column) for column in sample.columns]
+    text = ws.scenario_text(run_id)
+    check = check_scenario(text) if text else None
+    if check is None or check.cfg is None or check.rigs is None:
+        # No configuration to take limits from: the scales follow the log itself.
+        described: dict[str, Any] = {"site": None, "rig": None} | console.console(None, [])
+        if sample is not None:
+            names = [gauge[0] for gauge in console.GAUGE_CHANNELS if gauge[0] in channels]
+            highs = {
+                name: float(sample[name].quantile(console.LOG_SCALE_QUANTILE)) for name in names
+            }
+            described["gauges"] = console.log_gauges(highs)
+        return fast_json(described)
+    rig = check.rigs[0]
+    return fast_json(site.describe(check.cfg) | console.console(rig, channels))
 
 
 @router.get("/runs/{run_id}/kpi", response_model=schemas.Kpi)

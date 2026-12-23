@@ -29,6 +29,7 @@ METRICS: tuple[tuple[str, str, bool], ...] = (
     ("energy_kwh_per_m", "kWh/m", False),
     ("bit_changes", "count", False),
     ("length_per_bit_m", "m", False),
+    ("n_rod_change", "count", False),
     *((f"n_{kind}", "count", False) for kind in INTERVENTIONS),
     ("clean_length_frac", "1", False),
     ("wear_per_m", "1/m", True),
@@ -139,8 +140,9 @@ def figures(
     else:
         out["bit_changes"] = out["length_per_bit_m"] = None
 
-    # Interventions: unknown without an event table, zero with one that has none.
-    for kind in INTERVENTIONS:
+    # Rod changes and interventions: unknown without an event table, zero with one
+    # that has none.
+    for kind in ("rod_change", *INTERVENTIONS):
         out[f"n_{kind}"] = None if event is None else float((event["type"] == kind).sum())
 
     total_span = float(np.nansum(span))

@@ -71,7 +71,7 @@ def interval() -> pd.DataFrame:
 
 def test_field_unit_csv_round_trip(interval: pd.DataFrame, tmp_path: Path) -> None:
     source = write_source_csv(interval, mapping(), tmp_path / "site.csv")
-    header = source.read_text().splitlines()[0]
+    header = source.read_text(encoding="utf-8").splitlines()[0]
     assert header.startswith("Hole,Rig,From [m],To [m],Drilled [m],ROP [m/min],Feed [bar]")
     field = pd.read_csv(source)
     assert field["Feed [bar]"].median() == pytest.approx(interval["p_feed_A"].median() / 1e5)
@@ -274,7 +274,7 @@ def test_example_mapping_and_log(tmp_path: Path) -> None:
     assert (log["air_p"].dropna() > units.ATM_PA).all()  # absolute
     assert (log["config_id"] == "RIG-A").all()
     assert (data.log["hole"]["site"] == "example").all()
-    manifest = json.loads(paths["manifest"].read_text())
+    manifest = json.loads(paths["manifest"].read_text(encoding="utf-8"))
     assert manifest["contract_version"] == "1"
     assert manifest["scenario"] == "example_import"
     assert manifest["imported_from"]["file"] == "vendor_log.csv"
@@ -304,7 +304,7 @@ def test_cli_import_errors(tmp_path: Path) -> None:
     )
     assert missing.exit_code == 1 and "not found" in missing.output
 
-    raw = yaml.safe_load((EXAMPLE_DIR / "mapping.yaml").read_text())
+    raw = yaml.safe_load((EXAMPLE_DIR / "mapping.yaml").read_text(encoding="utf-8"))
     raw["columns"]["p_feed_A"]["pressure"] = "vacuum"
     bad = tmp_path / "bad.yaml"
     bad.write_text(yaml.safe_dump(raw))

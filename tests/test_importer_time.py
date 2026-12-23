@@ -119,13 +119,13 @@ def test_a_time_log_in_field_units_comes_back(
     sample, interval = run
     spec = mapping()
     source = write_source_csv(sample, spec, tmp_path / "site.csv")
-    header = source.read_text().splitlines()[0]
+    header = source.read_text(encoding="utf-8").splitlines()[0]
     assert header.startswith("Hole,Time [s],Depth [m],State,Rods,Feed [bar]")
     import_csv(source, spec, tmp_path / "run")
     data, report = check_run(tmp_path / "run")
     assert report.ok and report.findings == ()
     assert not (tmp_path / "run" / "truth").exists()
-    manifest = json.loads((tmp_path / "run" / "manifest.json").read_text())
+    manifest = json.loads((tmp_path / "run" / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["kind"] == "imported" and manifest["imported_from"]["table"] == "sample"
 
     # The samples: depth, pressures and speed to six significant digits.

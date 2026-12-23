@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -36,11 +37,6 @@ def text_of(raw: dict[str, Any]) -> str:
 
 
 @pytest.fixture
-def ws(tmp_path: Path) -> Workspace:
-    return Workspace(tmp_path / "ws", scenario_dirs=[SCENARIO_DIR])
-
-
-@pytest.fixture
 def client(ws: Workspace) -> TestClient:
     return TestClient(create_app(ws))
 
@@ -55,8 +51,7 @@ def wait(client: TestClient, job_id: str) -> dict[str, Any]:
     raise AssertionError("the job did not end")
 
 
-@pytest.fixture
-def compared(client: TestClient) -> dict[str, Any]:
+def run_comparison(client: TestClient) -> dict[str, Any]:
     """A finished comparison of a two-hole scenario with two variants."""
     body = {"yaml": text_of(bench_raw(2, 1.5)), "variants": VARIANTS, "name": "modes"}
     response = client.post("/api/compare", json=body)
@@ -67,6 +62,25 @@ def compared(client: TestClient) -> dict[str, Any]:
     assert done["state"] == "done" and done["done"] == 6, done
     assert done["run_id"] is None  # the result is a comparison, not a run
     return client.get(f"/api/compare/{done['result_id']}", params={"truth": 1}).json()
+
+
+@pytest.fixture(scope="module")
+def shared(tmp_path_factory: pytest.TempPathFactory) -> tuple[Workspace, dict[str, Any]]:
+    """One comparison for the tests that only read it: the workspace and the result."""
+    ws = Workspace(tmp_path_factory.mktemp("compare") / "ws", scenario_dirs=[SCENARIO_DIR])
+    return ws, run_comparison(TestClient(create_app(ws)))
+
+
+@pytest.fixture
+def ws(tmp_path: Path) -> Workspace:
+    return Workspace(tmp_path / "ws", scenario_dirs=[SCENARIO_DIR])
+
+
+@pytest.fixture
+def compared(shared: tuple[Workspace, dict[str, Any]], ws: Workspace) -> dict[str, Any]:
+    """The comparison, in a workspace of the test's own (a copy, which it may change)."""
+    shutil.copytree(shared[0].root, ws.root, dirs_exist_ok=True)
+    return shared[1]
 
 
 def test_the_variants_are_drilled_in_the_same_rock(compared: dict[str, Any], ws: Workspace) -> None:

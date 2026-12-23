@@ -43,8 +43,12 @@ async function pointAt(page: Page, position: number, across = 0.5): Promise<[num
   const [p0, p1] = (await tracks(page).getAttribute("data-plots"))!.split(",").map(Number);
   const along = s0! + (s1! - s0!) * share;
   const cross = p0! + (p1! - p0!) * across;
+  // The mouse is on whole pixels, and the browser cuts a fraction off: the next pixel
+  // is the first one at or past the position (a pixel is some 0.02 m of a 15 m hole).
   const point: [number, number] =
-    axis === "depth" ? [box.x + cross, box.y + along] : [box.x + along, box.y + cross];
+    axis === "depth"
+      ? [box.x + cross, Math.ceil(box.y + along)]
+      : [Math.ceil(box.x + along), box.y + cross];
   await page.mouse.move(point[0], point[1]);
   return point;
 }
@@ -58,7 +62,7 @@ test("the tracks of a time-domain hole are drawn on the depth and the time axis"
   await page.goto("/runs/bench_rotary_time");
   await expect(tracks(page)).toHaveAttribute("data-axis", "depth");
   await expect(tracks(page)).toHaveAttribute("data-rows", "300");
-  expect(await keys(page)).toEqual([
+  await expect.poll(() => keys(page)).toEqual([
     "lithology",
     "rop_m_s",
     "p_feed_A",
@@ -71,21 +75,21 @@ test("the tracks of a time-domain hole are drawn on the depth and the time axis"
     "events",
     "quality",
   ]);
-  expect(await inked(page)).toBeGreaterThan(0.08);
+  await expect.poll(() => inked(page)).toBeGreaterThan(0.08); // once the tracks are drawn
   const drawn = await colors(page);
   expect(drawn.has(BLUE)).toBe(true);
   expect(drawn.has(ORANGE)).toBe(true); // the second rock unit of the truth column
   await pointAt(page, 7.42);
   await expect(page.getByTestId("cursor-readout")).toContainText(/십자선 7\.4\d* m/);
   await expect(page.getByTestId("cursor-readout")).toContainText("상태 DRILL");
-  await expect(page.getByTestId("cursor-readout")).toContainText("암종(정답) medium");
+  await expect(page.getByTestId("cursor-readout")).toContainText("암종(실제) medium");
   await shot(page, "viewer_depth");
 
   // On the time axis the state band shows the pipe change of this hole.
   await page.getByTestId("axis-time").click();
   await expect(tracks(page)).toHaveAttribute("data-axis", "time");
   await expect(tracks(page)).toHaveAttribute("data-rows", /^1\d{4}$/);
-  expect(await keys(page)).toEqual(
+  await expect.poll(() => keys(page)).toEqual(
     expect.arrayContaining(["events", "state", "depth", "p_feed_A", "rpm", "rop_m_s"]),
   );
   expect((await colors(page)).has(STATE_OTHER)).toBe(true);
@@ -98,7 +102,7 @@ test("the tracks of a time-domain hole are drawn on the depth and the time axis"
 test("with the truth switch off, no truth is drawn and none is asked for", async ({ page }) => {
   await page.goto("/runs/bench_rotary_time");
   await expect(tracks(page)).toHaveAttribute("data-rows", "300");
-  expect(await keys(page)).toContain("lithology");
+  await expect.poll(() => keys(page)).toContain("lithology");
   const withTruth = await colors(page);
   expect(withTruth.has(ORANGE)).toBe(true);
   await expect(tracks(page)).toHaveAttribute("data-series", /rop_true_m_s:truth/);
@@ -112,11 +116,13 @@ test("with the truth switch off, no truth is drawn and none is asked for", async
   await page.getByTestId("hole-select").selectOption("H002");
   await expect(page).toHaveURL(/hole=H002/);
   await expect(tracks(page)).toHaveAttribute("data-rows", "300");
+  // Both holes have 300 rows: wait until the tracks of the new hole are drawn.
+  await expect.poll(async () => (await colors(page)).has(BLUE)).toBe(true);
   const without = await colors(page);
   expect(without.has(ORANGE)).toBe(false); // no rock column
   await expect(tracks(page)).not.toHaveAttribute("data-series", /:truth/); // no truth curve
   expect(without.has(BLUE)).toBe(true);
-  await expect(page.getByTestId("legend")).not.toContainText("정답");
+  await expect(page.getByTestId("legend")).not.toContainText("실제");
 
   const [x, y] = await pointAt(page, 3.02);
   await page.mouse.click(x, y);
@@ -200,10 +206,11 @@ test("an imported log without truth data opens, with the truth switch off", asyn
   await expect(page.getByTestId("truth-switch")).not.toBeChecked();
   await expect(page.getByTestId("axis-time")).toBeDisabled();
   await expect(tracks(page)).toHaveAttribute("data-rows", "150");
-  expect(await keys(page)).toEqual(expect.arrayContaining(["rop_m_s", "p_feed_A", "rpm"]));
-  expect(await keys(page)).not.toContain("lithology");
-  expect(await inked(page)).toBeGreaterThan(0.03);
-  await expect(page.getByText("이 실행에는 정답 자료가 없습니다.")).toBeVisible();
+  await expect.poll(() => keys(page)).toEqual(expect.arrayContaining(["rop_m_s", "p_feed_A", "rpm"]));
+  await expect.poll(() => keys(page)).not.toContain("lithology");
+  await expect.poll(() => inked(page)).toBeGreaterThan(0.03); // once the tracks are drawn
+  // Said beside the switch and under the 3D view.
+  await expect(page.getByText("이 기록에는 실제 암반 자료가 없습니다.")).toHaveCount(2);
   const [x, y] = await pointAt(page, 1.0);
   await page.mouse.click(x, y);
   await expect(page.getByTestId("detail-where")).toContainText("m");
@@ -217,7 +224,7 @@ test("a quasi-static run has the depth axis only", async ({ page }) => {
   await expect(page.getByTestId("hole-select")).toHaveValue("H050");
   await expect(page.getByTestId("axis-time")).toBeDisabled();
   await expect(tracks(page)).toHaveAttribute("data-axis", "depth");
-  expect(await inked(page)).toBeGreaterThan(0.05);
+  await expect.poll(() => inked(page)).toBeGreaterThan(0.05); // once the tracks are drawn
   await page.getByRole("button", { name: "next hole" }).click();
   await expect(page).toHaveURL(/hole=H051/);
 });

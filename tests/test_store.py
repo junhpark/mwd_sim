@@ -12,7 +12,7 @@ import yaml
 from mwd_sim.contract.writer import write_run
 from mwd_sim.store import NotInStore, StoreError, Workspace, check_name, dump_yaml, slug
 
-from .conftest import SCENARIO_DIR, example
+from .conftest import SCENARIO_DIR, write_example
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def workspace(tmp_path: Path) -> Workspace:
 
 def add_run(ws: Workspace, name: str = "drift_percussive_time", kind: str = "simulated") -> str:
     run_id, path = ws.new_run_dir(name)
-    write_run(example(name), path, plots=False, kind=kind)
+    write_example(name, path, kind)
     return run_id
 
 
@@ -100,7 +100,7 @@ def test_run_ids_that_leave_the_workspace_are_refused(workspace: Workspace, run_
 
 def test_a_link_out_of_the_workspace_is_refused(workspace: Workspace, tmp_path: Path) -> None:
     outside = tmp_path / "outside"
-    write_run(example("drift_percussive_time"), outside, plots=False)
+    write_example("drift_percussive_time", outside)
     (workspace.runs_dir / "linked").symlink_to(outside, target_is_directory=True)
     with pytest.raises(StoreError, match="outside"):
         workspace.read("linked")
@@ -119,10 +119,10 @@ def test_unknown_runs_are_not_found(workspace: Workspace) -> None:
 
 def test_outside_runs_are_listed_read_only(tmp_path: Path) -> None:
     parent = tmp_path / "out"
-    write_run(example("drift_percussive_time"), parent / "one", plots=False)
-    write_run(example("bench_rotary_time"), parent / "two", plots=False)
+    write_example("drift_percussive_time", parent / "one")
+    write_example("bench_rotary_time", parent / "two")
     single = tmp_path / "single"
-    write_run(example("bench_rotary_time"), single, plots=False)
+    write_example("bench_rotary_time", single)
     ws = Workspace(tmp_path / "ws", extra=[parent, single])
     own = add_run(ws)
     runs = {r.run_id: r for r in ws.list_runs()}
@@ -134,7 +134,7 @@ def test_outside_runs_are_listed_read_only(tmp_path: Path) -> None:
     assert (single / "manifest.json").is_file()
     # A name that the workspace has already goes on with a number.
     (ws.runs_dir / "one").mkdir()
-    write_run(example("drift_percussive_time"), ws.runs_dir / "one", plots=False)
+    write_example("drift_percussive_time", ws.runs_dir / "one")
     assert {"one", "one~2"} <= {r.run_id for r in ws.list_runs()}
     assert ws.is_read_only("one~2") and not ws.is_read_only("one")
 
@@ -194,15 +194,15 @@ def test_the_manifest_holds_the_kind_and_the_commands(tmp_path: Path) -> None:
     session.submit({"type": "stop", "duration_s": 3})
     result = session.finish()
     write_run(result, tmp_path / "manual", plots=False, kind="manual")
-    manifest = json.loads((tmp_path / "manual" / "manifest.json").read_text())
+    manifest = json.loads((tmp_path / "manual" / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["kind"] == "manual"
     assert [(c["type"], c["taken"]) for c in manifest["commands"]] == [
         ("flush_only", True),
         ("stop", False),
         ("abort", True),
     ]
-    write_run(example("drift_percussive_time"), tmp_path / "plain", plots=False)
-    plain = json.loads((tmp_path / "plain" / "manifest.json").read_text())
+    write_example("drift_percussive_time", tmp_path / "plain")
+    plain = json.loads((tmp_path / "plain" / "manifest.json").read_text(encoding="utf-8"))
     assert plain["kind"] == "simulated" and "commands" not in plain
 
 

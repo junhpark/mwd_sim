@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
 import copy
+import shutil
+import tempfile
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -26,6 +29,46 @@ EXAMPLES = ("bench_rotary", "drift_percussive", "bench_rotary_time", "drift_perc
 def example(name: str) -> RunResult:
     """An example scenario of scenarios/, run once for the whole test session."""
     return run_scenario(load_scenario(SCENARIO_DIR / f"{name}.yaml"))
+
+
+SMALL = {
+    # The schema 1 examples cut down to a few holes: what most tests of the contract need.
+    "bench": ("bench_rotary.yaml", {"rows": 2, "cols": 4}),
+    "drift": ("drift_percussive.yaml", {"n_horizontal": 3, "n_vertical": 2}),
+}
+
+
+def small_scenario(name: str, raw: dict[str, Any] | None = None) -> Scenario:
+    """The small bench or drift scenario (from ``raw``, if a test has changed it)."""
+    file, pattern = SMALL[name]
+    raw = copy.deepcopy(load_raw(file)) if raw is None else raw
+    raw["pattern"].update(pattern)
+    return Scenario.model_validate(raw)
+
+
+@cache
+def small_result(name: str) -> RunResult:
+    """The run of a small scenario, made once in a test session. Do not change it."""
+    return run_scenario(small_scenario(name))
+
+
+@cache
+def _written(name: str, kind: str) -> Path:
+    from mwd_sim.contract.writer import write_run
+
+    result = small_result(name) if name in SMALL else example(name)
+    target = Path(tempfile.mkdtemp(prefix="mwd_sim_tests_")) / name
+    atexit.register(shutil.rmtree, target.parent, ignore_errors=True)
+    write_run(result, target, plots=False, kind=kind)
+    return target
+
+
+def write_example(name: str, target: Path, kind: str = "simulated") -> Path:
+    """The run directory of an example (or of a small scenario of ``SMALL``), without
+    plots, at ``target``. The run is written once in a test session and copied after
+    that: writing the tables of an example takes most of a second."""
+    shutil.copytree(_written(name, kind), target, dirs_exist_ok=True)
+    return target
 
 
 def phase1_interval_pr(cfg: Scenario) -> pd.DataFrame:

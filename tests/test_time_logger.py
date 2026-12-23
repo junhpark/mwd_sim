@@ -264,7 +264,7 @@ def test_time_log_columns_and_time_format(tmp_path: Path) -> None:
     assert tables.validate("sample", sample) == []
     path = write_table("sample", sample, tmp_path)
     assert path == tmp_path / "log" / "sample.csv"
-    header, first = path.read_text().splitlines()[:2]
+    header, first = path.read_text(encoding="utf-8").splitlines()[:2]
     assert header == (
         "hole_id,pass_id,t_s,seq,md_m,bottom_m,rod_count,mode,feed_cmd,rpm_cmd,"
         "p_feed_A,rop_m_s,quality"

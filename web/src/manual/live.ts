@@ -1,6 +1,8 @@
 // Messages of manual control (docs/PHASE4.md, design 5) and what the screen keeps of
 // them. Pure: the websocket itself is in state/live.ts.
 
+import type { Schemas } from "../api/client";
+
 export type Speed = number | "max";
 export type Value = number | null;
 
@@ -31,6 +33,7 @@ export interface Status {
   t_s: number;
   md_m: Value;
   bottom_m: number;
+  rod_count: number; // of the logger
   mode: string;
   settings: Record<string, Value>; // null: the planned command holds
   planned: Record<string, Value>;
@@ -39,12 +42,29 @@ export interface Status {
   truth?: { bottom_true_m: number };
 }
 
+/** A change of the rock along a hole (truth): a unit boundary or a void. */
+export interface RockMark {
+  type: string;
+  md_m: number;
+  md_end_m?: number;
+  cause?: string;
+}
+
 export interface HoleInfo {
   type: "hole";
   hole_id: string;
   index: number;
   length_m: number;
-  truth?: { md_m: number[]; unit_id: number[]; is_void: boolean[]; units: string[] };
+  collar_m: number[];
+  theta_deg: number;
+  az_deg: number;
+  truth?: {
+    md_m: number[];
+    unit_id: number[];
+    is_void: boolean[];
+    units: string[];
+    marks: RockMark[];
+  };
 }
 
 export type Interval = Record<string, number | string | null>;
@@ -70,7 +90,13 @@ export interface Hello {
   type: "hello";
   session_id: string;
   name: string;
+  title: string | null; // of the site card that the session was made from
   truth: boolean;
+  site: Schemas["Site"];
+  rig: Schemas["Rig"];
+  gauges: Schemas["Gauge"][];
+  warning_states: string[];
+  warning_events: string[];
   config_id: string;
   method: string;
   channels: string[];
@@ -116,13 +142,15 @@ export type ServerMessage =
   | HoleInfo
   | HoleDone
   | { type: "interval"; interval: Interval }
-  | { type: "event"; event?: EventRow; command?: CommandRow }
+  | { type: "event"; event?: EventRow; command?: CommandRow; truth_event?: RockMark }
+  | { type: "truth"; on: boolean }
   | { type: "finished"; run_id: string }
   | { type: "error"; code: string; message: string };
 
 export type ClientMessage =
   | { type: "start" | "pause" | "next_hole" | "finish" }
   | { type: "speed"; value: Speed }
+  | { type: "truth"; on: boolean }
   | ({ type: "set" } & Record<string, number | string>)
   | { type: "mode"; mode: string; rop_m_per_min?: number; rot_pressure_bar?: number }
   | { type: "command"; command: string; duration_s?: number; reason?: string };
@@ -130,7 +158,7 @@ export type ClientMessage =
 /** One line of the list on the right: an event of the hole or what became of a command. */
 export interface LogLine {
   key: number;
-  kind: "event" | "command";
+  kind: "event" | "command" | "truth"; // truth: a change of the rock (rock view on)
   type: string;
   t_s: Value;
   md_m: Value;
@@ -157,6 +185,7 @@ export interface LiveData {
   done: HoleDone | null;
   runId: string | null;
   error: string | null; // the last message that the server did not take
+  truth: boolean; // rock view: the server sends the rock only while it is on
 }
 
 export const EMPTY: LiveData = {
@@ -170,6 +199,7 @@ export const EMPTY: LiveData = {
   done: null,
   runId: null,
   error: null,
+  truth: false,
 };
 
 function eventLine(key: number, event: EventRow): LogLine {
@@ -193,6 +223,10 @@ function commandLine(key: number, command: CommandRow): LogLine {
     text: command.note ?? "",
     taken: command.taken,
   };
+}
+
+function truthLine(key: number, mark: RockMark, t_s: Value): LogLine {
+  return { key, kind: "truth", type: mark.type, t_s, md_m: mark.md_m, text: mark.cause ?? "" };
 }
 
 /** The samples of a message added to the window; older ones than WINDOW_S fall out. */
@@ -235,11 +269,15 @@ export function apply(data: LiveData, message: ServerMessage): LiveData {
         hole: message.hole,
         intervals: message.intervals,
         lines,
+        truth: message.truth,
       };
     }
     case "status":
       return { ...data, status: message };
     case "hole":
+      // The hole in progress again (rock view was switched on: its rock comes with it):
+      // what the screen has of the hole stays.
+      if (data.hole && data.hole.hole_id === message.hole_id && data.hole.index === message.index) return { ...data, hole: message };
       // A new hole: the log, the list and the curves start again.
       return { ...data, hole: message, intervals: [], lines: [], recent: EMPTY.recent, latest: {}, done: null };
     case "samples":
@@ -247,13 +285,25 @@ export function apply(data: LiveData, message: ServerMessage): LiveData {
       return { ...data, recent: pushSamples(data.recent, message), latest: lastValues(message) };
     case "interval":
       return { ...data, intervals: [...data.intervals, message.interval] };
+    case "truth": {
+      if (message.on) return { ...data, truth: true };
+      // Rock view is off: what the screen has of the rock is dropped.
+      const hole = data.hole && { ...data.hole };
+      if (hole) delete hole.truth;
+      const status = data.status && { ...data.status };
+      if (status) delete status.truth;
+      const lines = data.lines.filter((line) => line.kind !== "truth");
+      return { ...data, truth: false, hole, status, lines };
+    }
     case "event": {
-      const key = data.lines.length; // lines are only added
+      const key = (data.lines[data.lines.length - 1]?.key ?? -1) + 1;
       const line = message.event
         ? eventLine(key, message.event)
         : message.command
           ? commandLine(key, message.command)
-          : null;
+          : message.truth_event
+            ? truthLine(key, message.truth_event, data.status?.t_s ?? null)
+            : null;
       return line ? { ...data, lines: [...data.lines, line] } : data;
     }
     case "hole_done":

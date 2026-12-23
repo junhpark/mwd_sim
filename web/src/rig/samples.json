@@ -1,0 +1,517 @@
+{
+ "bench": {
+  "site": {
+   "kind": "bench",
+   "bounds": {
+    "origin_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     20.0,
+     12.0,
+     16.0
+    ]
+   },
+   "geometry": {
+    "top_z_m": 16.0,
+    "floor_z_m": 1.0,
+    "face": {
+     "point_m": [
+      10.0,
+      1.0,
+      16.0
+     ],
+     "normal": [
+      0.0,
+      -1.0,
+      0.0
+     ]
+    }
+   },
+   "holes": [
+    {
+     "hole_id": "H001",
+     "index": 0,
+     "collar_m": [
+      7.0,
+      6.0,
+      16.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "length_m": 15.0,
+     "theta_deg": 0.0,
+     "az_deg": 0.0
+    },
+    {
+     "hole_id": "H002",
+     "index": 1,
+     "collar_m": [
+      13.0,
+      6.0,
+      16.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "length_m": 15.0,
+     "theta_deg": 0.0,
+     "az_deg": 0.0
+    }
+   ]
+  },
+  "rig": {
+   "kind": "surface",
+   "method": "ROTARY",
+   "config_id": "R1-A",
+   "rod_length_m": 10.0,
+   "first_rod_length_m": 10.0,
+   "rod_change_s": 90.0,
+   "bit_diameter_m": 0.229,
+   "display": {
+    "stroke_m": 10.0,
+    "feed_length_m": 11.6,
+    "body_m": [
+     7.0,
+     3.4,
+     2.8
+    ],
+    "boom_length_m": 0.0
+   }
+  }
+ },
+ "drift": {
+  "site": {
+   "kind": "drift",
+   "bounds": {
+    "origin_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     8.0,
+     6.0,
+     5.0
+    ]
+   },
+   "geometry": {
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "across": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "centre_m": [
+     1.5,
+     3.0,
+     0.5
+    ],
+    "width_m": 3.5,
+    "floor_z_m": 0.5,
+    "roof_z_m": 3.6,
+    "length_m": 18.0,
+    "face": {
+     "point_m": [
+      1.5,
+      3.0,
+      2.05
+     ],
+     "normal": [
+      -1.0,
+      0.0,
+      0.0
+     ]
+    }
+   },
+   "holes": [
+    {
+     "hole_id": "H001",
+     "index": 0,
+     "collar_m": [
+      1.5,
+      2.0,
+      1.5
+     ],
+     "direction": [
+      1.0,
+      0.0,
+      0.0
+     ],
+     "length_m": 4.0,
+     "theta_deg": 90.0,
+     "az_deg": 90.0
+    },
+    {
+     "hole_id": "H002",
+     "index": 1,
+     "collar_m": [
+      1.5,
+      3.0,
+      1.5
+     ],
+     "direction": [
+      1.0,
+      0.0,
+      0.0
+     ],
+     "length_m": 4.0,
+     "theta_deg": 90.0,
+     "az_deg": 90.0
+    },
+    {
+     "hole_id": "H003",
+     "index": 2,
+     "collar_m": [
+      1.5,
+      4.0,
+      1.5
+     ],
+     "direction": [
+      1.0,
+      0.0,
+      0.0
+     ],
+     "length_m": 4.0,
+     "theta_deg": 90.0,
+     "az_deg": 90.0
+    },
+    {
+     "hole_id": "H004",
+     "index": 3,
+     "collar_m": [
+      1.5,
+      2.0,
+      3.0
+     ],
+     "direction": [
+      1.0,
+      0.0,
+      0.0
+     ],
+     "length_m": 4.0,
+     "theta_deg": 90.0,
+     "az_deg": 90.0
+    },
+    {
+     "hole_id": "H005",
+     "index": 4,
+     "collar_m": [
+      1.5,
+      3.0,
+      3.0
+     ],
+     "direction": [
+      1.0,
+      0.0,
+      0.0
+     ],
+     "length_m": 4.0,
+     "theta_deg": 90.0,
+     "az_deg": 90.0
+    },
+    {
+     "hole_id": "H006",
+     "index": 5,
+     "collar_m": [
+      1.5,
+      4.0,
+      3.0
+     ],
+     "direction": [
+      1.0,
+      0.0,
+      0.0
+     ],
+     "length_m": 4.0,
+     "theta_deg": 90.0,
+     "az_deg": 90.0
+    }
+   ]
+  },
+  "rig": {
+   "kind": "jumbo",
+   "method": "TH",
+   "config_id": "J1-B1",
+   "rod_length_m": 4.3,
+   "first_rod_length_m": 4.3,
+   "rod_change_s": null,
+   "bit_diameter_m": 0.045,
+   "display": {
+    "stroke_m": 4.3,
+    "feed_length_m": 5.5,
+    "body_m": [
+     7.5,
+     2.2,
+     2.3
+    ],
+    "boom_length_m": 4.0
+   }
+  }
+ },
+ "fan": {
+  "site": {
+   "kind": "fan",
+   "bounds": {
+    "origin_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     18.0,
+     8.0,
+     12.5
+    ]
+   },
+   "geometry": {
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "across": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "centre_m": [
+     9.0,
+     4.0,
+     0.2
+    ],
+    "width_m": 4.5,
+    "floor_z_m": 0.2,
+    "roof_z_m": 4.0,
+    "length_m": 18.0,
+    "pivot_m": [
+     9.0,
+     4.0,
+     4.0
+    ]
+   },
+   "holes": [
+    {
+     "hole_id": "H001",
+     "index": 0,
+     "collar_m": [
+      9.0,
+      4.0,
+      4.0
+     ],
+     "direction": [
+      0.819152,
+      0.0,
+      0.573576
+     ],
+     "length_m": 6.0,
+     "theta_deg": 125.0,
+     "az_deg": 90.0
+    },
+    {
+     "hole_id": "H002",
+     "index": 1,
+     "collar_m": [
+      9.0,
+      4.0,
+      4.0
+     ],
+     "direction": [
+      0.469472,
+      0.0,
+      0.882948
+     ],
+     "length_m": 7.0,
+     "theta_deg": 152.0,
+     "az_deg": 90.0
+    },
+    {
+     "hole_id": "H003",
+     "index": 2,
+     "collar_m": [
+      9.0,
+      4.0,
+      4.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "length_m": 7.5,
+     "theta_deg": 180.0,
+     "az_deg": 0.0
+    },
+    {
+     "hole_id": "H004",
+     "index": 3,
+     "collar_m": [
+      9.0,
+      4.0,
+      4.0
+     ],
+     "direction": [
+      -0.469472,
+      0.0,
+      0.882948
+     ],
+     "length_m": 7.0,
+     "theta_deg": 152.0,
+     "az_deg": 270.0
+    },
+    {
+     "hole_id": "H005",
+     "index": 4,
+     "collar_m": [
+      9.0,
+      4.0,
+      4.0
+     ],
+     "direction": [
+      -0.819152,
+      0.0,
+      0.573576
+     ],
+     "length_m": 6.0,
+     "theta_deg": 125.0,
+     "az_deg": 270.0
+    }
+   ]
+  },
+  "rig": {
+   "kind": "longhole",
+   "method": "TH",
+   "config_id": "L1-B1",
+   "rod_length_m": 1.8,
+   "first_rod_length_m": 1.8,
+   "rod_change_s": 40.0,
+   "bit_diameter_m": 0.102,
+   "display": {
+    "stroke_m": 1.8,
+    "feed_length_m": 2.7,
+    "body_m": [
+     6.0,
+     2.0,
+     2.1
+    ],
+    "boom_length_m": 1.6
+   }
+  }
+ },
+ "dth": {
+  "site": {
+   "kind": "bench",
+   "bounds": {
+    "origin_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     16.0,
+     12.0,
+     9.0
+    ]
+   },
+   "geometry": {
+    "top_z_m": 9.0,
+    "floor_z_m": 1.0,
+    "face": {
+     "point_m": [
+      8.0,
+      2.0,
+      9.0
+     ],
+     "normal": [
+      0.0,
+      -1.0,
+      0.0
+     ]
+    }
+   },
+   "holes": [
+    {
+     "hole_id": "H001",
+     "index": 0,
+     "collar_m": [
+      4.0,
+      6.0,
+      9.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "length_m": 8.0,
+     "theta_deg": 0.0,
+     "az_deg": 0.0
+    },
+    {
+     "hole_id": "H002",
+     "index": 1,
+     "collar_m": [
+      8.0,
+      6.0,
+      9.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "length_m": 8.0,
+     "theta_deg": 0.0,
+     "az_deg": 0.0
+    },
+    {
+     "hole_id": "H003",
+     "index": 2,
+     "collar_m": [
+      12.0,
+      6.0,
+      9.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "length_m": 8.0,
+     "theta_deg": 0.0,
+     "az_deg": 0.0
+    }
+   ]
+  },
+  "rig": {
+   "kind": "surface",
+   "method": "DTH",
+   "config_id": "D1-A",
+   "rod_length_m": 6.0,
+   "first_rod_length_m": 6.0,
+   "rod_change_s": 60.0,
+   "bit_diameter_m": 0.165,
+   "display": {
+    "stroke_m": 6.0,
+    "feed_length_m": 7.6,
+    "body_m": [
+     7.0,
+     3.4,
+     2.8
+    ],
+    "boom_length_m": 0.0
+   }
+  }
+ }
+}

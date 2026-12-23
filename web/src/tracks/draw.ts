@@ -454,6 +454,12 @@ function drawHeader(ctx: CanvasRenderingContext2D, scene: Scene, box: TrackBox):
   }
 }
 
+/** Is a colour ("#rrggbb") nearer to black than to white? */
+export function isDark(color: string): boolean {
+  const value = Number.parseInt(color.slice(1), 16);
+  return 0.299 * ((value >> 16) & 255) + 0.587 * ((value >> 8) & 255) + 0.114 * (value & 255) < 128;
+}
+
 function drawMainAxis(ctx: CanvasRenderingContext2D, scene: Scene): void {
   const { layout, colors, view } = scene;
   const main = mainScale(scene);
@@ -481,7 +487,8 @@ function drawMainAxis(ctx: CanvasRenderingContext2D, scene: Scene): void {
       }
     }
   }
-  ctx.globalCompositeOperation = "multiply";
+  // Over the curves without hiding them: darker on a light surface, lighter on a dark one.
+  ctx.globalCompositeOperation = isDark(colors.surface) ? "screen" : "multiply";
   ctx.stroke();
   ctx.globalCompositeOperation = "source-over";
   if (depth) {

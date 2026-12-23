@@ -28,6 +28,7 @@ from typing import Any
 
 import yaml
 
+from mwd_sim.catalog import scenario_files
 from mwd_sim.contract.reader import RunData, read_run
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -276,7 +277,7 @@ class Workspace:
         for directory, source in sources:
             if not directory.is_dir():
                 continue
-            for path in sorted(directory.glob("*.yaml")):
+            for path in scenario_files(directory):
                 if path.stem in seen:
                     continue
                 seen.add(path.stem)
@@ -301,7 +302,7 @@ class Workspace:
         path = inside(
             self.scenarios_dir / f"{check_name(name, 'scenario name')}.yaml", self.scenarios_dir
         )
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     # ------------------------------------------------------------- comparisons
@@ -313,7 +314,9 @@ class Workspace:
         path = inside(
             self.compare_dir / f"{check_name(compare_id, 'compare id')}.json", self.compare_dir
         )
-        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        path.write_text(
+            json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+        )
         return path
 
     def read_compare(self, compare_id: str) -> dict[str, Any]:

@@ -97,7 +97,7 @@ def test_example_gives_byte_identical_csv_for_the_same_seeds(tmp_path: Path) -> 
     write_run(run_scenario(cfg), tmp_path / "a", plots=False)
     write_run(run_scenario(cfg), tmp_path / "b", plots=False)
     files = sorted(p.relative_to(tmp_path / "a") for p in (tmp_path / "a").rglob("*.csv"))
-    assert {"log/sample.csv", "truth/sample_truth.csv"} <= {str(f) for f in files}
+    assert {"log/sample.csv", "truth/sample_truth.csv"} <= {f.as_posix() for f in files}
     for file in files:
         assert (tmp_path / "a" / file).read_bytes() == (tmp_path / "b" / file).read_bytes(), file
 

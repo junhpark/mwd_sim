@@ -407,8 +407,18 @@ def test_t12_the_same_specification_gives_the_same_bundle(
     assert (tmp_path / "again" / "bundle.yaml").read_bytes() == (root / "bundle.yaml").read_bytes()
 
 
-def test_t12_grouping_by_hole_keeps_a_hole_together_across_variants(tmp_path: Path) -> None:
-    splits = build_t12(tmp_path / "by_hole", group_by="hole", holdout=[])
+def test_t12_grouping_by_hole_keeps_a_hole_together_across_variants(
+    t12: tuple[Path, pd.DataFrame],
+) -> None:
+    from mwd_sim.dataset import bundle
+
+    # The holes of the bundle, split again by hole with nothing set aside. (The split is
+    # assigned from the list of holes; the runs are not needed a second time.)
+    holes = t12[1][["variant_id", "hole_id", "site", "bench"]]
+    by_hole = bundle.load_spec(T12_SPEC).split.model_copy(
+        update={"group_by": "hole", "holdout": []}
+    )
+    splits = bundle.assign_splits(holes, by_hole)
     assert set(splits["split"]) == {"train", "val", "test"}
     # The same hole of the same bench, drilled with either tool, is in one split.
     assert (splits.groupby(["bench", "hole_id"])["split"].nunique() == 1).all()
@@ -416,5 +426,5 @@ def test_t12_grouping_by_hole_keeps_a_hole_together_across_variants(tmp_path: Pa
     counts = splits.drop_duplicates(["bench", "hole_id"])["split"].value_counts()
     assert counts.to_dict() == {"train": 12, "val": 12, "test": 12}
     # Another seed shuffles the groups another way.
-    other = build_t12(tmp_path / "other", group_by="hole", holdout=[], seed=5)
+    other = bundle.assign_splits(holes, by_hole.model_copy(update={"seed": 5}))
     assert other["split"].tolist() != splits["split"].tolist()

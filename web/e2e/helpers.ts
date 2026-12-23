@@ -64,3 +64,38 @@ export function pixelsNear(colors: Map<string, number>, rgb: [number, number, nu
   }
   return total;
 }
+
+/**
+ * Leave the drill screen and end its session, so that the server has room for the
+ * sessions of the next tests. The record that ending makes is removed.
+ */
+export async function endDrill(page: Page): Promise<void> {
+  const id = new URL(page.url()).pathname.match(/\/drill\/([0-9a-f]+)$/)?.[1];
+  expect(id, "the page is a drill screen").toBeTruthy();
+  await page.goto("about:blank");
+  const done = await page.request.post(`/api/sessions/${id}/finish`);
+  expect(done.ok()).toBe(true);
+  const { run_id: runId } = (await done.json()) as { run_id: string };
+  expect((await page.request.delete(`/api/runs/${encodeURIComponent(runId)}`)).ok()).toBe(true);
+}
+
+// Words of the code and the documents that the site screen and the drill screen do
+// not use (docs/PHASE5.md, design 7: the left column, and "engine", "YAML", "seed").
+export const INNER_WORDS = [
+  "시나리오",
+  "프리셋",
+  "실행",
+  "수동 조작",
+  "전략 비교",
+  "준정적",
+  "시간 영역",
+  "정답",
+  "측정 자료",
+  "표본",
+  "품질 비트",
+  "설정판",
+  "엔진",
+  "YAML",
+  "시드",
+  "truth",
+];

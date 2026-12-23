@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+from functools import cache
 from typing import Any
 
 import numpy as np
@@ -13,6 +14,7 @@ from pydantic import ValidationError
 from mwd_sim import units
 from mwd_sim.config import Scenario
 from mwd_sim.contract.check import check_log
+from mwd_sim.engine import RunResult
 from mwd_sim.equipment.rig_config import EquipmentError
 from mwd_sim.equipment.tools import air_table
 from mwd_sim.mechanics import pneumatics as pn
@@ -131,8 +133,14 @@ def dth_raw(compressor_m3_per_min: float | None = None, **updates: Any) -> dict[
     return time_raw(entry, 0.5, **updates)
 
 
+@cache
+def enough_air() -> RunResult:
+    """The DTH hole with a compressor that holds the set pressure (read by two tests)."""
+    return run(dth_raw(30.0))
+
+
 def test_a_small_compressor_cannot_hold_the_set_pressure() -> None:
-    enough, short = run(dth_raw(30.0)), run(dth_raw(20.0))
+    enough, short = enough_air(), run(dth_raw(20.0))
     table_p, table_q = table()
     inlet, flow, status = pn.operating_point(24 * BAR, 20.0 * PER_MIN, table_p, table_q)
     assert status == pn.SUPPLY_SHORT
@@ -158,7 +166,7 @@ def test_a_small_compressor_cannot_hold_the_set_pressure() -> None:
 
 
 def test_return_velocity_is_written_to_the_truth_side() -> None:
-    result = run(dth_raw(30.0))
+    result = enough_air()
     truth = result.interval_truth[result.interval_truth["from_md_m"] >= 0.2]
     rig = result.rig_configs[0]
     table_p, table_q = table()

@@ -25,8 +25,10 @@ export function fetchCached<T>(path: string, params?: Params): Promise<T> {
 }
 
 export function forgetCached(prefix: string): void {
-  for (const key of [...cache.keys()]) {
-    if (key.startsWith(`/api${prefix}`)) cache.delete(key);
+  for (const kept of [cache, bytesCache]) {
+    for (const key of [...kept.keys()]) {
+      if (key.startsWith(`/api${prefix}`)) kept.delete(key);
+    }
   }
 }
 

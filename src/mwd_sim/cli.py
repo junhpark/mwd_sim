@@ -233,7 +233,9 @@ def presets(
     found = _scenario_dir(directory)
     if found is None:
         raise _fail("no scenarios directory found; pass one with --dir")
-    files = sorted(found.glob("*.yaml"))
+    from mwd_sim.catalog import scenario_files
+
+    files = scenario_files(found)
     if not files:
         raise _fail(f"no scenario files in {found}")
     for path in files:
@@ -245,10 +247,11 @@ def presets(
 def _run_examples(store: Workspace, preset_dir: Path) -> None:
     """Run every preset scenario that has no run of its name in the workspace yet."""
     from mwd_sim.api.common import write_new_run
+    from mwd_sim.catalog import scenario_files
     from mwd_sim.engine import run_scenario
 
     have = {info.name for info in store.list_runs()}
-    for path in sorted(preset_dir.glob("*.yaml")):
+    for path in scenario_files(preset_dir):
         cfg = _load(path)
         if cfg.name in have:
             continue
@@ -256,8 +259,36 @@ def _run_examples(store: Workspace, preset_dir: Path) -> None:
         write_new_run(store, cfg.name, run_scenario(cfg))
 
 
+# What the built UI is made from, relative to web/. A change to any of them after the
+# last build makes ``--build`` build again.
+UI_SOURCES = ("src", "index.html", "package.json", "package-lock.json", "vite.config.ts")
+
+
+def _newest(paths: list[Path]) -> float:
+    """The latest modification time under the given files and directories (0 if none)."""
+    newest = 0.0
+    for path in paths:
+        files = [path] if path.is_file() else path.rglob("*") if path.is_dir() else []
+        for file in files:
+            if file.is_file():
+                newest = max(newest, file.stat().st_mtime)
+    return newest
+
+
+def ui_build_reason(web_dir: Path, static_dir: Path) -> str | None:
+    """Why the web UI has to be built: there is no build, or a source of it is newer
+    than the build. None if the build is up to date."""
+    built = static_dir / "index.html"
+    if not built.is_file():
+        return f"there is no build in {static_dir}"
+    if _newest([web_dir / name for name in UI_SOURCES]) > built.stat().st_mtime:
+        return "the sources are newer than the build"
+    return None
+
+
 def _build_ui(web_dir: Path) -> None:
-    """Build the web UI (``npm ci`` and ``npm run build`` in ``web/``)."""
+    """Build the web UI (``npm run build`` in ``web/``; ``npm ci`` first when the
+    installed packages are missing or older than the package files)."""
     import shutil
     import subprocess
 
@@ -268,7 +299,12 @@ def _build_ui(web_dir: Path) -> None:
         raise _fail(
             f"--build: {web_dir} has no package.json (run from a checkout of the repository)"
         )
-    for args in (["ci"], ["run", "build"]):
+    installed = web_dir / "node_modules" / ".package-lock.json"
+    packages = _newest([web_dir / "package.json", web_dir / "package-lock.json"])
+    steps = [["run", "build"]]
+    if not installed.is_file() or packages > installed.stat().st_mtime:
+        steps.insert(0, ["ci"])
+    for args in steps:
         shown = "npm " + " ".join(args)
         typer.echo(f"$ {shown}  (in {web_dir})")
         if subprocess.run([npm, *args], cwd=web_dir, check=False).returncode != 0:
@@ -295,7 +331,8 @@ def serve(
         typer.Option("--static", help="Directory with the built web UI (default: web/dist)"),
     ] = None,
     build: Annotated[
-        bool, typer.Option("--build", help="Build the web UI first if it is not built")
+        bool,
+        typer.Option("--build", help="Build the web UI first if it is missing or out of date"),
     ] = False,
     open_browser: Annotated[
         bool, typer.Option("--open", help="Open the UI in the browser")
@@ -321,8 +358,11 @@ def serve(
         if not path.is_dir():
             raise _fail(f"{path}: not a directory")
     static_dir = static or default_static_dir()
-    if build and not (static_dir / "index.html").is_file():
-        _build_ui(static_dir.parent)
+    if build:
+        reason = ui_build_reason(static_dir.parent, static_dir)
+        if reason is not None:
+            typer.echo(f"building the web UI: {reason}")
+            _build_ui(static_dir.parent)
     preset_dir = _scenario_dir(scenarios)
     if scenarios is not None and preset_dir is None:
         raise _fail(f"{scenarios}: not a directory")

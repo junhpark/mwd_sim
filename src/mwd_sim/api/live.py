@@ -1,10 +1,13 @@
-"""Manual control behind the websocket (docs/PHASE4.md, design 5).
+"""Manual control behind the websocket (docs/PHASE4.md, design 5; docs/PHASE5.md,
+design 6).
 
 A :class:`LiveSession` holds one :class:`~mwd_sim.engine.session.ManualSession` and
 turns it into messages: what the samples, closed intervals, events and command
 outcomes of a stretch of simulated time look like on the wire. It computes nothing of
 its own; the numbers come from the engine. Truth (the rock along the hole, the true
-hole bottom) is only in the messages of a session that was made with ``truth`` on.
+hole bottom, where the rock changes) is only in the messages of a session whose
+``truth`` is on: it is set when the session is made and by the message ``truth``.
+Turning it on or off changes what is sent, never what is drilled.
 
 The websocket route calls :meth:`LiveSession.tick` every 0.1 s of wall time and
 :meth:`LiveSession.handle` for every message of the screen.
@@ -30,10 +33,11 @@ from mwd_sim.engine.run import RunResult
 from mwd_sim.engine.session import ManualSession
 from mwd_sim.engine.time_domain import HoleRun
 from mwd_sim.measurement.logger import IntervalRow
-from mwd_sim.report.view import json_list
+from mwd_sim.report import console, site
+from mwd_sim.report.view import grid_field, grid_info, json_list
 
 TICK_S = 0.1  # wall time between two stretches of simulated time
-SPEEDS: tuple[float, ...] = (1.0, 5.0, 20.0)  # times real time; "max" is the fourth choice
+SPEEDS: tuple[float, ...] = (1.0, 5.0, 20.0, 60.0)  # times real time; "max" is one more
 MAX_BUDGET_S = 0.06  # wall time that one stretch at "max" may take
 MAX_STEP_S = 2.0  # simulated time between two looks at the clock at "max"
 MAX_SESSIONS = 4
@@ -74,10 +78,21 @@ def _plain(row: dict[str, Any]) -> dict[str, Any]:
 class LiveSession:
     """One session of manual control and its state on the wire."""
 
-    def __init__(self, session_id: str, cfg: Scenario, truth: bool, name: str) -> None:
+    def __init__(
+        self,
+        session_id: str,
+        cfg: Scenario,
+        truth: bool,
+        name: str,
+        title: str | None = None,
+        speed: float = 1.0,
+    ) -> None:
         self.session_id = session_id
         self.name = name
+        self.title = title  # of the site card that the session was made from
         self.truth = truth
+        # The site as the scenario gives it: a session drills a fan as a list of holes.
+        self.described = site.describe(cfg)
         self.lock = threading.Lock()
         self.finishing = threading.Lock()  # held while the run is written
         self.session = ManualSession(
@@ -88,10 +103,11 @@ class LiveSession:
             on_command=self._on_command,
         )
         self.running = False
-        self.speed: float | None = 1.0  # None: as fast as the server computes
+        self.speed: float | None = speed  # None: as fast as the server computes
         self.run_id: str | None = None
         self.connection = 0  # counts the connections; the newest one owns the session
         self.connected = False
+        self.discarded = False  # thrown away without a record: its screen is told so
         self.left_at = time.monotonic()
         self._samples: list[dict[str, Any]] = []
         self._closed: list[IntervalRow] = []
@@ -107,7 +123,12 @@ class LiveSession:
         self.taken = 0
         self.dropped = 0
         self._window = {key: (low, high) for key, (low, high) in self.session.limits().items()}
+        self._marks: list[dict[str, Any]] = []  # where the rock of the hole changes (truth)
+        self._marks_passed = 0
         self._open_hole()
+        assert self._run is not None
+        channels = [*self._run.channels, "rop_m_s"]  # the rate is a column of its own
+        self.console = console.console(self.session.rig, channels)
 
     # ---------------------------------------------------------------- callbacks
 
@@ -130,6 +151,10 @@ class LiveSession:
         self._events_sent = 0
         self._last = {}
         self.intervals, self.events, self.commands = [], [], []
+        plan = self._run.plan
+        names = tuple(self.session.cfg.geology.unit_names)
+        self._marks = site.rock_marks(plan.dz_m, plan.rock.unit_id, plan.rock.is_void, names)
+        self._marks_passed = 0
         return True
 
     @property
@@ -183,8 +208,39 @@ class LiveSession:
                 "unit_id": json_list(rock.unit_id),
                 "is_void": json_list(np.asarray(rock.is_void, dtype=bool)),
                 "units": list(self.session.cfg.geology.unit_names),
+                "marks": self._marks,
             }
         return message
+
+    def _passed_marks(self) -> list[dict[str, Any]]:
+        """The changes of the rock that the hole bottom has passed since the last
+        call. They are counted with truth off as well, so that turning it on does not
+        bring up old ones."""
+        run = self._run
+        assert run is not None
+        bottom = run.bottom_true_m
+        first = self._marks_passed
+        while self._marks_passed < len(self._marks) and (
+            self._marks[self._marks_passed]["md_m"] <= bottom
+        ):
+            self._marks_passed += 1
+        return self._marks[first : self._marks_passed]
+
+    def geology(self) -> dict[str, Any]:
+        """The rock grid of the session (truth)."""
+        self._need_truth()
+        cfg = self.session.cfg
+        features = cfg.geology.model_dump(mode="json", by_alias=True).get("features") or []
+        return grid_info(self.session.grid, features)
+
+    def geology_field(self, name: str) -> bytes:
+        """One field of the rock grid of the session as raw bytes (truth)."""
+        self._need_truth()
+        return grid_field(self.session.grid, name)
+
+    def _need_truth(self) -> None:
+        if not self.truth:
+            raise ApiError(403, "truth_off", "the rock is shown only while rock view is on")
 
     def status(self) -> dict[str, Any]:
         run = self._run
@@ -205,6 +261,7 @@ class LiveSession:
             "t_s": _number(run.hole_time_s),
             "md_m": _number(last.get("md_m")),
             "bottom_m": _number(last.get("bottom_m", 0.0)),
+            "rod_count": int(run.rod_count),  # the logger's channel, as in the time log
             "mode": run.settings["mode"],
             "settings": self._display(run.settings),
             "planned": self._display(run.planned_settings),
@@ -225,7 +282,13 @@ class LiveSession:
             "type": "hello",
             "session_id": self.session_id,
             "name": self.name,
+            "title": self.title,
             "truth": self.truth,
+            "site": self.described["site"],
+            "rig": self.described["rig"],
+            "gauges": self.console["gauges"],
+            "warning_states": self.console["warning_states"],
+            "warning_events": self.console["warning_events"],
             "config_id": rig.config_id,
             "method": rig.method,
             "channels": list(run.channels),
@@ -293,6 +356,9 @@ class LiveSession:
                 self.dropped += 1
             self.commands.append(plain)
             out.append({"type": "event", "command": plain})
+        passed = self._passed_marks()
+        if self.truth:
+            out.extend({"type": "event", "truth_event": mark} for mark in passed)
         return out
 
     def tick(self, wall_s: float = TICK_S) -> list[dict[str, Any]]:
@@ -362,6 +428,13 @@ class LiveSession:
                 self.speed = float(value)
             else:
                 raise ValueError(f"speed is one of {[*SPEEDS, 'max']}")
+        elif kind == "truth":
+            on = message.get("on")
+            if not isinstance(on, bool):
+                raise ValueError("on is true or false")
+            self.truth = on
+            # On: the rock of the hole in progress. Off: the screen drops what it has.
+            return [{"type": "truth", "on": on}, *([self.hole_message()] if on else [])]
         elif kind == "next_hole":
             if self.hole_open:
                 raise ValueError("the hole in progress is not done")
@@ -421,10 +494,17 @@ class Sessions:
         now = time.monotonic()
         with self._lock:
             for key, session in list(self._sessions.items()):
-                if not session.connected and now - session.left_at > self.idle_s:
+                if not session.connected and now - session.left_at >= self.idle_s:
                     del self._sessions[key]
 
-    def create(self, cfg: Scenario, truth: bool, name: str) -> LiveSession:
+    def create(
+        self,
+        cfg: Scenario,
+        truth: bool,
+        name: str,
+        title: str | None = None,
+        speed: float = 1.0,
+    ) -> LiveSession:
         self.sweep()
         with self._lock:
             if len(self._sessions) >= self.limit:
@@ -435,7 +515,7 @@ class Sessions:
                     "abandoned one is dropped",
                 )
         try:
-            session = LiveSession(secrets.token_hex(6), cfg, truth, name)
+            session = LiveSession(secrets.token_hex(6), cfg, truth, name, title, speed)
         except ValueError as error:
             raise ApiError(422, "invalid_scenario", str(error)) from None
         with self._lock:

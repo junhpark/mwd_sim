@@ -359,7 +359,7 @@ def test_presets_and_saved_scenarios(client: TestClient, ws: Workspace) -> None:
 
     saved = client.put("/api/presets/my_case", json={"yaml": small(1)})
     assert saved.status_code == 200 and saved.json()["source"] == "workspace"
-    assert (ws.scenarios_dir / "my_case.yaml").read_text() == small(1)
+    assert (ws.scenarios_dir / "my_case.yaml").read_text(encoding="utf-8") == small(1)
     presets = {p["name"]: p for p in client.get("/api/presets").json()["presets"]}
     assert presets["my_case"]["source"] == "workspace"
     assert client.get("/api/presets/my_case").json()["yaml"] == small(1)
@@ -411,12 +411,9 @@ def test_download_and_delete(client: TestClient, ws: Workspace, tmp_path: Path) 
 
 
 def test_read_only_runs_are_not_deleted(tmp_path: Path) -> None:
-    from mwd_sim.contract.writer import write_run
+    from .conftest import write_example
 
-    from .conftest import example
-
-    outside = tmp_path / "elsewhere" / "kept"
-    write_run(example("drift_percussive_time"), outside, plots=False)
+    outside = write_example("drift_percussive_time", tmp_path / "elsewhere" / "kept")
     client = TestClient(create_app(Workspace(tmp_path / "ws", extra=[outside])))
     response = client.delete("/api/runs/kept")
     assert response.status_code == 403 and detail(response)["code"] == "read_only"

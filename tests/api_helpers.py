@@ -6,10 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from mwd_sim.contract.importer import import_csv, load_mapping
-from mwd_sim.contract.writer import write_run
 from mwd_sim.store import Workspace
 
-from .conftest import SCENARIO_DIR, example
+from .conftest import SCENARIO_DIR, write_example
 
 IMPORT_DIR = Path(__file__).resolve().parents[1] / "examples" / "import"
 
@@ -19,7 +18,7 @@ def make_workspace(root: Path, names: tuple[str, ...] = ("drift_percussive_time"
     example log as run ``imported``."""
     ws = Workspace(root, scenario_dirs=[SCENARIO_DIR])
     for name in names:
-        write_run(example(name), ws.runs_dir / name, plots=False)
+        write_example(name, ws.runs_dir / name)
     import_csv(
         IMPORT_DIR / "vendor_log.csv",
         load_mapping(IMPORT_DIR / "mapping.yaml"),

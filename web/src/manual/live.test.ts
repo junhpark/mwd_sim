@@ -27,18 +27,44 @@ const status: Status = {
   t_s: 0,
   md_m: null,
   bottom_m: 0,
+  rod_count: 1,
   mode: "const_feed_force",
   settings: { rpm: null },
   planned: { rpm: 90 },
   open_events: [],
   commands: { taken: 0, dropped: 0 },
 };
-const hole: HoleInfo = { type: "hole", hole_id: "H001", index: 0, length_m: 3 };
+const hole: HoleInfo = {
+  type: "hole",
+  hole_id: "H001",
+  index: 0,
+  length_m: 3,
+  collar_m: [4, 5, 16],
+  theta_deg: 0,
+  az_deg: 0,
+};
 const hello: Hello = {
   type: "hello",
   session_id: "s",
   name: "n",
+  title: null,
   truth: false,
+  site: {
+    kind: "bench",
+    bounds: { origin_m: [0, 0, 0], size_m: [20, 12, 16] },
+    geometry: { floor_z_m: 1, top_z_m: 16 },
+    holes: [],
+  },
+  rig: {
+    kind: "surface",
+    method: "ROTARY",
+    config_id: "R1-A",
+    bit_diameter_m: 0.229,
+    display: { stroke_m: 10, feed_length_m: 11.6, body_m: [7, 3.4, 2.8], boom_length_m: 0 },
+  },
+  gauges: [],
+  warning_states: [],
+  warning_events: [],
   config_id: "R1-A",
   method: "ROTARY",
   channels: ["rpm"],
@@ -108,6 +134,21 @@ describe("apply", () => {
 });
 
 describe("pushSamples", () => {
+  it("keeps the log when the hole in progress comes again with its rock", () => {
+    let data = apply(EMPTY, hello);
+    data = apply(data, { type: "interval", interval: { from_md_m: 0, to_md_m: 0.1 } });
+    const rows = data.intervals.length;
+    expect(rows).toBeGreaterThan(0);
+    const rock = { md_m: [0.5], unit_id: [0], is_void: [false], units: ["soft"], marks: [] };
+    data = apply(data, { type: "truth", on: true });
+    data = apply(data, { ...hole, truth: rock });
+    expect(data.hole?.truth).toEqual(rock);
+    expect(data.intervals).toHaveLength(rows);
+    // Another hole starts the log again.
+    data = apply(data, { ...hole, hole_id: "H002", index: 1 });
+    expect(data.intervals).toHaveLength(0);
+  });
+
   it("keeps the last window of simulated time", () => {
     let recent = pushSamples({ t: [], series: {} }, samples([0, 10, 20], [1, 2, 3]), 25);
     recent = pushSamples(recent, samples([30, 40], [4, null]), 25);
@@ -130,7 +171,7 @@ describe("helpers", () => {
   });
 
   it("joins the rock samples of a hole into runs", () => {
-    const truth = { md_m: [0.5, 1.5, 2.5, 3.5], unit_id: [2, 2, 1, 1], is_void: [false, false, true, false], units: [] };
+    const truth = { md_m: [0.5, 1.5, 2.5, 3.5], unit_id: [2, 2, 1, 1], is_void: [false, false, true, false], units: [], marks: [] };
     expect(rockRuns(truth, 4)).toEqual([
       { from: 0, to: 2, unit: 2, open: false },
       { from: 2, to: 3, unit: 1, open: true },

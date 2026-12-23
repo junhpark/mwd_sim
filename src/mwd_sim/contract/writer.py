@@ -31,6 +31,19 @@ FLOAT_FORMAT = "%.6g"  # six significant digits
 TIME_FORMAT = "%.3f"  # elapsed time of the time log: the sample spacing must survive
 
 
+def _float_text(values: pd.Series) -> np.ndarray:
+    """A float column as its text in the CSV; missing values stay missing.
+
+    The text is that of ``to_csv(float_format=FLOAT_FORMAT)``. pandas formats a float
+    column value by value through several function calls, which took most of the time
+    of writing a run; formatting the column here is about three times as fast.
+    """
+    array = values.to_numpy(dtype=float, na_value=np.nan)
+    text = np.array([FLOAT_FORMAT % value for value in array.tolist()], dtype=object)
+    text[np.isnan(array)] = np.nan
+    return text
+
+
 def write_table(name: str, frame: pd.DataFrame, root: Path) -> Path:
     """Write one table of the contract below ``root`` and return its path.
 
@@ -42,6 +55,13 @@ def write_table(name: str, frame: pd.DataFrame, root: Path) -> Path:
     frame = tables.conform(name, frame)
     if "t_s" in frame.columns:
         frame["t_s"] = frame["t_s"].map(lambda value: TIME_FORMAT % value)
+    frame = pd.DataFrame(
+        {
+            column: _float_text(frame[column]) if frame[column].dtype.kind == "f" else frame[column]
+            for column in frame.columns
+        },
+        columns=frame.columns,
+    )
     frame.to_csv(
         path, index=False, float_format=FLOAT_FORMAT, lineterminator="\n", encoding="utf-8"
     )
@@ -168,7 +188,9 @@ def _sha256(path: Path) -> str:
 
 def _write_yaml(data: Any, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    path.write_text(
+        yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8", newline="\n"
+    )
 
 
 RUN_KINDS = ("simulated", "manual", "imported")
@@ -256,5 +278,5 @@ def write_manifest(
         "files": files,
     }
     path = out / "manifest.json"
-    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     return path

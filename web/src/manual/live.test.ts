@@ -134,6 +134,21 @@ describe("apply", () => {
 });
 
 describe("pushSamples", () => {
+  it("keeps the log when the hole in progress comes again with its rock", () => {
+    let data = apply(EMPTY, hello);
+    data = apply(data, { type: "interval", interval: { from_md_m: 0, to_md_m: 0.1 } });
+    const rows = data.intervals.length;
+    expect(rows).toBeGreaterThan(0);
+    const rock = { md_m: [0.5], unit_id: [0], is_void: [false], units: ["soft"], marks: [] };
+    data = apply(data, { type: "truth", on: true });
+    data = apply(data, { ...hole, truth: rock });
+    expect(data.hole?.truth).toEqual(rock);
+    expect(data.intervals).toHaveLength(rows);
+    // Another hole starts the log again.
+    data = apply(data, { ...hole, hole_id: "H002", index: 1 });
+    expect(data.intervals).toHaveLength(0);
+  });
+
   it("keeps the last window of simulated time", () => {
     let recent = pushSamples({ t: [], series: {} }, samples([0, 10, 20], [1, 2, 3]), 25);
     recent = pushSamples(recent, samples([30, 40], [4, null]), 25);

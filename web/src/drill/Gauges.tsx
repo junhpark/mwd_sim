@@ -34,7 +34,7 @@ function Gauge({ gauge, stored }: { gauge: GaugeInfo; stored: Value | undefined 
           </span>
         )}
       </figcaption>
-      <svg viewBox="0 0 120 92" role="img" aria-label={`${name} ${value == null ? S.viewer.blank : value.toFixed(decimals)} ${gauge.unit}`}>
+      <svg viewBox="0 0 120 92" role="img" aria-label={`${name} ${value == null ? T.noValue : `${value.toFixed(decimals)} ${gauge.unit}`}`}>
         <path className="dial-track" d={arcPath(CX, CY, R, -SWEEP_DEG, SWEEP_DEG)} />
         {gauge.bands.map((band) => (
           <path
@@ -55,7 +55,7 @@ function Gauge({ gauge, stored }: { gauge: GaugeInfo; stored: Value | undefined 
       {/* The number is a box of a fixed width, so that nothing moves when its digits change. */}
       <div className="dial-number">
         <span className="dial-value" data-testid={`value-${gauge.channel}`}>
-          {value == null ? S.viewer.blank : value.toFixed(decimals)}
+          {value == null ? "–" : value.toFixed(decimals)}
         </span>
         <span className="dial-unit">{gauge.unit}</span>
       </div>

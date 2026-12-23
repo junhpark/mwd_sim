@@ -4,17 +4,21 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
-import { forgetCached } from "../api/resource";
+import type { Schemas } from "../api/client";
+import { forgetCached, useBytes, useResource } from "../api/resource";
 import { Commands, Settings } from "../drill/Controls";
 import { EventList } from "../drill/EventList";
 import { Gauges } from "../drill/Gauges";
 import { HoleMap } from "../drill/HoleMap";
 import { LiveLog } from "../drill/LiveLog";
 import type { Reading } from "../drill/motion";
+import { ROCK_VIEWS, type RockGrid, type RockView } from "../drill/rock";
 import { warningsOf } from "../drill/warning";
 import { formatDuration } from "../format";
 import type { Speed } from "../manual/live";
 import { type CameraName, CAMERAS } from "../rig/camera";
+import { hexToRgb, slotColor } from "../scene/colors";
+import { fieldArray, gridOf } from "../scene/grid";
 import { useLive } from "../state/live";
 import { useMeta } from "../state/meta";
 import { useSession } from "../state/session";
@@ -44,6 +48,40 @@ export function Drill() {
   const [follow, setFollow] = useState(false);
   const [autoNext, setAutoNext] = useState(drive === "auto");
   const [countdown, setCountdown] = useState<number | null>(null);
+  // Rock view. The server sends the rock only while it is on (`data.truth`); what is
+  // shown of it ("drilled" or "all") is a choice of this screen.
+  const [shown, setShown] = useState<"drilled" | "all">("drilled");
+  const rockView: RockView = data.truth ? shown : "hidden";
+  const chooseRock = (view: RockView) => {
+    if (view !== "hidden") setShown(view);
+    if ((view !== "hidden") !== data.truth) send({ type: "truth", on: view !== "hidden" });
+  };
+  const rockPath = `/sessions/${sessionId}/geology`;
+  const geology = useResource<Schemas["Geology"]>(data.truth ? rockPath : null);
+  const fields = geology.data?.fields ?? [];
+  const unitField = fields.find((field) => field.name === "unit_id");
+  const hasVoids = fields.some((field) => field.name === "is_void" && (field.max ?? 0) > 0);
+  const unitBytes = useBytes(data.truth && unitField ? `${rockPath}/unit_id.bin` : null);
+  const voidBytes = useBytes(data.truth && hasVoids ? `${rockPath}/is_void.bin` : null);
+  const rock = useMemo<RockGrid | null>(() => {
+    const grid = gridOf(geology.data);
+    if (!grid || !unitField || !unitBytes.data || (hasVoids && !voidBytes.data)) return null;
+    return {
+      grid,
+      units: fieldArray(unitBytes.data, unitField.dtype),
+      voids: voidBytes.data ? fieldArray(voidBytes.data, "uint8") : null,
+    };
+  }, [geology.data, unitField, unitBytes.data, hasVoids, voidBytes.data]);
+  // Rock view off: the screen drops what it holds of the rock.
+  const truthOn = data.truth;
+  useEffect(() => {
+    if (!truthOn) forgetCached(rockPath);
+  }, [truthOn, rockPath]);
+  const palette = meta?.tracks.colors;
+  const rockColors = useMemo(
+    () => ({ unit: slotColor(palette?.categorical ?? ["#888888"]), open: hexToRgb(palette?.void ?? "#888888") }),
+    [palette],
+  );
 
   useEffect(() => {
     connect(sessionId);
@@ -200,6 +238,24 @@ export function Drill() {
         >
           {warnings.length > 0 ? `${T.warning} · ${warnings.join(", ")}` : T.warningOff}
         </span>
+        <span className="console-rock" title={T.rockNote}>
+          <span className="console-label">{T.rock}</span>
+          <span className="segmented" role="radiogroup" aria-label={T.rock}>
+            {ROCK_VIEWS.map((view) => (
+              <button
+                key={view}
+                type="button"
+                role="radio"
+                aria-checked={rockView === view}
+                className={rockView === view ? "segment on" : "segment"}
+                data-testid={`rock-${view}`}
+                onClick={() => chooseRock(view)}
+              >
+                {T.rockViews[view]}
+              </button>
+            ))}
+          </span>
+        </span>
         <button className="cbtn console-end" data-testid="drill-end" title={T.endNote} onClick={() => send({ type: "finish" })}>
           {T.end}
         </button>
@@ -224,6 +280,9 @@ export function Drill() {
                 camera={camera}
                 follow={follow}
                 warningStates={hello.warning_states}
+                rockView={rockView}
+                rock={rock}
+                rockColors={rockColors}
               />
             )}
           </Suspense>
@@ -248,6 +307,23 @@ export function Drill() {
               {T.follow}
             </label>
           </div>
+          {rockView !== "hidden" && geology.data?.unit_names && palette && (
+            <div className="rock-legend" data-testid="rock-legend">
+              <strong>{T.rockLegend}</strong>
+              {geology.data.unit_names.map((name, id) => (
+                <span key={name} className="rock-key">
+                  <i style={{ background: palette.categorical[id % palette.categorical.length] }} />
+                  {name}
+                </span>
+              ))}
+              {hasVoids && (
+                <span className="rock-key">
+                  <i style={{ background: palette.void }} />
+                  {T.openSpace}
+                </span>
+              )}
+            </div>
+          )}
           {data.error && (
             <div className="scene-error" role="alert" data-testid="drill-error">
               {data.error}
@@ -260,7 +336,14 @@ export function Drill() {
             </div>
           )}
         </section>
-        <LiveLog key={status.hole_id} meta={meta} hello={hello} hole={hole} intervals={data.intervals} />
+        <LiveLog
+          key={status.hole_id}
+          meta={meta}
+          hello={hello}
+          hole={hole}
+          intervals={data.intervals}
+          rockUpTo_m={rockView === "hidden" ? undefined : rockView === "drilled" ? status.bottom_m : null}
+        />
       </div>
       <footer className="console-foot">
         <div className="foot-run">
@@ -270,6 +353,11 @@ export function Drill() {
               {status.bottom_m.toFixed(2)}
             </span>
             <span className="depth-unit">m</span>
+            {status.truth && (
+              <span className="depth-true" data-testid="true-bottom">
+                {T.trueBottom(status.truth.bottom_true_m.toFixed(2))}
+              </span>
+            )}
           </div>
           <div className="console-buttons">
             {over ? (

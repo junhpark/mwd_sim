@@ -4,11 +4,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Meta } from "../api/client";
-import { type Hello, type HoleInfo, type Interval, intervalColumns } from "../manual/live";
+import { type Hello, type HoleInfo, type Interval, intervalColumns, rockRuns } from "../manual/live";
 import { S } from "../strings";
 import type { DrawText } from "../tracks/draw";
-import { type CurveTrack, depthTracks } from "../tracks/model";
+import { type BandTrack, type CurveTrack, depthTracks, type Track } from "../tracks/model";
 import { TrackView } from "../tracks/TrackView";
+import { runsUpTo } from "./rock";
 import { consoleMeta } from "./theme";
 
 const T = S.drill;
@@ -66,7 +67,32 @@ function Picker({ all, chosen, onChange }: { all: { key: string; title: string }
   );
 }
 
-export function LiveLog({ meta, hello, hole, intervals }: { meta: Meta; hello: Hello; hole: HoleInfo; intervals: Interval[] }) {
+/** The rock along the hole as a band: the units by their numbers, open space in its colour. */
+export function rockBand(meta: Meta, truth: NonNullable<HoleInfo["truth"]>, length_m: number, upTo_m: number | null): BandTrack {
+  const colors = meta.tracks.colors;
+  const segments = runsUpTo(rockRuns(truth, length_m), upTo_m).map((run) => ({
+    from: run.from,
+    to: run.to,
+    name: run.open ? T.openSpace : (truth.units[run.unit] ?? String(run.unit)),
+    color: run.open ? colors.void : colors.categorical[run.unit % colors.categorical.length]!,
+  }));
+  return { type: "band", key: "lithology", title: S.viewer.tracks.lithology, lanes: [{ label: "", truth: true, segments }] };
+}
+
+export function LiveLog({
+  meta,
+  hello,
+  hole,
+  intervals,
+  rockUpTo_m,
+}: {
+  meta: Meta;
+  hello: Hello;
+  hole: HoleInfo;
+  intervals: Interval[];
+  /** Rock view: how deep the rock band goes (null: the whole hole); undefined: no band. */
+  rockUpTo_m?: number | null;
+}) {
   const [chosen, setChosen] = useState<string[]>(() => defaultTracks(hello));
   const [cursor, setCursor] = useState<number | null>(null);
   const dark = useMemo(() => consoleMeta(meta), [meta]);
@@ -87,13 +113,22 @@ export function LiveLog({ meta, hello, hole, intervals }: { meta: Meta; hello: H
       { axis: "depth", truth: false, prediction: false, meta: dark, labels: S.viewer.tracks },
     );
     const curves = new Map(built.tracks.filter((track): track is CurveTrack => track.type === "curve").map((track) => [track.key, track]));
-    const tracks = all.flatMap((item) => (chosen.includes(item.key) && curves.has(item.key) ? [curves.get(item.key)!] : []));
+    const tracks: Track[] = all.flatMap((item) => (chosen.includes(item.key) && curves.has(item.key) ? [curves.get(item.key)!] : []));
+    // Rock view: the rock that the server has sent for this hole, beside the curves.
+    if (hole.truth && rockUpTo_m !== undefined) tracks.unshift(rockBand(dark, hole.truth, hole.length_m, rockUpTo_m));
     // The whole hole is on the axis from the start: the log grows down into it.
     return { ...built, tracks, extent: [0, hole.length_m] as const };
-  }, [intervals, dark, all, chosen, hole.length_m]);
+  }, [intervals, dark, all, chosen, hole, rockUpTo_m]);
 
   return (
-    <section className="console-log" aria-label={T.log} data-testid="live-log" data-rows={intervals.length} data-tracks={set?.tracks.map((track) => track.key).join(",") ?? ""}>
+    <section
+      className="console-log"
+      aria-label={T.log}
+      data-testid="live-log"
+      data-rows={intervals.length}
+      data-tracks={set?.tracks.map((track) => track.key).join(",") ?? ""}
+      data-rock={hole.truth && rockUpTo_m !== undefined ? 1 : 0}
+    >
       <header className="log-head">
         <h2>{T.log}</h2>
         <span className="log-legend" data-testid="log-legend">

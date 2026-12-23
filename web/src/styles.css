@@ -2288,8 +2288,48 @@ p {
   gap: 6px;
   min-width: 150px;
 }
-.console-end {
+.console-rock {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
+}
+.depth-true {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--c-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.depth-readout {
+  flex-wrap: wrap;
+}
+.rock-legend {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--c-ink);
+  background: rgba(18, 21, 26, 0.86);
+  border: 1px solid var(--c-line);
+  border-radius: 5px;
+}
+.rock-legend strong {
+  font-weight: 650;
+  color: var(--c-ink-2);
+}
+.rock-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rock-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
 }
 .lamp-warning {
   min-width: 0;

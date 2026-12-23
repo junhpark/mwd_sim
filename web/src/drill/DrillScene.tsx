@@ -15,6 +15,7 @@ import { RigModel } from "../rig/RigModel";
 import { TONES } from "../rig/tones";
 import { toScene } from "../scene/grid";
 import { arrive, type Motion, type Reading, type Shown, shownAt, START } from "./motion";
+import { depthOf, type Drilled, paintPanel, panelSize, reveal, type RGB, type RockGrid, type RockView } from "./rock";
 import { type Cut, cutOf, holeStrip, onCut, type Panel, sitePanels, type Surface } from "./shape";
 
 type Site = Schemas["Site"];
@@ -50,6 +51,65 @@ export interface DrillSceneProps {
   camera: CameraName;
   follow: boolean;
   warningStates: readonly string[];
+  /** Rock view: what is shown of the rock, and the rock once the server has sent it. */
+  rockView: RockView;
+  rock: RockGrid | null;
+  rockColors: { unit: (id: number) => RGB; open: RGB };
+}
+
+const hexOf = (hex: string): RGB => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as RGB;
+/** Shown of the rock in steps of this depth, m (the face is painted anew at every step). */
+const REVEAL_STEP_M = 0.05;
+
+/** A cut panel with the rock on it: all of it, or as far as the holes have gone. */
+function RockQuad({
+  corners,
+  rock,
+  colors,
+  holes,
+}: {
+  corners: Vec3[];
+  rock: RockGrid;
+  colors: DrillSceneProps["rockColors"];
+  holes: Drilled[] | null; // null: all of the rock
+}) {
+  const invalidate = useThree((state) => state.invalidate);
+  const painted = useMemo(() => paintPanel(corners, panelSize(corners), rock, colors.unit, colors.open), [corners, rock, colors]);
+  const texture = useMemo(() => {
+    const made = new THREE.DataTexture(new Uint8Array(painted.full.length), painted.width, painted.height, THREE.RGBAFormat);
+    made.colorSpace = THREE.SRGBColorSpace;
+    made.magFilter = THREE.NearestFilter;
+    made.minFilter = THREE.LinearFilter;
+    return made;
+  }, [painted]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  // The depth of every pixel for every hole is worked out once; only the reach changes.
+  const shape = holes?.map((hole) => `${hole.collar.join(",")}|${hole.direction.join(",")}|${hole.radial}`).join(";") ?? null;
+  const depths = useMemo(
+    () => (holes ? holes.map((hole) => depthOf(painted.points, hole)) : null),
+    [painted, shape],
+  );
+  const reach = holes?.map((hole) => Math.floor(hole.depth_m / REVEAL_STEP_M) * REVEAL_STEP_M).join(",") ?? "";
+  useEffect(() => {
+    const shown = holes && depths ? holes.map((hole, k) => ({ depth: depths[k]!, reached_m: hole.depth_m })) : null;
+    (texture.image.data as Uint8Array).set(reveal(painted, hexOf(SITE_TONES.cut), shown));
+    texture.needsUpdate = true;
+    invalidate();
+  }, [painted, texture, depths, reach, invalidate]);
+
+  const geometry = useMemo(() => {
+    const made = new THREE.BufferGeometry();
+    made.setAttribute("position", new THREE.Float32BufferAttribute(corners.map((corner) => toScene(corner)).flat(), 3));
+    made.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+    made.setIndex([0, 1, 2, 0, 2, 3]);
+    return made;
+  }, [corners]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh geometry={geometry}>
+      <meshBasicMaterial map={texture} side={THREE.DoubleSide} toneMapped={false} />
+    </mesh>
+  );
 }
 
 function Quad({ corners, color, opacity = 1, order = 0 }: { corners: Vec3[]; color: string; opacity?: number; order?: number }) {
@@ -79,12 +139,26 @@ function Quad({ corners, color, opacity = 1, order = 0 }: { corners: Vec3[]; col
   );
 }
 
-function SiteShape({ panels }: { panels: Panel[] }) {
+function SiteShape({
+  panels,
+  rock,
+  colors,
+  holes,
+}: {
+  panels: Panel[];
+  rock: RockGrid | null; // null: the cut is one grey
+  colors: DrillSceneProps["rockColors"];
+  holes: Drilled[] | null;
+}) {
   return (
     <>
-      {panels.map((panel, k) => (
-        <Quad key={k} corners={panel.corners} color={SITE_TONES[panel.surface]} opacity={panel.surface === "glass" ? 0.16 : 1} />
-      ))}
+      {panels.map((panel, k) =>
+        rock && panel.surface === "cut" && panel.corners.length === 4 ? (
+          <RockQuad key={k} corners={panel.corners} rock={rock} colors={colors} holes={holes} />
+        ) : (
+          <Quad key={k} corners={panel.corners} color={SITE_TONES[panel.surface]} opacity={panel.surface === "glass" ? 0.16 : 1} />
+        ),
+      )}
     </>
   );
 }
@@ -236,6 +310,25 @@ export default function DrillScene(props: DrillSceneProps) {
     return { rig, pose, normal: cut.normal, right: cut.right, toe, around: panels.flatMap((panel) => panel.corners) };
   }, [site, rig, hole, cut, panels]);
   const [shake] = useState(() => !reducedMotion());
+  // Rock view: the cut shows the rock once the server has sent it; "drilled" shows it
+  // as far as the hole in progress and the holes on this cut that are over have gone.
+  const { rockView, rock, bottom_m } = props;
+  const shownRock = rockView === "hidden" ? null : rock;
+  const drilled = useMemo<Drilled[] | null>(() => {
+    if (rockView !== "drilled") return null;
+    const radial = site.kind === "fan";
+    const of = (item: Site["holes"][number], depth_m: number): Drilled => ({
+      collar: item.collar_m as Vec3,
+      direction: item.direction as Vec3,
+      depth_m,
+      radial,
+    });
+    return site.holes.flatMap((item) => {
+      if (item.hole_id === hole.hole_id) return [of(item, Math.max(0, bottom_m))];
+      const end = ends[item.hole_id];
+      return end !== undefined && end > 0 && onCut(cut, item) ? [of(item, end)] : [];
+    });
+  }, [rockView, site, hole, cut, ends, bottom_m]);
 
   return (
     <div
@@ -248,6 +341,8 @@ export default function DrillScene(props: DrillSceneProps) {
       data-site={site.kind}
       data-rig={rig.kind}
       data-shake={shake}
+      data-rock={rockView}
+      data-rock-drawn={shownRock != null}
     >
       <Canvas
         flat
@@ -261,7 +356,7 @@ export default function DrillScene(props: DrillSceneProps) {
         <ambientLight intensity={1.5} />
         <directionalLight position={[6, 12, 8]} intensity={2.2} />
         <directionalLight position={[-8, 5, -6]} intensity={0.7} />
-        <SiteShape panels={panels} />
+        <SiteShape panels={panels} rock={shownRock} colors={props.rockColors} holes={drilled} />
         {site.holes.map((other) => {
           if (other.hole_id === hole.hole_id) return null;
           const end = ends[other.hole_id];

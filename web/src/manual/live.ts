@@ -275,6 +275,9 @@ export function apply(data: LiveData, message: ServerMessage): LiveData {
     case "status":
       return { ...data, status: message };
     case "hole":
+      // The hole in progress again (rock view was switched on: its rock comes with it):
+      // what the screen has of the hole stays.
+      if (data.hole && data.hole.hole_id === message.hole_id && data.hole.index === message.index) return { ...data, hole: message };
       // A new hole: the log, the list and the curves start again.
       return { ...data, hole: message, intervals: [], lines: [], recent: EMPTY.recent, latest: {}, done: null };
     case "samples":

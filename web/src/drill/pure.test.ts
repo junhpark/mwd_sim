@@ -7,6 +7,7 @@ import { isDark } from "../tracks/draw";
 import { arrive, type Motion, shownAt, START } from "./motion";
 import { dropNote, settingProblem } from "./Controls";
 import { angleOf, arcPath, bandOf, decimalsOf, pointAt, share, shownValue, SWEEP_DEG } from "./gauge";
+import { cellAt, depthOf, paintPanel, panelSize, reveal, runsUpTo } from "./rock";
 import { cutOf, holeStrip, onCut, sitePanels } from "./shape";
 import { CONSOLE_COLORS } from "./theme";
 import { warningsOf } from "./warning";
@@ -299,5 +300,91 @@ describe("the warning lamp", () => {
       "logger_gap",
       "depth_jump",
     ]);
+  });
+});
+
+describe("rock view", () => {
+  // Two cells east, one north, four up; the lower half is unit 1, one cell is open.
+  const grid = { origin: [0, 0, -4] as Vec3, cell: [1, 1, 1] as Vec3, shape: [2, 1, 4] as [number, number, number] };
+  const units = Uint8Array.from([1, 1, 0, 0, 1, 1, 0, 0]);
+  const voids = Uint8Array.from([0, 0, 0, 0, 0, 0, 1, 0]);
+  const rock = { grid, units, voids };
+  const colorOf = (unit: number): [number, number, number] => (unit === 1 ? [200, 0, 0] : [0, 0, 200]);
+  const open: [number, number, number] = [9, 9, 9];
+  const base: [number, number, number] = [60, 60, 60];
+  // A panel in the plane north = 0.5 that is wider than the grid by one metre.
+  const corners: Vec3[] = [
+    [0, 0.5, -4],
+    [3, 0.5, -4],
+    [3, 0.5, 0],
+    [0, 0.5, 0],
+  ];
+  const pixel = (bytes: Uint8Array, width: number, i: number, j: number) => [...bytes.subarray((j * width + i) * 4, (j * width + i) * 4 + 3)];
+
+  it("a point is in the cell that holds it, or in none", () => {
+    expect(cellAt(grid, [0.5, 0.5, -3.5])).toBe(0);
+    expect(cellAt(grid, [1.5, 0.5, -0.5])).toBe(7);
+    expect(cellAt(grid, [2.5, 0.5, -0.5])).toBe(-1);
+    expect(cellAt(grid, [0.5, 0.5, 0.5])).toBe(-1);
+  });
+
+  it("a panel has the size of its pixels, within a most", () => {
+    expect(panelSize(corners, 1)).toEqual([3, 4]);
+    expect(panelSize(corners, 0.05, 40)).toEqual([30, 40]);
+  });
+
+  it("all of the rock: every pixel in the colour of its cell, open space in its own, none outside the grid", () => {
+    const painted = paintPanel(corners, [3, 4], rock, colorOf, open);
+    const all = reveal(painted, base, null);
+    expect(pixel(all, 3, 0, 0)).toEqual([200, 0, 0]); // the lowest row is unit 1
+    expect(pixel(all, 3, 0, 3)).toEqual([0, 0, 200]);
+    expect(pixel(all, 3, 1, 2)).toEqual(open);
+    expect(pixel(all, 3, 2, 0)).toEqual(base); // east of the grid
+    expect([...painted.points.subarray(0, 3)]).toEqual([0.5, 0.5, -3.5]);
+  });
+
+  it("drilled: the rock shows down to the depth of the hole, and is grey below", () => {
+    const painted = paintPanel(corners, [3, 4], rock, colorOf, open);
+    const hole = { collar: [0.5, 0.5, 0] as Vec3, direction: [0, 0, -1] as Vec3, radial: false };
+    const depth = depthOf(painted.points, hole);
+    expect([...depth.subarray(0, 3)]).toEqual([3.5, 3.5, 3.5]);
+    const none = reveal(painted, base, [{ depth, reached_m: 0 }]);
+    for (let j = 0; j < 4; j++) expect(pixel(none, 3, 0, j)).toEqual(base);
+    const some = reveal(painted, base, [{ depth, reached_m: 2 }]);
+    expect(pixel(some, 3, 0, 3)).toEqual([0, 0, 200]); // 0.5 m deep
+    expect(pixel(some, 3, 1, 2)).toEqual(open); // 1.5 m deep
+    expect(pixel(some, 3, 0, 1)).toEqual(base); // 2.5 m deep: below the bit
+    expect(pixel(some, 3, 0, 0)).toEqual(base);
+    // A second hole that went deeper shows more.
+    const more = reveal(painted, base, [
+      { depth, reached_m: 2 },
+      { depth, reached_m: 4 },
+    ]);
+    expect(pixel(more, 3, 0, 0)).toEqual([200, 0, 0]);
+  });
+
+  it("a fan shows the rock as far out as the hole went; nothing behind a collar", () => {
+    const painted = paintPanel(corners, [3, 4], rock, colorOf, open);
+    const up = { collar: [0.5, 0.5, -4] as Vec3, direction: [0, 0, 1] as Vec3, radial: true };
+    const depth = depthOf(painted.points, up);
+    expect(depth[0]).toBeCloseTo(0.5, 6); // straight above the collar
+    expect(depth[1]).toBeCloseTo(Math.hypot(1, 0.5), 6); // one cell to the side
+    const down = depthOf(painted.points, { ...up, collar: [0.5, 0.5, -2], direction: [0, 0, -1] });
+    expect(Number.isNaN(down[9]!)).toBe(true); // above a collar of a hole that goes down
+    expect(pixel(reveal(painted, base, [{ depth: down, reached_m: 99 }]), 3, 0, 3)).toEqual(base);
+  });
+
+  it("the rock band of the log stops at the depth that is shown", () => {
+    const runs = [
+      { from: 0, to: 2, unit: 0 },
+      { from: 2, to: 5, unit: 1 },
+      { from: 5, to: 6, unit: 0 },
+    ];
+    expect(runsUpTo(runs, null)).toBe(runs);
+    expect(runsUpTo(runs, 3)).toEqual([
+      { from: 0, to: 2, unit: 0 },
+      { from: 2, to: 3, unit: 1 },
+    ]);
+    expect(runsUpTo(runs, 0)).toEqual([]);
   });
 });

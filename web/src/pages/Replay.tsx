@@ -8,16 +8,19 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import type { RunSummary, Schemas } from "../api/client";
 import { forgetCached, useResource } from "../api/resource";
 import { dropNote } from "../drill/Controls";
+import { DemoButtons, EventCaption, ShortcutHelp } from "../drill/Demo";
 import { EventList } from "../drill/EventList";
 import { Gauges } from "../drill/Gauges";
 import { HoleMap } from "../drill/HoleMap";
 import { LiveLog, recordBand } from "../drill/LiveLog";
 import type { Reading } from "../drill/motion";
 import { advance, closedAt, deepest, eventsAt, momentAt, recordedOf, rowsUpTo, spanOf, takeRows } from "../drill/replay";
-import type { RockView } from "../drill/rock";
+import { ROCK_VIEWS, type RockView } from "../drill/rock";
 import { RockLegend, RockSwitch } from "../drill/RockView";
 import { consoleMeta } from "../drill/theme";
+import { cycle } from "../drill/shortcuts";
 import { useRock } from "../drill/useRock";
+import { useShortcuts } from "../drill/useShortcuts";
 import { warningsOf } from "../drill/warning";
 import { formatDuration } from "../format";
 import type { LogLine, Status } from "../manual/live";
@@ -106,6 +109,8 @@ export function Replay() {
   const span = useMemo<[number, number]>(() => (record ? spanOf(record) : [0, 0]), [record]);
   // The time of the record that is shown, kept with its hole: another hole starts at its start.
   const [at, setAt] = useState<{ hole: string | null; t_s: number }>({ hole: null, t_s: 0 });
+  // Moves of the time by hand: the events that they pass are not news for the caption.
+  const [seeks, setSeeks] = useState(0);
   const time_s = at.hole === holeId ? Math.min(span[1], Math.max(span[0], at.t_s)) : span[0];
   const moment = useMemo(() => (record ? momentAt(record, time_s) : null), [record, time_s]);
 
@@ -208,6 +213,27 @@ export function Replay() {
     return made;
   }, [site, holeIds, order]);
 
+  // The keys (design 8): the same as on the drill screen, on the record.
+  useShortcuts({
+    toggle: () => {
+      if (!record || holeId === null) return;
+      if (!playing && atEnd) setAt({ hole: holeId, t_s: span[0] });
+      setPlaying(!playing);
+    },
+    speed: (index) => {
+      const value = REPLAY_SPEEDS[index];
+      if (value !== undefined) setSpeed(value);
+    },
+    rock: () => {
+      if (canShowRock) setRockView(cycle(ROCK_VIEWS, rockView));
+    },
+    camera: () => setCamera((now) => cycle(CAMERAS, now)),
+    next: () => {
+      const next = holeIds[order + 1];
+      if (next !== undefined) chooseHole(next);
+    },
+  });
+
   if (run.failed) {
     return (
       <div className="console console-page">
@@ -288,9 +314,12 @@ export function Replay() {
           {warnings.length > 0 ? `${T.warning} · ${warnings.join(", ")}` : T.warningOff}
         </span>
         {canShowRock ? <RockSwitch view={rockView} onChoose={setRockView} /> : <span className="console-rock" />}
-        <Link className="cbtn console-end" data-testid="replay-review" to={`/review/${encodeURIComponent(runId)}`}>
-          {R.toReview}
-        </Link>
+        <span className="console-end">
+          <DemoButtons />
+          <Link className="cbtn" data-testid="replay-review" to={`/review/${encodeURIComponent(runId)}`}>
+            {R.toReview}
+          </Link>
+        </span>
       </header>
 
       <div className="console-body">
@@ -344,6 +373,8 @@ export function Replay() {
           ) : (
             <HoleOnly length_m={length_m} bottom_m={bottom_m} state={moment.state} />
           )}
+          <EventCaption lines={lines} open={open} rockOn={false} scope={`${runId}:${holeId}:${seeks}`} />
+          <ShortcutHelp speeds={REPLAY_SPEEDS.map((value) => `${value}×`)} />
         </section>
         <LiveLog
           key={holeId}
@@ -401,7 +432,10 @@ export function Replay() {
               step={0.1}
               value={time_s}
               data-testid="replay-time"
-              onChange={(event) => setAt({ hole: holeId, t_s: Number(event.target.value) })}
+              onChange={(event) => {
+                setSeeks((count) => count + 1);
+                setAt({ hole: holeId, t_s: Number(event.target.value) });
+              }}
             />
             <span className="replay-span" data-testid="replay-span">
               {formatDuration(clock_s)} / {formatDuration(span[1] - start_s)}

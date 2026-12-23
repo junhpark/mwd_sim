@@ -134,6 +134,16 @@ export const api = {
     post<Schemas["Job"]>("/compare", { yaml, variants, name }),
   openSession: (yaml: string, truth: boolean) =>
     post<Schemas["SessionInfo"]>("/sessions", { yaml, truth }),
+  /** Throw a session away without a record. */
+  dropSession: (sessionId: string) => del(`/sessions/${encodeURIComponent(sessionId)}`),
+  /** Open a session for a choice of the site screen: "site:<card>" or "saved:<scenario>". */
+  openChoice: async (key: string, truth: boolean) => {
+    const at = key.indexOf(":");
+    const name = key.slice(at + 1);
+    if (key.slice(0, at) === "site") return post<Schemas["SessionInfo"]>("/sessions", { site: name, truth });
+    const preset = await get<Schemas["Preset"]>(`/presets/${encodeURIComponent(name)}`);
+    return post<Schemas["SessionInfo"]>("/sessions", { yaml: preset.yaml, truth });
+  },
   sites: () => get<Schemas["Sites"]>("/sites"),
   /** Open a session for a site card. */
   openSite: (site: string, truth: boolean) =>

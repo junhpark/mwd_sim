@@ -125,6 +125,16 @@ def finish_session(
     return fast_json({"run_id": _finish(live.get(session_id), ws, live)})
 
 
+@router.delete("/sessions/{session_id}", status_code=204, tags=["sessions"])
+def drop_session(session_id: str, live: Annotated[Sessions, Depends(sessions)]) -> Response:
+    """Throw the session away: nothing is written. (Starting a site again from the
+    start does this, so that sessions do not pile up.)"""
+    session = live.get(session_id)
+    session.discarded = True
+    live.remove(session_id)
+    return Response(status_code=204)
+
+
 @router.websocket("/sessions/{session_id}/ws")
 async def session_socket(websocket: WebSocket, session_id: str) -> None:
     """The messages of design 5. Every 0.1 s the server moves the hole by
@@ -157,6 +167,9 @@ async def session_socket(websocket: WebSocket, session_id: str) -> None:
         while True:
             if session.connection != mine:  # another screen took the session over
                 await websocket.close(CLOSE_TAKEN_OVER)
+                return
+            if session.discarded:  # thrown away over HTTP
+                await websocket.close(CLOSE_NOT_FOUND)
                 return
             if session.run_id is not None:  # finished over HTTP
                 await send([{"type": "finished", "run_id": session.run_id}])

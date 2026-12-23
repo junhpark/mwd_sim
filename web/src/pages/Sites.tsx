@@ -148,7 +148,7 @@ export function Sites() {
     setBusy(true);
     try {
       const session = await choice.open(rock === "shown");
-      setDrill(session.session_id, { drive });
+      setDrill(session.session_id, { drive, from: choice.key, truth: rock === "shown" });
       // The drill screen starts the hole when it is opened from here.
       navigate(`/drill/${encodeURIComponent(session.session_id)}`, { state: { start: true } });
     } catch (error) {

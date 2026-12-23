@@ -107,6 +107,7 @@ class LiveSession:
         self.run_id: str | None = None
         self.connection = 0  # counts the connections; the newest one owns the session
         self.connected = False
+        self.discarded = False  # thrown away without a record: its screen is told so
         self.left_at = time.monotonic()
         self._samples: list[dict[str, Any]] = []
         self._closed: list[IntervalRow] = []

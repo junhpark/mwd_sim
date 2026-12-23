@@ -378,6 +378,27 @@ export const S = {
       string
     >,
   },
+  demo: {
+    present: "발표 모드",
+    leave: "발표 끝",
+    presentNote: "전체 화면으로 띄우고 위쪽 띠를 숨깁니다 (F, 나가기는 Esc)",
+    help: "단축키",
+    truthSide: "실제 암반",
+    keys: {
+      toggle: "시작, 일시정지",
+      speed: (speeds: string) => `배속 ${speeds}`,
+      rock: "암반 보기: 가림 → 뚫은 곳 → 전체",
+      camera: "보는 자리 바꾸기",
+      next: "다음 공",
+      present: "발표 모드 들어가기, 나가기",
+      leave: "발표 모드 나가기",
+      help: "이 도움말",
+    },
+    keysNote: "값을 적는 칸 안에서는 단축키를 듣지 않습니다.",
+    restart: "처음부터 다시",
+    restartSure: "한 번 더 누르면 다시 시작",
+    restartNote: "같은 현장을 같은 설정으로 처음부터 다시 시작합니다. 지금 천공은 저장하지 않습니다.",
+  },
   review: {
     title: "천공 결과",
     holes: (n: number) => `공 ${n}개`,

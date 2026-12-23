@@ -9,6 +9,9 @@ const KEY = "mwd-sim.session";
 /** How a drilling session was started from the site screen. */
 export interface DrillOptions {
   drive: "auto" | "manual";
+  /** The choice of the site screen and its rock view, to start the same again. */
+  from?: string;
+  truth?: boolean;
 }
 
 interface Kept {

@@ -4,21 +4,26 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
+import { api } from "../api/client";
 import { forgetCached } from "../api/resource";
 import { Commands, Settings } from "../drill/Controls";
+import { DemoButtons, EventCaption, ShortcutHelp } from "../drill/Demo";
 import { EventList } from "../drill/EventList";
 import { Gauges } from "../drill/Gauges";
 import { HoleMap } from "../drill/HoleMap";
 import { LiveLog, rockBand } from "../drill/LiveLog";
 import type { Reading } from "../drill/motion";
-import type { RockView } from "../drill/rock";
+import { ROCK_VIEWS, type RockView } from "../drill/rock";
 import { RockLegend, RockSwitch } from "../drill/RockView";
 import { consoleMeta } from "../drill/theme";
+import { cycle } from "../drill/shortcuts";
 import { useRock } from "../drill/useRock";
+import { useShortcuts } from "../drill/useShortcuts";
 import { warningsOf } from "../drill/warning";
 import { formatDuration } from "../format";
 import type { Speed } from "../manual/live";
 import { type CameraName, CAMERAS } from "../rig/camera";
+import { reportError } from "../state/errors";
 import { useLive } from "../state/live";
 import { useMeta } from "../state/meta";
 import { useSession } from "../state/session";
@@ -41,7 +46,8 @@ export function Drill() {
   const { link, data, connect, send, leave } = useLive();
   const setDrill = useSession((state) => state.setDrill);
   const setReview = useSession((state) => state.setReview);
-  const drive = useSession((state) => state.drillOptions[sessionId]?.drive ?? "auto");
+  const options = useSession((state) => state.drillOptions[sessionId]);
+  const drive = options?.drive ?? "auto";
   const { hello, status, hole } = data;
   const startNow = (location.state as { start?: boolean } | null)?.start === true;
   const [camera, setCamera] = useState<CameraName>("section");
@@ -141,6 +147,50 @@ export function Drill() {
     return rockBand(consoleMeta(meta), hole.truth, hole.length_m, rockView === "drilled" ? status.bottom_m : null);
   }, [meta, hole, rockView, status]);
 
+  // "From the start again": the same site with the same settings in a new session
+  // (design 8). The session in progress is thrown away, not saved.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [armed]);
+  const restart = async () => {
+    if (!options?.from) return;
+    if (!armed) return setArmed(true);
+    setArmed(false);
+    try {
+      leave();
+      await api.dropSession(sessionId).catch(() => undefined); // it may be over already
+      const session = await api.openChoice(options.from, options.truth ?? false);
+      setDrill(session.session_id, options);
+      navigate(`/drill/${encodeURIComponent(session.session_id)}`, { state: { start: true } });
+    } catch (error) {
+      reportError(error);
+      navigate("/");
+    }
+  };
+
+  // The keys (design 8).
+  const speeds = hello?.speeds ?? [];
+  useShortcuts({
+    toggle: () => {
+      if (!status || !status.hole_open) return;
+      send({ type: status.running ? "pause" : "start" });
+    },
+    speed: (index) => {
+      const speed = speeds[index];
+      if (speed !== undefined) send({ type: "speed", value: speed });
+    },
+    rock: () => chooseRock(cycle(ROCK_VIEWS, rockView)),
+    camera: () => setCamera((now) => cycle(CAMERAS, now)),
+    next: () => {
+      if (!status || status.hole_open || status.remaining === 0) return;
+      send({ type: "next_hole" });
+      send({ type: "start" });
+    },
+  });
+
   const reading = useMemo<Reading | null>(
     // A hole that is over, however it ended, is drawn as ended: the rods are out.
     () =>
@@ -220,9 +270,23 @@ export function Drill() {
           {warnings.length > 0 ? `${T.warning} · ${warnings.join(", ")}` : T.warningOff}
         </span>
         <RockSwitch view={rockView} onChoose={chooseRock} />
-        <button className="cbtn console-end" data-testid="drill-end" title={T.endNote} onClick={() => send({ type: "finish" })}>
-          {T.end}
-        </button>
+        <span className="console-end">
+          <DemoButtons />
+          {options?.from && (
+            <button
+              className={armed ? "cbtn cbtn-armed" : "cbtn"}
+              data-testid="drill-restart"
+              data-armed={armed}
+              title={S.demo.restartNote}
+              onClick={() => void restart()}
+            >
+              {armed ? S.demo.restartSure : S.demo.restart}
+            </button>
+          )}
+          <button className="cbtn" data-testid="drill-end" title={T.endNote} onClick={() => send({ type: "finish" })}>
+            {T.end}
+          </button>
+        </span>
       </header>
 
       <div className="console-body">
@@ -272,6 +336,8 @@ export function Drill() {
             </label>
           </div>
           {rockView !== "hidden" && <RockLegend rock={rock} />}
+          <EventCaption lines={data.lines} open={status.open_events} rockOn={rockView !== "hidden"} scope={`${sessionId}:${status.hole_id}`} />
+          <ShortcutHelp speeds={hello.speeds.map(speedLabel)} />
           {data.error && (
             <div className="scene-error" role="alert" data-testid="drill-error">
               {data.error}

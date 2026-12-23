@@ -257,6 +257,28 @@ def test_a_screen_that_comes_back_gets_the_hole_so_far(client: TestClient) -> No
     assert run["kind"] == "manual"
 
 
+def test_a_session_is_thrown_away_without_a_record(client: TestClient, ws: Workspace) -> None:
+    session_id = open_session(client, bench_raw(1, 1.0))
+    before = [run["run_id"] for run in client.get("/api/runs").json()["runs"]]
+    with client.websocket_connect(f"/api/sessions/{session_id}/ws") as socket:
+        socket.receive_json()
+        socket.send_json({"type": "start"})
+        # A command that is not taken does not end the session.
+        socket.send_json({"type": "command", "command": "reenter"})
+        until(socket, lambda m: m["type"] == "event" and "command" in m, [])
+        assert until(socket, lambda m: m["type"] == "status", [])["commands"]["dropped"] == 1
+        assert client.delete(f"/api/sessions/{session_id}").status_code == 204
+        # The screen of the session is told that it is gone.
+        with pytest.raises(WebSocketDisconnect) as closed:
+            for _ in range(200):
+                socket.receive_json()
+        assert closed.value.code == 4404
+    assert len(client.app.state.sessions) == 0  # type: ignore[attr-defined]
+    assert [run["run_id"] for run in client.get("/api/runs").json()["runs"]] == before
+    assert client.delete(f"/api/sessions/{session_id}").status_code == 404
+    assert client.post(f"/api/sessions/{session_id}/finish").status_code == 404
+
+
 def test_sessions_are_limited_and_abandoned_ones_are_dropped(client: TestClient) -> None:
     live = client.app.state.sessions  # type: ignore[attr-defined]
     live.limit = 2

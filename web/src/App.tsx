@@ -16,6 +16,7 @@ import { Runs } from "./pages/Runs";
 import { Sites } from "./pages/Sites";
 import { Viewer } from "./pages/Viewer";
 import { useMeta } from "./state/meta";
+import { usePresent } from "./state/present";
 import { useSession } from "./state/session";
 import { S } from "./strings";
 
@@ -153,11 +154,13 @@ function TopBar() {
 export function App() {
   const load = useMeta((state) => state.load);
   const location = useLocation();
+  // Presentation mode of a cockpit screen: the top band and the build line are hidden.
+  const presenting = usePresent((state) => state.presenting);
   useEffect(() => {
     void load();
   }, [load]);
   return (
-    <div className="app">
+    <div className={presenting ? "app presenting" : "app"}>
       <TopBar />
       <ErrorBar />
       <main className="main">

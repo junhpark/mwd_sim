@@ -9,6 +9,7 @@ import { dropNote, settingProblem } from "./Controls";
 import { angleOf, arcPath, bandOf, decimalsOf, pointAt, share, shownValue, SWEEP_DEG } from "./gauge";
 import { advance, closedAt, deepest, eventsAt, indexAt, momentAt, recordedOf, rowsUpTo, spanOf, takeRows } from "./replay";
 import { cellAt, depthOf, paintPanel, panelSize, reveal, runsUpTo } from "./rock";
+import { actionOf, cycle, isEntry, newestAfter } from "./shortcuts";
 import { cutOf, holeStrip, onCut, sitePanels } from "./shape";
 import { CONSOLE_COLORS } from "./theme";
 import { warningsOf } from "./warning";
@@ -456,5 +457,80 @@ describe("replay", () => {
     expect(eventsAt(events, 2)).toEqual({ begun: [], open: [] });
     expect(eventsAt(events, 12)).toEqual({ begun: [0, 1], open: [1] });
     expect(eventsAt(events, 30)).toEqual({ begun: [0, 1, 2], open: [] });
+  });
+});
+
+describe("shortcuts", () => {
+  const body = { tag: "BODY", type: "", editable: false };
+  const press = (code: string, key = "", more: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean }> = {}) => ({
+    code,
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...more,
+  });
+
+  it("every key of the table has its action", () => {
+    expect(actionOf(press("Space", " "), body)).toEqual({ type: "toggle" });
+    expect(actionOf(press("Digit1", "1"), body)).toEqual({ type: "speed", index: 0 });
+    expect(actionOf(press("Digit5", "5"), body)).toEqual({ type: "speed", index: 4 });
+    expect(actionOf(press("Numpad3", "3"), body)).toEqual({ type: "speed", index: 2 });
+    expect(actionOf(press("Digit6", "6"), body)).toBeNull();
+    expect(actionOf(press("KeyR", "r"), body)).toEqual({ type: "rock" });
+    expect(actionOf(press("KeyC", "c"), body)).toEqual({ type: "camera" });
+    expect(actionOf(press("KeyN", "n"), body)).toEqual({ type: "next" });
+    expect(actionOf(press("KeyF", "f"), body)).toEqual({ type: "present" });
+    expect(actionOf(press("Escape", "Escape"), body)).toEqual({ type: "leave" });
+    expect(actionOf(press("Slash", "?"), body)).toEqual({ type: "help" });
+    expect(actionOf(press("Slash", "/"), body)).toBeNull();
+    expect(actionOf(press("KeyX", "x"), body)).toBeNull();
+  });
+
+  it("keys are told by their place: a keyboard that writes Korean works too", () => {
+    expect(actionOf(press("KeyR", "ㄱ"), body)).toEqual({ type: "rock" });
+    expect(actionOf(press("KeyF", "ㄹ"), body)).toEqual({ type: "present" });
+  });
+
+  it("keys are not listened to where they are text, and not with a modifier", () => {
+    const number = { tag: "INPUT", type: "number", editable: false };
+    const text = { tag: "INPUT", type: "text", editable: false };
+    for (const place of [number, text, { tag: "TEXTAREA", type: "", editable: false }, { tag: "SELECT", type: "", editable: false }, { tag: "DIV", type: "", editable: true }]) {
+      expect(isEntry(place)).toBe(true);
+      expect(actionOf(press("KeyR", "r"), place)).toBeNull();
+      expect(actionOf(press("Digit1", "1"), place)).toBeNull();
+      expect(actionOf(press("Space", " "), place)).toBeNull();
+      expect(actionOf(press("Escape", "Escape"), place)).toEqual({ type: "leave" });
+    }
+    expect(actionOf(press("KeyR", "r", { ctrlKey: true }), body)).toBeNull(); // reload
+    expect(actionOf(press("KeyF", "f", { metaKey: true }), body)).toBeNull();
+    // A check box and a slider keep the space bar; the other keys work on them.
+    const check = { tag: "INPUT", type: "checkbox", editable: false };
+    const slider = { tag: "INPUT", type: "range", editable: false };
+    expect(isEntry(check)).toBe(false);
+    expect(actionOf(press("Space", " "), check)).toBeNull();
+    expect(actionOf(press("Space", " "), slider)).toBeNull();
+    expect(actionOf(press("KeyC", "c"), check)).toEqual({ type: "camera" });
+    expect(actionOf(press("Space", " "), { tag: "BUTTON", type: "", editable: false })).toEqual({ type: "toggle" });
+  });
+
+  it("choices go round", () => {
+    expect(cycle(["hidden", "drilled", "all"], "hidden")).toBe("drilled");
+    expect(cycle(["hidden", "drilled", "all"], "all")).toBe("hidden");
+  });
+
+  it("the caption takes the newest event that is news; rock events only when asked", () => {
+    const lines = [
+      { key: 1, kind: "event", type: "collar" },
+      { key: 2, kind: "command", type: "stop" },
+      { key: 3, kind: "event", type: "rod_change" },
+      { key: 4, kind: "truth", type: "unit_boundary" },
+      { key: 5, kind: "command", type: "set" },
+    ];
+    expect(newestAfter(lines, 0, ["event"])?.type).toBe("rod_change");
+    expect(newestAfter(lines, 0, ["event", "truth"])?.type).toBe("unit_boundary");
+    expect(newestAfter(lines, 3, ["event"])).toBeNull();
+    expect(newestAfter(lines, 3, ["event", "truth"])?.type).toBe("unit_boundary");
+    expect(newestAfter(lines, 5, ["event", "truth"])).toBeNull();
   });
 });

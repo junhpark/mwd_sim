@@ -75,7 +75,7 @@ test("the tracks of a time-domain hole are drawn on the depth and the time axis"
     "events",
     "quality",
   ]);
-  expect(await inked(page)).toBeGreaterThan(0.08);
+  await expect.poll(() => inked(page)).toBeGreaterThan(0.08); // once the tracks are drawn
   const drawn = await colors(page);
   expect(drawn.has(BLUE)).toBe(true);
   expect(drawn.has(ORANGE)).toBe(true); // the second rock unit of the truth column
@@ -208,7 +208,7 @@ test("an imported log without truth data opens, with the truth switch off", asyn
   await expect(tracks(page)).toHaveAttribute("data-rows", "150");
   expect(await keys(page)).toEqual(expect.arrayContaining(["rop_m_s", "p_feed_A", "rpm"]));
   expect(await keys(page)).not.toContain("lithology");
-  expect(await inked(page)).toBeGreaterThan(0.03);
+  await expect.poll(() => inked(page)).toBeGreaterThan(0.03); // once the tracks are drawn
   // Said beside the switch and under the 3D view.
   await expect(page.getByText("이 기록에는 실제 암반 자료가 없습니다.")).toHaveCount(2);
   const [x, y] = await pointAt(page, 1.0);
@@ -224,7 +224,7 @@ test("a quasi-static run has the depth axis only", async ({ page }) => {
   await expect(page.getByTestId("hole-select")).toHaveValue("H050");
   await expect(page.getByTestId("axis-time")).toBeDisabled();
   await expect(tracks(page)).toHaveAttribute("data-axis", "depth");
-  expect(await inked(page)).toBeGreaterThan(0.05);
+  await expect.poll(() => inked(page)).toBeGreaterThan(0.05); // once the tracks are drawn
   await page.getByRole("button", { name: "next hole" }).click();
   await expect(page).toHaveURL(/hole=H051/);
 });

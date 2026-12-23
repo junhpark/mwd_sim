@@ -37,7 +37,7 @@ _FACE_ROOF_M = 0.6
 _FACE_FLOOR_M = 1.0
 _FAN_WIDTH_M = 4.5  # the drift that a fan is drilled from
 _FAN_HEIGHT_M = 3.8
-_OPEN_LENGTH_M = 14.0  # how much of the opening is drawn
+_OPEN_LENGTH_M = 18.0  # how much of the opening is drawn
 _BENCH_GAP_M = 3.0  # between the first holes and the free face, where no burden is given
 _STEEP_DEG = 45.0  # holes closer to the vertical than this are bench holes
 
@@ -177,14 +177,16 @@ def site(cfg: Scenario, holes: list[Hole] | None = None) -> dict[str, Any]:
 
 def rig(cfg: Scenario, kind: str, holes: list[Hole] | None = None) -> dict[str, Any]:
     """The rig of the first equipment configuration for a site of ``kind``: what it
-    is, how it drills, the lengths of its rods (None: the hole is drilled in one pass)
-    and the bit diameter. ``display`` holds drawing sizes only."""
+    is, how it drills, the lengths of its rods (None: the hole is drilled in one pass),
+    how long a connection takes (None: no time) and the bit diameter. ``display`` holds
+    drawing sizes only."""
     if holes is None:
         holes = generate_holes(cfg.pattern, cfg.config_ids)
     config = cfg.rig_configs()[0]
     string = config.actual.string
     rod = string.rod_length_m
     first = string.first_rod_length_m if string.first_rod_length_m is not None else rod
+    change = cfg.effects.rod_change
     longest = max(hole.length_m for hole in holes)
     stroke = longest if rod is None else max(rod, first or rod)
     rig_kind = RIG_KINDS[kind]
@@ -195,8 +197,10 @@ def rig(cfg: Scenario, kind: str, holes: list[Hole] | None = None) -> dict[str, 
         "config_id": config.config_id,
         "rod_length_m": six(rod),
         "first_rod_length_m": six(first),
+        "rod_change_s": six(change.time_s) if change.enabled and rod is not None else None,
         "bit_diameter_m": six(config.bit_d_m),
         "display": {
+            "stroke_m": six(stroke),  # how far the head travels on the feed
             "feed_length_m": six(stroke + display["feed_margin_m"]),
             "body_m": list(display["body_m"]),
             "boom_length_m": display["boom_length_m"],

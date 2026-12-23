@@ -2046,21 +2046,226 @@ p {
   background: var(--c-good);
   box-shadow: 0 0 6px var(--c-good);
 }
+/* The hole map, the 3D picture (at least half of the width) and the live log. */
 .console-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 26%);
+  grid-template-columns: 216px minmax(0, 1fr) minmax(300px, 26%);
   min-height: 0;
 }
 .console-scene {
+  position: relative;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background: var(--c-bg);
 }
+.drill-scene {
+  position: absolute;
+  inset: 0;
+}
+.scene-tools {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.scene-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--c-ink-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.scene-check input {
+  accent-color: var(--c-accent);
+}
+.scene-note {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 10px 18px;
+  font-size: 16px;
+  color: var(--c-ink);
+  background: rgba(18, 21, 26, 0.86);
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.scene-note span {
+  font-size: 13px;
+  color: var(--c-ink-2);
+}
 .console-log {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--c-panel);
   border-left: 1px solid var(--c-line);
+}
+.log-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 6px 12px;
+}
+.log-head h2,
+.hole-map h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--c-ink-2);
+}
+.log-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--c-ink-2);
+}
+.log-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--c-ink-3);
+}
+.console-log .tracks-frame {
+  margin: 0 6px 0 2px;
+}
+.console-log .tracks-reset {
+  color: var(--c-ink);
+  background: var(--c-panel-2);
+  border-color: var(--c-line);
+}
+.track-picker {
+  position: relative;
+}
+.track-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 180px;
+  padding: 6px;
+  background: var(--c-panel-2);
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.track-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  font-size: 13px;
+  color: var(--c-ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.track-option input {
+  accent-color: var(--c-accent);
+}
+.cbtn-small {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.console-rods {
+  font-size: 13px;
+  color: var(--c-ink-2);
+}
+.hole-map {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--c-panel);
+  border-right: 1px solid var(--c-line);
+}
+.hole-map svg {
+  width: 100%;
+  height: auto;
+  background: var(--c-bg);
+  border: 1px solid var(--c-line);
+  border-radius: 4px;
+}
+.map-hole line {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.map-hole text {
+  font-size: 10px;
+  fill: var(--c-ink-2);
+}
+.map-planned circle {
+  fill: var(--c-bg);
+  stroke: var(--c-ink-3);
+  stroke-width: 1.5;
+}
+.map-planned line {
+  stroke: var(--c-ink-3);
+  stroke-dasharray: 3 3;
+}
+.map-done circle {
+  fill: var(--c-ink-2);
+}
+.map-done line {
+  stroke: var(--c-ink-2);
+}
+.map-current circle {
+  fill: var(--c-accent);
+}
+.map-current line {
+  stroke: var(--c-accent);
+}
+.map-legend {
+  display: grid;
+  grid-template-columns: 12px 1fr;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--c-ink-2);
+}
+.map-key {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.map-key.map-done {
+  background: var(--c-ink-2);
+}
+.map-key.map-current {
+  background: var(--c-accent);
+}
+.map-key.map-planned {
+  border: 1.5px solid var(--c-ink-3);
+}
+/* A narrow screen (1366 wide): the hole map folds away. */
+@media (max-width: 1500px) {
+  .console-body {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 26%);
+  }
+  .hole-map {
+    display: none;
+  }
 }
 .console-foot {
   display: flex;
@@ -2145,4 +2350,31 @@ p {
 .console .segment.on {
   color: var(--c-accent-ink);
   background: var(--c-accent);
+}
+
+/* The rig models alone (/rigs). */
+.rigs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  min-height: 0;
+  background: var(--c-line);
+}
+.rig-figure {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  background: var(--c-bg);
+}
+.rig-figure figcaption {
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--c-ink-2);
+  background: var(--c-panel);
+  border-top: 1px solid var(--c-line);
+}
+.rigs-page {
+  grid-template-rows: auto minmax(0, 1fr);
 }

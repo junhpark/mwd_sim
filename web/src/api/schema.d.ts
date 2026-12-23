@@ -1379,6 +1379,8 @@ export interface components {
             kind: string;
             /** Method */
             method: string;
+            /** Rod Change S */
+            rod_change_s?: number | null;
             /** Rod Length M */
             rod_length_m?: number | null;
         };
@@ -1393,6 +1395,8 @@ export interface components {
             boom_length_m: number;
             /** Feed Length M */
             feed_length_m: number;
+            /** Stroke M */
+            stroke_m: number;
         };
         /** RunBody */
         RunBody: {

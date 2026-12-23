@@ -10,6 +10,7 @@ import { Compare } from "./pages/Compare";
 import { Drill } from "./pages/Drill";
 import { Manual } from "./pages/Manual";
 import { Scenario } from "./pages/Scenario";
+import { Rigs } from "./pages/Rigs";
 import { Runs } from "./pages/Runs";
 import { Sites } from "./pages/Sites";
 import { Viewer } from "./pages/Viewer";
@@ -173,6 +174,7 @@ export function App() {
             <Route path="/" element={<Sites />} />
             <Route path="/drill/:sessionId" element={<Drill />} />
             <Route path="/review/:runId" element={<ToViewer />} />
+            <Route path="/rigs" element={<Rigs />} />
             <Route path="/runs" element={<Runs />} />
             <Route path="/runs/:runId" element={<Viewer />} />
             <Route path="/scenario" element={<Scenario />} />

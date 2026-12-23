@@ -260,6 +260,7 @@ class LiveSession:
             "t_s": _number(run.hole_time_s),
             "md_m": _number(last.get("md_m")),
             "bottom_m": _number(last.get("bottom_m", 0.0)),
+            "rod_count": int(run.rod_count),  # the logger's channel, as in the time log
             "mode": run.settings["mode"],
             "settings": self._display(run.settings),
             "planned": self._display(run.planned_settings),

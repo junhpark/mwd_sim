@@ -33,6 +33,7 @@ export interface Status {
   t_s: number;
   md_m: Value;
   bottom_m: number;
+  rod_count: number; // of the logger
   mode: string;
   settings: Record<string, Value>; // null: the planned command holds
   planned: Record<string, Value>;

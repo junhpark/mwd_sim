@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 import yaml
@@ -170,7 +172,8 @@ def test_the_rods_of_a_rig() -> None:
     rig = site.describe(scenario("fan_longhole_time"))["rig"]
     assert rig["rod_length_m"] == 1.8
     assert rig["first_rod_length_m"] == 1.8
-    assert rig["display"]["feed_length_m"] > rig["rod_length_m"]
+    assert rig["display"]["feed_length_m"] > rig["display"]["stroke_m"] == rig["rod_length_m"]
+    assert rig["rod_change_s"] == scenario("fan_longhole_time").effects.rod_change.time_s > 0
     # A hole in one pass: no rod length, and the feed is longer than the longest hole.
     raw = yaml.safe_load((SCENARIO_DIR / "drift_percussive_time.yaml").read_text(encoding="utf-8"))
     raw["equipment"][0].pop("string", None)
@@ -178,7 +181,8 @@ def test_the_rods_of_a_rig() -> None:
     single = site.describe(Scenario.model_validate(raw))["rig"]
     if single["rod_length_m"] is None:
         assert single["first_rod_length_m"] is None
-        assert single["display"]["feed_length_m"] > 4.0
+        assert single["rod_change_s"] is None
+        assert single["display"]["feed_length_m"] > single["display"]["stroke_m"] == 4.0
 
 
 def test_the_marks_of_the_rock_are_the_truth_events_of_a_run() -> None:
@@ -200,3 +204,20 @@ def test_the_marks_of_the_rock_are_the_truth_events_of_a_run() -> None:
     )
     void = next(mark for mark in marks if mark["type"] == "void")
     assert void["md_end_m"] == pytest.approx(float(mine.md_end_m[mine.type == "void"].iloc[0]))
+
+
+def test_the_fixture_of_the_screen_is_what_the_server_describes() -> None:
+    """The unit tests and the model view of the screen (web/src/rig) read the sites and
+    rigs of the examples from a file; it is what ``describe`` gives."""
+    fixture = json.loads(
+        (SCENARIO_DIR.parent / "web/src/rig/samples.json").read_text(encoding="utf-8")
+    )
+    names = {
+        "bench": "bench_rotary_time",
+        "drift": "drift_percussive_time",
+        "fan": "fan_longhole_time",
+        "dth": "bench_dth_time",
+    }
+    assert set(fixture) == set(names)
+    for key, name in names.items():
+        assert fixture[key] == json.loads(json.dumps(site.describe(scenario(name)))), name

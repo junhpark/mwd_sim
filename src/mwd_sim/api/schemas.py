@@ -552,6 +552,7 @@ class Site(_Model):
 class RigDisplay(_Model):
     """Drawing sizes; not specifications."""
 
+    stroke_m: float  # how far the head travels on the feed
     feed_length_m: float
     body_m: list[float]
     boom_length_m: float
@@ -563,6 +564,7 @@ class Rig(_Model):
     config_id: str
     rod_length_m: float | None = None  # None: the hole is drilled in one pass
     first_rod_length_m: float | None = None
+    rod_change_s: float | None = None  # None: a connection takes no time
     bit_diameter_m: float
     display: RigDisplay
 

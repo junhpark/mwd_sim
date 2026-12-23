@@ -453,6 +453,17 @@ def test_a_session_of_a_site_card(client: TestClient) -> None:
         assert (hello["site"]["kind"], hello["rig"]["kind"]) == ("fan", "longhole")
         assert hello["hole"]["truth"]["units"] == ["hangingwall", "ore", "footwall"]
         assert client.get(f"/api/sessions/{shown['session_id']}/geology").status_code == 200
+        # The rod count of the logger comes with the status: one more after a connection.
+        rig = hello["rig"]
+        assert (hello["status"]["rod_count"], rig["rod_length_m"]) == (1, 1.8)
+        assert rig["rod_change_s"] > 0
+        socket.send_json({"type": "speed", "value": 60})  # a status every 6 s of the hole
+        socket.send_json({"type": "start"})
+        seen: list[Message] = []
+        changed = until(socket, status_with(rod_count=2), seen)
+        assert changed["state"] != "ROD_CHANGE" and changed["md_m"] >= 1.8 - 0.01
+        during = [m for m in seen if m["type"] == "status" and m["state"] == "ROD_CHANGE"]
+        assert during and all(m["rod_count"] == 1 for m in during)
 
     assert detail(client.post("/api/sessions", json={"site": "nowhere"}))["code"] == "not_found"
     for body in ({}, {"site": "bench_dth", "yaml": text_of(bench_raw())}, {"truth": True}):

@@ -90,6 +90,53 @@ jobs:
           path: web/test-results/shots
           if-no-files-found: ignore
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Test
+        run: pytest
+      - name: Build the screen
+        run: npm ci && npm run build
+        shell: bash
+        working-directory: web
+      - name: The server starts, runs the examples and serves the screen
+        shell: python
+        run: |
+          import json, subprocess, time, urllib.request
+
+          base = "http://127.0.0.1:8011"
+          command = ["mwd-sim", "serve", "--workspace", "ws", "--port", "8011", "--examples"]
+          server = subprocess.Popen(command)
+          try:
+              for _ in range(120):
+                  try:
+                      runs = json.load(urllib.request.urlopen(base + "/api/runs"))["runs"]
+                      break
+                  except OSError:
+                      assert server.poll() is None, "the server stopped"
+                      time.sleep(2)
+              names = sorted(run["name"] for run in runs)
+              print(names)
+              expected = ["bench_rotary", "bench_rotary_time", "drift_percussive"]
+              assert names == [*expected, "drift_percussive_time"], names
+              page = urllib.request.urlopen(base + "/").read().decode("utf-8")
+              assert '<div id="root">' in page
+          finally:
+              server.terminate()
+
   docker:
     runs-on: ubuntu-latest
     steps:

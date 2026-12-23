@@ -27,19 +27,19 @@ from mwd_sim.contract.writer import write_run, write_table
 from mwd_sim.engine.quasi_static import run_scenario
 from mwd_sim.measurement import quality as q
 
+from .conftest import small_scenario, write_example
+
 runner = CliRunner()
 CHECKABLE = sum(q.CHECKABLE_BITS)
 
 
 def small_bench(raw: dict[str, Any]) -> Scenario:
-    raw["pattern"].update({"rows": 2, "cols": 4})
-    return Scenario.model_validate(raw)
+    return small_scenario("bench", raw)
 
 
 @pytest.fixture
-def run_dir(bench_raw: dict[str, Any], tmp_path: Path) -> Path:
-    write_run(run_scenario(small_bench(bench_raw)), tmp_path / "run", plots=False)
-    return tmp_path / "run"
+def run_dir(tmp_path: Path) -> Path:
+    return write_example("bench", tmp_path / "run")
 
 
 @pytest.fixture

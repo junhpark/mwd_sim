@@ -301,7 +301,7 @@ class Workspace:
         path = inside(
             self.scenarios_dir / f"{check_name(name, 'scenario name')}.yaml", self.scenarios_dir
         )
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     # ------------------------------------------------------------- comparisons
@@ -313,7 +313,9 @@ class Workspace:
         path = inside(
             self.compare_dir / f"{check_name(compare_id, 'compare id')}.json", self.compare_dir
         )
-        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        path.write_text(
+            json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+        )
         return path
 
     def read_compare(self, compare_id: str) -> dict[str, Any]:

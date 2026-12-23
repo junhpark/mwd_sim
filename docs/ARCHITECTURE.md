@@ -404,7 +404,7 @@ mwd-sim serve [DIR ...] [--workspace DIR] [--host H] [--port N]
                                                          # 있음: 화면과 API. DIR은 읽기 전용으로 목록에 넣는다
 ```
 
-`serve`는 선택 설치 `web`이 있어야 한다. `--build`는 화면 묶음이 없을 때 `web/`에서 빌드하고, `--examples`는 프리셋 가운데 작업 공간에 실행이 없는 것을 실행해 둔다. `Dockerfile`과 `docker-compose.yml`은 화면을 빌드한 이미지에서 이 명령을 돌린다.
+`serve`는 선택 설치 `web`이 있어야 한다. `--build`는 화면 묶음이 없거나 화면의 원본이 묶음보다 새로우면 `web/`에서 빌드하고(`cli.ui_build_reason`), `--examples`는 프리셋 가운데 작업 공간에 실행이 없는 것을 실행해 둔다. `Dockerfile`과 `docker-compose.yml`은 화면을 빌드한 이미지에서 이 명령을 돌린다.
 
 ## 12. 성능 예산
 

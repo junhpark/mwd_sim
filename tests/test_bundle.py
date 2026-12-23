@@ -143,6 +143,16 @@ def test_cli_bundle(tmp_path: Path) -> None:
     checked = runner.invoke(app, ["check", str(out / "runs" / "g1-o43-s44")])
     assert checked.exit_code == 0, checked.output
 
+    # Grouped by hole: the two holes of a bench go to different splits.
+    spec_by_hole = yaml.safe_load(path.read_text())
+    spec_by_hole["split"]["group_by"] = "hole"
+    path.write_text(yaml.safe_dump(spec_by_hole))
+    result = runner.invoke(app, ["bundle", str(path), "--out", str(tmp_path / "by_hole")])
+    assert result.exit_code == 0, result.output
+    by_hole = pd.read_csv(tmp_path / "by_hole" / "splits.csv")
+    assert (by_hole.groupby(["bench", "hole_id"])["split"].nunique() == 1).all()
+    assert by_hole["split"].value_counts().to_dict() == {"train": 2, "test": 2}
+
     path.write_text("name: demo\nbase: x.yaml\nsplit: {group_by: site}\n")
     result = runner.invoke(app, ["bundle", str(path), "--out", str(out)])
     assert result.exit_code == 1 and "split.group_by" in result.output

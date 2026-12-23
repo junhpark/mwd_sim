@@ -557,24 +557,30 @@ def conform(name: str, frame: pd.DataFrame) -> pd.DataFrame:
     integers, so that a blank stays a blank; an empty text is a blank too.
     """
     schema = SCHEMAS[name]
-    frame = frame.copy()
+    blank: dict[str, pd.Series] = {}
     for column in schema.columns:
         if column.required and column.name not in frame.columns:
-            frame[column.name] = pd.NA if column.dtype in ("str", "int") else float("nan")
-    frame = frame[ordered_columns(schema, list(frame.columns))]
-    for col_name in frame.columns:
+            value = pd.NA if column.dtype in ("str", "int") else float("nan")
+            blank[column.name] = pd.Series(
+                value, index=frame.index, dtype=object if value is pd.NA else float
+            )
+    # The columns are converted one by one and put together once: setting them one at a
+    # time in a wide frame (the time log has some sixty) took most of the time.
+    data: dict[str, pd.Series] = {}
+    for col_name in ordered_columns(schema, [*frame.columns, *blank]):
         column = schema.column(col_name)
         assert column is not None
+        values = blank[col_name] if col_name in blank else frame[col_name]
         if column.dtype == "int":
-            frame[col_name] = frame[col_name].astype("Int64")
+            data[col_name] = values.astype("Int64")
         elif column.dtype == "float":
-            frame[col_name] = frame[col_name].astype(float)
+            data[col_name] = values.astype(float)
         elif column.dtype == "bool":
-            frame[col_name] = frame[col_name].astype(bool)
+            data[col_name] = values.astype(bool)
         else:
-            text = frame[col_name].astype(object)
-            frame[col_name] = text.where(text.notna() & (text != ""), None)
-    return frame.reset_index(drop=True)
+            text = values.astype(object)
+            data[col_name] = text.where(text.notna() & (text != ""), None)
+    return pd.DataFrame(data, index=frame.index).reset_index(drop=True)
 
 
 def empty(name: str) -> pd.DataFrame:

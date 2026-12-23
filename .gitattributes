@@ -1,0 +1,7 @@
+# Text files keep Unix line endings on every platform: scenario files and documents are
+# read and compared as they are. Tables (CSV) are left byte for byte as committed.
+* text=auto eol=lf
+*.csv -text
+*.png binary
+*.npz binary
+*.bin binary

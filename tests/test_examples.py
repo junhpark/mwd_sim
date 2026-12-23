@@ -16,7 +16,7 @@ from mwd_sim.contract.check import check_run
 from mwd_sim.contract.writer import write_run
 from mwd_sim.engine.quasi_static import RunResult, run_scenario
 
-from .conftest import SCENARIO_DIR, SCENARIO_FILES, example
+from .conftest import SCENARIO_DIR, SCENARIO_FILES, example, write_example
 
 KEY = ["hole_id", "pass_id", "from_md_m", "to_md_m"]
 NAMES = tuple(name.removesuffix(".yaml") for name in SCENARIO_FILES)
@@ -43,7 +43,7 @@ def test_example_writes_contract_tables_that_pass_the_checker(name: str, tmp_pat
 @pytest.mark.parametrize("name", NAMES)
 def test_example_gives_byte_identical_csv_for_the_same_seeds(name: str, tmp_path: Path) -> None:
     cfg = load_scenario(SCENARIO_DIR / f"{name}.yaml")
-    write_run(example(name), tmp_path / "a", plots=False)
+    write_example(name, tmp_path / "a")  # the run of the test session, as it was written
     write_run(run_scenario(cfg), tmp_path / "b", plots=False)
     files = sorted(p.relative_to(tmp_path / "a") for p in (tmp_path / "a").rglob("*.csv"))
     assert {str(f.parent) for f in files} == {"log", "truth"}

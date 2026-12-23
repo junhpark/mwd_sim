@@ -80,6 +80,18 @@ p {
   overflow: auto;
 }
 
+/* The build of the screen (version and commit), under every screen. */
+.buildline {
+  flex: none;
+  padding: 2px 20px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ink-3);
+  text-align: right;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
 /* ------------------------------------------------------------------ top band */
 
 .topbar {

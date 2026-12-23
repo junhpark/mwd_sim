@@ -9,8 +9,9 @@ venv/
 build/
 dist/
 
-# Simulation outputs
+# Simulation outputs and the server's workspace (mwd-sim serve)
 out/
+workspace/
 
 # Web (Phase 2)
 node_modules/

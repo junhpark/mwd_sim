@@ -12,6 +12,9 @@ const executablePath = process.env.PW_CHROMIUM_PATH || undefined;
 // PW_SCALE=2 makes the pictures of e2e/shots sharp enough for the documents.
 const deviceScaleFactor = Number(process.env.PW_SCALE ?? 1);
 
+// WebGL on the software renderer.
+const GL = ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader"];
+
 export default defineConfig({
   testDir: "e2e",
   outputDir: "test-results",
@@ -30,11 +33,28 @@ export default defineConfig({
     channel,
     launchOptions: {
       executablePath,
-      args: ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader"],
+      args: GL,
     },
     screenshot: "only-on-failure",
     trace: "off",
   },
+  projects: [
+    { name: "chromium", testIgnore: /scale\.spec\.ts$/ },
+    {
+      // A display scale of 125% and scrollbars that take room (e2e/scale.spec.ts).
+      name: "scale",
+      testMatch: /scale\.spec\.ts$/,
+      use: {
+        deviceScaleFactor: 1.25,
+        viewport: { width: 1990, height: 1001 },
+        launchOptions: {
+          executablePath,
+          args: [...GL, "--force-device-scale-factor=1.25"],
+          ignoreDefaultArgs: ["--hide-scrollbars"],
+        },
+      },
+    },
+  ],
   webServer: {
     command: `python e2e/serve.py --port ${port}`,
     url: `http://127.0.0.1:${port}/api/meta`,

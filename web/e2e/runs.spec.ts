@@ -18,6 +18,8 @@ test("the run list shows the runs of the workspace and opens the viewer", async 
   await expect(imported.locator("td").nth(4)).toHaveText("없음"); // no truth data
 
   await expect(page.getByText(/^v\d+\.\d+/)).toBeVisible(); // /api/meta was read
+  // The build of the screen is named at the bottom: its version and, in a checkout, the commit.
+  await expect(page.getByTestId("build")).toHaveText(/^화면 빌드 \d+\.\d+\.\d+( · [0-9a-f]{7,})?$/);
   await shot(page, "runs");
 
   await time.getByRole("link", { name: "열기" }).click();

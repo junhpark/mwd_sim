@@ -3,6 +3,7 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 
+import { buildLabel } from "./build";
 import { ErrorBar } from "./components/ErrorBar";
 import { Placeholder } from "./components/Placeholder";
 import { Compare } from "./pages/Compare";
@@ -105,6 +106,9 @@ export function App() {
           </Routes>
         </Boundary>
       </main>
+      <footer className="buildline" data-testid="build">
+        {S.app.build} {buildLabel()}
+      </footer>
     </div>
   );
 }

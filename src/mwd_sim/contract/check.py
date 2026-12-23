@@ -794,5 +794,7 @@ def write_quality(data: RunData, report: CheckReport) -> Path | None:
         entry = manifest.get("files", {}).get(tables.INTERVAL.file)
         if entry is not None:
             entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            manifest_path.write_text(
+                json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
+            )
     return path

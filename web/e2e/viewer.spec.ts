@@ -43,8 +43,12 @@ async function pointAt(page: Page, position: number, across = 0.5): Promise<[num
   const [p0, p1] = (await tracks(page).getAttribute("data-plots"))!.split(",").map(Number);
   const along = s0! + (s1! - s0!) * share;
   const cross = p0! + (p1! - p0!) * across;
+  // The mouse is on whole pixels, and the browser cuts a fraction off: the next pixel
+  // is the first one at or past the position (a pixel is some 0.02 m of a 15 m hole).
   const point: [number, number] =
-    axis === "depth" ? [box.x + cross, box.y + along] : [box.x + along, box.y + cross];
+    axis === "depth"
+      ? [box.x + cross, Math.ceil(box.y + along)]
+      : [Math.ceil(box.x + along), box.y + cross];
   await page.mouse.move(point[0], point[1]);
   return point;
 }

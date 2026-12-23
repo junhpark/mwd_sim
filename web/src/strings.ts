@@ -1,7 +1,7 @@
 // Every text of the UI. Code and comments are English; what the user reads is Korean.
 
 export const S = {
-  app: { title: "mwd-sim", subtitle: "천공 로그 시뮬레이터" },
+  app: { title: "mwd-sim", subtitle: "천공 로그 시뮬레이터", build: "화면 빌드" },
   nav: {
     runs: "실행 목록",
     viewer: "보기",

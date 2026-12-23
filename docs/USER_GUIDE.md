@@ -33,7 +33,7 @@ pip install -e ".[web]"            # 개발까지 하려면 ".[dev]"
 mwd-sim serve --build --examples --open
 ```
 
-- `--build`는 화면 묶음(`web/dist`)이 없을 때 `npm ci`와 `npm run build`를 돌린다.
+- `--build`는 화면 묶음(`web/dist`)이 없거나 화면의 원본(`web/src`, `web/index.html`, `web/package.json` 등)이 묶음보다 새로우면 `npm run build`를 돌린다. 패키지를 아직 받지 않았거나 `package.json`이 바뀌었으면 `npm ci`를 먼저 돌린다. 화면 아래쪽 줄의 "화면 빌드"에 지금 보는 묶음의 버전과 커밋이 나온다.
 - `--examples`는 예시 시나리오 가운데 작업 공간에 실행이 없는 것을 실행해 둔다.
 - `--open`은 브라우저를 연다.
 - `--workspace DIR`로 작업 공간을 고른다(기본 `./workspace`). `--port`, `--host`도 있다. `--host`를 `127.0.0.1` 밖으로 바꾸면 인증이 없다는 경고가 나온다.

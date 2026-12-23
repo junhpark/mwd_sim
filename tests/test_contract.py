@@ -28,7 +28,14 @@ from mwd_sim.measurement.channels import (
     WORK_COLUMNS,
 )
 
-from .conftest import PERCUSSIVE_RIG, kit_raw, uniform_raw
+from .conftest import (
+    PERCUSSIVE_RIG,
+    kit_raw,
+    small_result,
+    small_scenario,
+    uniform_raw,
+    write_example,
+)
 
 LOG_FILES = {
     "log/rig_config.csv",
@@ -49,13 +56,11 @@ INTERVAL_KEY = ["hole_id", "pass_id", "from_md_m", "to_md_m"]
 
 
 def small_bench(raw: dict[str, Any]) -> Scenario:
-    raw["pattern"].update({"rows": 2, "cols": 4})
-    return Scenario.model_validate(raw)
+    return small_scenario("bench", raw)
 
 
 def small_drift(raw: dict[str, Any]) -> Scenario:
-    raw["pattern"].update({"n_horizontal": 3, "n_vertical": 2})
-    return Scenario.model_validate(raw)
+    return small_scenario("drift", raw)
 
 
 def schema2_raw(**updates: Any) -> dict[str, Any]:
@@ -68,13 +73,14 @@ def files_below(root: Path) -> set[str]:
 
 
 @pytest.fixture
-def bench_result(bench_raw: dict[str, Any]) -> RunResult:
-    return run_scenario(small_bench(bench_raw))
+def bench_result() -> RunResult:
+    """The small bench run, shared by the tests of a session: it is not to be changed."""
+    return small_result("bench")
 
 
 @pytest.fixture
-def drift_result(drift_raw: dict[str, Any]) -> RunResult:
-    return run_scenario(small_drift(drift_raw))
+def drift_result() -> RunResult:
+    return small_result("drift")
 
 
 # ----------------------------------------------------------------------- schemas
@@ -192,8 +198,8 @@ def test_all_files_are_written(bench_result: RunResult, tmp_path: Path) -> None:
 
 
 def test_csv_columns(bench_result: RunResult, drift_result: RunResult, tmp_path: Path) -> None:
-    write_run(bench_result, tmp_path / "bench", plots=False)
-    write_run(drift_result, tmp_path / "drift", plots=False)
+    write_example("bench", tmp_path / "bench")
+    write_example("drift", tmp_path / "drift")
     bench = pd.read_csv(tmp_path / "bench" / "log" / "interval.csv")
     drift = pd.read_csv(tmp_path / "drift" / "log" / "interval.csv")
     head = [*INTERVAL_KEY, "config_id", "run_id", "rod_count", "e_m", "n_m", "u_m"]
@@ -215,7 +221,7 @@ def test_csv_columns(bench_result: RunResult, drift_result: RunResult, tmp_path:
 
 
 def test_floats_have_six_significant_digits(bench_result: RunResult, tmp_path: Path) -> None:
-    write_run(bench_result, tmp_path, plots=False)
+    write_example("bench", tmp_path)
     text = (tmp_path / "log" / "interval.csv").read_text(encoding="utf-8")
     assert "\r" not in text
     lines = text.splitlines()
@@ -269,7 +275,7 @@ def test_same_seed_gives_byte_identical_csv(bench_raw: dict[str, Any], tmp_path:
 
 
 def test_geology_npz_contents(bench_result: RunResult, tmp_path: Path) -> None:
-    write_run(bench_result, tmp_path, plots=False)
+    write_example("bench", tmp_path)
     with np.load(tmp_path / "truth" / "geology.npz") as data:
         assert data["unit_id"].shape == (80, 50, 64)
         assert data["ucs_MPa"].shape == (80, 50, 64)
@@ -283,7 +289,7 @@ def test_geology_npz_contents(bench_result: RunResult, tmp_path: Path) -> None:
 def test_scenario_yaml_reloads_to_the_same_scenario(
     bench_result: RunResult, tmp_path: Path
 ) -> None:
-    write_run(bench_result, tmp_path, plots=False)
+    write_example("bench", tmp_path)
     reloaded = load_scenario(tmp_path / "scenario.yaml")
     assert reloaded == bench_result.scenario
     text = (tmp_path / "scenario.yaml").read_text()
@@ -294,7 +300,7 @@ def test_scenario_yaml_reloads_to_the_same_scenario(
 def test_manifest(bench_result: RunResult, tmp_path: Path) -> None:
     import hashlib
 
-    write_run(bench_result, tmp_path, plots=False)
+    write_example("bench", tmp_path)
     manifest = json.loads((tmp_path / "manifest.json").read_text())
     assert manifest["contract_version"] == CONTRACT_VERSION == "1"
     assert manifest["seeds"] == {"geology": 42, "operation": 42, "sensor": 42}
@@ -373,7 +379,7 @@ def test_reader_accepts_the_log_directory_and_a_run_without_truth(
 ) -> None:
     import shutil
 
-    write_run(bench_result, tmp_path / "run", plots=False)
+    write_example("bench", tmp_path / "run")
     shutil.copytree(tmp_path / "run" / "log", tmp_path / "site" / "log")
     for root in (tmp_path / "site", tmp_path / "site" / "log"):
         data = read_run(root)
@@ -671,7 +677,7 @@ def test_plots_from_a_run_directory_with_and_without_truth(
 ) -> None:
     import shutil
 
-    write_run(bench_result, tmp_path / "run", plots=False)
+    write_example("bench", tmp_path / "run")
     full = write_plots(read_run(tmp_path / "run"), tmp_path / "full", max_hole_logs=1)
     assert [p.name for p in full] == ["section.png", "plan.png", "hole_H001.png"]
     shutil.copytree(tmp_path / "run" / "log", tmp_path / "site" / "log")

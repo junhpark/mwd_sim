@@ -367,6 +367,7 @@ def build(
     spec_path.write_text(
         yaml.safe_dump(spec.model_dump(mode="json"), sort_keys=False, allow_unicode=True),
         encoding="utf-8",
+        newline="\n",
     )
     listed = pd.DataFrame(
         [

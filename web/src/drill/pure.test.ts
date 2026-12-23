@@ -1,0 +1,224 @@
+import { describe, expect, it } from "vitest";
+
+import { cameraShot, type Stage } from "../rig/camera";
+import { poseOf, type Vec3 } from "../rig/pose";
+import { type Sample, SAMPLES } from "../rig/samples";
+import { isDark } from "../tracks/draw";
+import { arrive, type Motion, shownAt, START } from "./motion";
+import { cutOf, holeStrip, onCut, sitePanels } from "./shape";
+import { CONSOLE_COLORS } from "./theme";
+
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const v = (a: number[]): Vec3 => [a[0]!, a[1]!, a[2]!];
+
+describe("the cut through a hole", () => {
+  it.each([
+    ["bench", SAMPLES.bench, [0, -1, 0], [1, 0, 0]],
+    ["drift", SAMPLES.drift, [0, -1, 0], [1, 0, 0]],
+    ["fan", SAMPLES.fan, [0, -1, 0], [1, 0, 0]],
+  ] as const)("%s: the plane holds the axis of every hole that it is made for", (_name, sample, normal, right) => {
+    for (const hole of sample.site.holes) {
+      const cut = cutOf(sample.site, hole);
+      expect(cut.point).toEqual(v(hole.collar_m));
+      expect(dot(cut.normal, v(hole.direction))).toBeCloseTo(0, 6);
+      for (let k = 0; k < 3; k++) {
+        expect(cut.normal[k]).toBeCloseTo(normal[k]!, 6);
+        expect(cut.right[k]).toBeCloseTo(right[k]!, 6);
+      }
+      expect(dot(cut.up, cut.normal)).toBeCloseTo(0, 9);
+      expect(cut.up[2]).toBeCloseTo(1, 6);
+      expect(onCut(cut, hole)).toBe(true);
+    }
+  });
+
+  it("holes of one row and of one fan are on the same cut; those of another column are not", () => {
+    const bench = SAMPLES.bench.site;
+    expect(bench.holes.map((hole) => onCut(cutOf(bench, bench.holes[0]!), hole))).toEqual([true, true]);
+    const fan = SAMPLES.fan.site;
+    expect(fan.holes.every((hole) => onCut(cutOf(fan, fan.holes[2]!), hole))).toBe(true);
+    // The face has three columns of two holes: a cut holds one column.
+    const drift = SAMPLES.drift.site;
+    const on = drift.holes.map((hole) => onCut(cutOf(drift, drift.holes[0]!), hole));
+    expect(on.filter(Boolean)).toHaveLength(2);
+    expect(on[0]).toBe(true);
+  });
+
+  it("a hole is a strip on the cut from its collar to the depth", () => {
+    const hole = SAMPLES.fan.site.holes[1]!;
+    const cut = cutOf(SAMPLES.fan.site, hole);
+    const strip = holeStrip(cut, hole, 3, 0.2, 0);
+    expect(strip).toHaveLength(4);
+    for (const corner of strip) expect(dot(sub(corner, cut.point), cut.normal)).toBeCloseTo(0, 9);
+    const along = strip.map((corner) => dot(sub(corner, cut.point), v(hole.direction)));
+    expect(along[0]).toBeCloseTo(0, 6);
+    expect(along[2]).toBeCloseTo(3, 5);
+    expect(Math.hypot(...sub(strip[1]!, strip[0]!))).toBeCloseTo(0.2, 9);
+    // Lifted off the cut towards the viewer.
+    expect(dot(sub(holeStrip(cut, hole, 3, 0.2, 0.02)[0]!, strip[0]!), cut.normal)).toBeCloseTo(0.02, 9);
+  });
+});
+
+describe("the pieces of a site", () => {
+  const panels = (sample: Sample, index: number) => {
+    const hole = sample.site.holes[index]!;
+    const cut = cutOf(sample.site, hole);
+    return { cut, hole, panels: sitePanels(sample.site, sample.rig, cut) };
+  };
+  const within = (corners: Vec3[], axis: number): [number, number] => [
+    Math.min(...corners.map((corner) => corner[axis]!)),
+    Math.max(...corners.map((corner) => corner[axis]!)),
+  ];
+
+  it("a bench: the cut face under the top, the top behind it, a sheet before it", () => {
+    const { cut, panels: made } = panels(SAMPLES.bench, 0);
+    expect(made.map((panel) => panel.surface)).toEqual(["cut", "ground", "glass"]);
+    const [face, ground, glass] = made as [(typeof made)[number], (typeof made)[number], (typeof made)[number]];
+    for (const corner of face.corners) expect(dot(sub(corner, cut.point), cut.normal)).toBeCloseTo(0, 9);
+    expect(within(face.corners, 2)).toEqual([0, 16]); // from the bottom of the block to the bench top
+    expect(within(face.corners, 0)[0]).toBeLessThan(0); // room for the carrier beside the first hole
+    for (const corner of [...ground.corners, ...glass.corners]) expect(corner[2]).toBe(16);
+    // Behind the cut is north of it, before it is south, as far as the free face.
+    expect(within(ground.corners, 1)[0]).toBeCloseTo(6, 9);
+    expect(within(glass.corners, 1)).toEqual([1, 6]);
+  });
+
+  it("a drift: rock ahead of the face, above the roof and below the floor; the opening is open", () => {
+    const { cut, hole, panels: made } = panels(SAMPLES.drift, 0);
+    const geometry = SAMPLES.drift.site.geometry;
+    const faces = made.filter((panel) => panel.surface === "cut");
+    expect(faces).toHaveLength(3);
+    for (const face of faces) {
+      for (const corner of face.corners) expect(dot(sub(corner, cut.point), cut.normal)).toBeCloseTo(0, 9);
+    }
+    // No piece of the cut covers the opening behind the face.
+    const inside: Vec3 = [hole.collar_m[0]! - 2, hole.collar_m[1]!, (geometry.floor_z_m + geometry.roof_z_m!) / 2];
+    const covers = (corners: Vec3[]) =>
+      inside[0] > within(corners, 0)[0] && inside[0] < within(corners, 0)[1] && inside[2] > within(corners, 2)[0] && inside[2] < within(corners, 2)[1];
+    expect(faces.some((face) => covers(face.corners))).toBe(false);
+    // The rock ahead of the face holds the whole hole.
+    const ahead = faces[0]!;
+    expect(within(ahead.corners, 0)[0]).toBeCloseTo(hole.collar_m[0]!, 9);
+    expect(within(ahead.corners, 0)[1]).toBeGreaterThanOrEqual(hole.collar_m[0]! + hole.length_m);
+    // The floor is whole: the carrier stands on it.
+    const floor = made.find((panel) => panel.surface === "floor")!;
+    expect(within(floor.corners, 1)[1] - within(floor.corners, 1)[0]).toBeCloseTo(geometry.width_m!, 9);
+    for (const corner of floor.corners) expect(corner[2]).toBe(geometry.floor_z_m);
+    expect(made.filter((panel) => panel.surface === "face")).toHaveLength(1);
+  });
+
+  it("a fan: the rock around the drift on the plane of the fan holds every hole", () => {
+    const { cut, panels: made } = panels(SAMPLES.fan, 2);
+    const faces = made.filter((panel) => panel.surface === "cut");
+    expect(faces).toHaveLength(4);
+    for (const hole of SAMPLES.fan.site.holes) {
+      const toe: Vec3 = [
+        hole.collar_m[0]! + hole.direction[0]! * hole.length_m,
+        hole.collar_m[1]! + hole.direction[1]! * hole.length_m,
+        hole.collar_m[2]! + hole.direction[2]! * hole.length_m,
+      ];
+      expect(dot(sub(toe, cut.point), cut.normal)).toBeCloseTo(0, 5);
+      const held = faces.some(
+        (face) =>
+          toe[0] >= within(face.corners, 0)[0] && toe[0] <= within(face.corners, 0)[1] && toe[2] >= within(face.corners, 2)[0] && toe[2] <= within(face.corners, 2)[1],
+      );
+      expect(held).toBe(true);
+    }
+    expect(made.filter((panel) => panel.surface === "floor")).toHaveLength(1);
+  });
+});
+
+describe("the cameras", () => {
+  function stage(sample: Sample, index: number): Stage {
+    const hole = sample.site.holes[index]!;
+    const cut = cutOf(sample.site, hole);
+    const pose = poseOf({ site: sample.site, rig: sample.rig, hole, md_m: null, state: "POSITION" });
+    const toe: Vec3 = [0, 1, 2].map((k) => hole.collar_m[k]! + hole.direction[k]! * hole.length_m) as Vec3;
+    return { rig: sample.rig, pose, normal: cut.normal, right: cut.right, toe, around: sitePanels(sample.site, sample.rig, cut).flatMap((panel) => panel.corners) };
+  }
+
+  it.each([
+    ["bench", SAMPLES.bench],
+    ["drift", SAMPLES.drift],
+    ["fan", SAMPLES.fan],
+  ] as const)("%s: the section is seen from before the cut, the seat from the carrier", (_name, sample) => {
+    const made = stage(sample, 0);
+    const section = cameraShot("section", made, 1.8, null);
+    expect(dot(sub(section.position, section.target), made.normal)).toBeGreaterThan(5);
+    expect(section.position[2]).toBeGreaterThan(section.target[2]); // a little from above
+    // The whole hole and the rig are in the view: the target is between them.
+    const wide = cameraShot("wide", made, 1.8, null);
+    expect(Math.hypot(...sub(wide.position, wide.target))).toBeGreaterThan(Math.hypot(...sub(section.position, section.target)) * 0.9);
+    const seat = cameraShot("seat", made, 1.8, null);
+    expect(seat.target).toEqual(made.pose.feed.front);
+    expect(seat.fovDeg).toBeGreaterThan(section.fovDeg);
+    const back = dot(sub(seat.position, made.pose.body.origin), made.pose.body.forward);
+    expect(back).toBeLessThan(0);
+    expect(back).toBeGreaterThan(-sample.rig.display.body_m[0]!);
+    expect(seat.position[2] - made.pose.body.origin[2]).toBeGreaterThan(1.5);
+  });
+
+  it("following the bit keeps the section close around it", () => {
+    const made = stage(SAMPLES.bench, 0);
+    const bit: Vec3 = [7, 6, 4];
+    const whole = cameraShot("section", made, 1.8, null);
+    const close = cameraShot("section", made, 1.8, bit);
+    close.target.forEach((value, k) => expect(value).toBeCloseTo(bit[k]!, 9));
+    expect(Math.hypot(...sub(close.position, close.target))).toBeLessThan(Math.hypot(...sub(whole.position, whole.target)) / 2);
+    cameraShot("seat", made, 1.8, bit).target.forEach((value, k) => expect(value).toBeCloseTo(bit[k]!, 9));
+  });
+});
+
+describe("between two messages", () => {
+  const reading = (t_s: number, md_m: number | null, state = "DRILL", rods = 1, hole = "H001") => ({ hole, t_s, md_m, state, rods });
+
+  it("the depth is joined by a straight line, one message behind", () => {
+    let motion: Motion = arrive(START, reading(10, 1.0), 1000);
+    expect(shownAt(motion, 1000)).toMatchObject({ md_m: 1.0, t_s: 10, moving: false, stateAge_s: null });
+    motion = arrive(motion, reading(12, 1.2), 1100);
+    expect(shownAt(motion, 1100)).toMatchObject({ md_m: 1.0, t_s: 10, moving: true });
+    expect(shownAt(motion, 1150)!.md_m).toBeCloseTo(1.1, 9);
+    expect(shownAt(motion, 1150)!.t_s).toBeCloseTo(11, 9);
+    expect(shownAt(motion, 1200)).toMatchObject({ md_m: 1.2, t_s: 12, moving: false });
+    expect(shownAt(motion, 5000)!.md_m).toBe(1.2); // it does not run ahead
+    expect(shownAt(START, 0)).toBeNull();
+  });
+
+  it("a pause, a late message and a new hole", () => {
+    let motion = arrive(arrive(START, reading(10, 1.0), 1000), reading(12, 1.2), 1100);
+    // The same reading again (the session is paused): nothing starts over.
+    expect(arrive(motion, reading(12, 1.2), 1200)).toBe(motion);
+    // A message that is late is joined over no more than 0.4 s.
+    motion = arrive(motion, reading(14, 1.4), 3000);
+    expect(shownAt(motion, 3200)!.md_m).toBeCloseTo(1.3, 9);
+    expect(shownAt(motion, 3400)!.md_m).toBe(1.4);
+    // Another hole is not joined to the last one.
+    motion = arrive(motion, reading(0, null, "POSITION", 1, "H002"), 3500);
+    expect(shownAt(motion, 3500)).toMatchObject({ md_m: null, t_s: 0, state: "POSITION", moving: false });
+    // The bit appears where the sensor first reads it.
+    motion = arrive(motion, reading(0.1, -0.09, "APPROACH", 1, "H002"), 3600);
+    expect(shownAt(motion, 3601)!.md_m).toBe(-0.09);
+  });
+
+  it("the time in a state runs from the message that brought it", () => {
+    let motion = arrive(arrive(START, reading(100, 1.79), 0), reading(102, 1.8), 100);
+    expect(shownAt(motion, 200)!.stateAge_s).toBeNull(); // the screen did not see this state begin
+    motion = arrive(motion, reading(104, 1.8, "ROD_CHANGE"), 200);
+    expect(shownAt(motion, 200)).toMatchObject({ state: "ROD_CHANGE", stateAge_s: 0 });
+    expect(shownAt(motion, 300)!.stateAge_s).toBeCloseTo(2, 9);
+    motion = arrive(motion, reading(110, 1.8, "ROD_CHANGE"), 300);
+    expect(shownAt(motion, 400)!.stateAge_s).toBeCloseTo(8, 9);
+    motion = arrive(motion, reading(170, 1.8, "DRILL", 2), 400);
+    expect(shownAt(motion, 500)).toMatchObject({ state: "DRILL", rods: 2 });
+    expect(shownAt(motion, 500)!.stateAge_s).toBeCloseTo(60, 9);
+  });
+});
+
+describe("the tracks on the console", () => {
+  it("a dark surface is told from a light one", () => {
+    expect(isDark(CONSOLE_COLORS.surface!)).toBe(true);
+    expect(isDark("#ffffff")).toBe(false);
+    expect(isDark("#12151a")).toBe(true);
+    expect(isDark("#c2c2c2")).toBe(false);
+  });
+});

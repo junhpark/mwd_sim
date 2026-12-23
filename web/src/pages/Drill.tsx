@@ -1,17 +1,25 @@
 // The drilling screen (docs/PHASE5.md, design 3): the operator's seat of a session.
 // The server computes; this screen connects to the session, sends inputs and draws.
 
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { forgetCached } from "../api/resource";
+import { HoleMap } from "../drill/HoleMap";
+import { LiveLog } from "../drill/LiveLog";
+import type { Reading } from "../drill/motion";
 import { formatDuration } from "../format";
 import type { Speed } from "../manual/live";
+import { type CameraName, CAMERAS } from "../rig/camera";
 import { useLive } from "../state/live";
+import { useMeta } from "../state/meta";
 import { useSession } from "../state/session";
 import { S } from "../strings";
 
+const DrillScene = lazy(() => import("../drill/DrillScene"));
+
 const T = S.drill;
+export const NEXT_HOLE_S = 3; // a hole that is over waits this long before the next
 
 function speedLabel(speed: Speed): string {
   return speed === "max" ? T.speedMax : `${speed}×`;
@@ -21,18 +29,24 @@ export function Drill() {
   const { sessionId = "" } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const meta = useMeta((state) => state.meta);
   const { link, data, connect, send, leave } = useLive();
   const setDrill = useSession((state) => state.setDrill);
   const setReview = useSession((state) => state.setReview);
   const drive = useSession((state) => state.drillOptions[sessionId]?.drive ?? "auto");
   const { hello, status, hole } = data;
   const startNow = (location.state as { start?: boolean } | null)?.start === true;
+  const [camera, setCamera] = useState<CameraName>("section");
+  const [follow, setFollow] = useState(false);
+  const [autoNext, setAutoNext] = useState(drive === "auto");
+  const [countdown, setCountdown] = useState<number | null>(null);
 
   useEffect(() => {
     connect(sessionId);
     setDrill(sessionId);
     return leave;
   }, [sessionId, connect, leave, setDrill]);
+  useEffect(() => setAutoNext(drive === "auto"), [drive]);
 
   // Opened from the site screen: the hole starts at once (design 2). The mark is
   // taken off the history entry, so that a reload does not start a paused hole.
@@ -58,6 +72,57 @@ export function Drill() {
     navigate(`/review/${encodeURIComponent(data.runId)}`);
   }, [data.runId, navigate, setDrill, setReview]);
 
+  // How deep every hole went, as far as this screen has seen it. A hole before the
+  // one in progress that it has not seen (after a reload) is taken at its planned length.
+  const [seen, setSeen] = useState<Record<string, number>>({});
+  useEffect(() => setSeen({}), [sessionId]);
+  const holeId = status?.hole_id;
+  const bottom = status?.bottom_m;
+  useEffect(() => {
+    if (holeId === undefined || bottom === undefined) return;
+    setSeen((last) => (last[holeId] === bottom ? last : { ...last, [holeId]: bottom }));
+  }, [holeId, bottom]);
+  const ends = useMemo(() => {
+    if (!hello || !status) return {};
+    const made: Record<string, number> = {};
+    const now = hello.holes.findIndex((item) => item.hole_id === status.hole_id);
+    hello.holes.forEach((item, k) => {
+      if (k < now) made[item.hole_id] = seen[item.hole_id] ?? item.length_m;
+    });
+    if (!status.hole_open) made[status.hole_id] = status.bottom_m;
+    return made;
+  }, [hello, status, seen]);
+
+  // A hole that is over: the next one starts by itself after a moment (it can be
+  // switched off), and after the last one the record is saved.
+  const over = status !== null && !status.hole_open;
+  const overKey = over ? `${status.hole_id}:${status.remaining}` : "";
+  useEffect(() => {
+    if (!overKey || !autoNext) {
+      setCountdown(null);
+      return;
+    }
+    setCountdown(NEXT_HOLE_S);
+    const timer = window.setInterval(() => setCountdown((left) => (left === null ? null : left - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [overKey, autoNext]);
+  const remaining = status?.remaining ?? 0;
+  useEffect(() => {
+    if (countdown === null || countdown > 0) return;
+    setCountdown(null);
+    if (remaining > 0) {
+      send({ type: "next_hole" });
+      send({ type: "start" });
+    } else {
+      send({ type: "finish" });
+    }
+  }, [countdown, remaining, send]);
+
+  const reading = useMemo<Reading | null>(
+    () => status && { hole: status.hole_id, md_m: status.md_m, t_s: status.t_s, state: status.state, rods: status.rod_count ?? null },
+    [status],
+  );
+
   if (link === "gone" || link === "taken" || link === "lost") {
     return (
       <div className="console console-page">
@@ -73,15 +138,20 @@ export function Drill() {
       </div>
     );
   }
-  if (!hello || !status || !hole) {
+  if (!meta || !hello || !status || !hole || !reading) {
     return (
       <div className="console console-page">
-        <p className="console-wait">{T.connecting}</p>
+        <p className="console-wait">{link === "finished" ? T.saving : T.connecting}</p>
       </div>
     );
   }
 
-  const state = status.running || !status.hole_open ? status.state : null;
+  const state = status.running || over ? status.state : null;
+  const index = hello.site.holes.findIndex((item) => item.hole_id === status.hole_id);
+  const next = () => {
+    send({ type: "next_hole" });
+    send({ type: "start" });
+  };
   return (
     <div
       className="console console-page"
@@ -89,6 +159,7 @@ export function Drill() {
       data-state={status.state}
       data-running={status.running}
       data-hole={status.hole_id}
+      data-hole-open={status.hole_open}
       data-drive={drive}
     >
       <header className="console-head">
@@ -104,10 +175,58 @@ export function Drill() {
         <span className="console-clock" data-testid="drill-clock" title={T.clock}>
           {formatDuration(status.t_s)}
         </span>
+        <span className="console-rods" data-testid="drill-rods">
+          {hello.rig.rod_length_m != null ? T.rods(status.rod_count) : ""}
+        </span>
       </header>
       <div className="console-body">
-        <section className="console-scene" aria-label={T.scene} />
-        <section className="console-log" aria-label={T.log} />
+        <HoleMap site={hello.site} current={status.hole_id} ends={ends} />
+        <section className="console-scene" aria-label={T.scene}>
+          <Suspense fallback={null}>
+            {index >= 0 && (
+              <DrillScene
+                site={hello.site}
+                rig={hello.rig}
+                index={index}
+                reading={reading}
+                bottom_m={status.bottom_m}
+                ends={ends}
+                running={status.running}
+                camera={camera}
+                follow={follow}
+                warningStates={hello.warning_states}
+              />
+            )}
+          </Suspense>
+          <div className="scene-tools">
+            <div className="segmented" role="radiogroup" aria-label={T.camera}>
+              {CAMERAS.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  role="radio"
+                  aria-checked={camera === name}
+                  className={camera === name ? "segment on" : "segment"}
+                  data-testid={`camera-${name}`}
+                  onClick={() => setCamera(name)}
+                >
+                  {T.cameras[name]}
+                </button>
+              ))}
+            </div>
+            <label className="scene-check">
+              <input type="checkbox" checked={follow} data-testid="follow" onChange={(event) => setFollow(event.target.checked)} />
+              {T.follow}
+            </label>
+          </div>
+          {over && (
+            <div className="scene-note" role="status" data-testid="hole-over">
+              <strong>{T.holeDone(status.hole_id, T.endReasons[status.end_reason ?? ""] ?? status.end_reason ?? "")}</strong>
+              <span>{remaining > 0 ? (countdown !== null ? T.nextIn(Math.max(countdown, 0)) : "") : T.allDone}</span>
+            </div>
+          )}
+        </section>
+        <LiveLog key={status.hole_id} meta={meta} hello={hello} hole={hole} intervals={data.intervals} />
       </div>
       <footer className="console-foot">
         <div className="depth-readout">
@@ -118,17 +237,22 @@ export function Drill() {
           <span className="depth-unit">m</span>
         </div>
         <div className="console-buttons">
-          {status.running ? (
+          {over ? (
+            remaining > 0 ? (
+              <button className="cbtn cbtn-main" data-testid="drill-next" onClick={next}>
+                {T.nextHole}
+              </button>
+            ) : (
+              <button className="cbtn cbtn-main" data-testid="drill-finish" onClick={() => send({ type: "finish" })}>
+                {T.finish}
+              </button>
+            )
+          ) : status.running ? (
             <button className="cbtn cbtn-main" data-testid="drill-pause" onClick={() => send({ type: "pause" })}>
               {T.pause}
             </button>
           ) : (
-            <button
-              className="cbtn cbtn-main"
-              data-testid="drill-start"
-              disabled={!status.hole_open}
-              onClick={() => send({ type: "start" })}
-            >
+            <button className="cbtn cbtn-main" data-testid="drill-start" onClick={() => send({ type: "start" })}>
               {T.start}
             </button>
           )}
@@ -148,6 +272,10 @@ export function Drill() {
               </button>
             ))}
           </div>
+          <label className="scene-check">
+            <input type="checkbox" checked={autoNext} data-testid="auto-next" onChange={(event) => setAutoNext(event.target.checked)} />
+            {T.autoNext}
+          </label>
         </div>
       </footer>
     </div>

@@ -136,6 +136,25 @@ def test_figures_of_an_imported_log(imported: RunData) -> None:
 # ------------------------------------------------------------------------- views
 
 
+def test_figures_take_blank_integer_cells() -> None:
+    """``pass_id`` and ``quality`` are nullable integers. A blank pass is no first pass
+    and a blank quality word is no clean interval, with every supported pandas (before
+    2.2 both raised)."""
+    interval = pd.DataFrame(
+        {
+            "hole_id": ["H001", "H001", "H001", "H002"],
+            "pass_id": pd.array([1, None, 2, 1], dtype="Int64"),
+            "from_md_m": [0.0, 1.0, 0.0, 0.0],
+            "to_md_m": [1.0, 2.0, 1.0, 1.0],
+            "quality": pd.array([0, None, 0, 4], dtype="Int64"),
+        }
+    )
+    assert kpi.logged_length(interval).tolist() == [1.0, 0.0, 0.0, 1.0]
+    figures = kpi.figures(interval, None, None, None)
+    assert figures["new_length_m"] == pytest.approx(2.0)
+    assert figures["clean_length_frac"] == pytest.approx(0.5)
+
+
 def test_tracks_and_colours_are_defined_once() -> None:
     assert plots.TRACKS is tracks.TRACKS and plots.TIME_TRACKS is tracks.TIME_TRACKS
     assert plots.SERIES is tracks.SERIES and plots.INK is tracks.INK

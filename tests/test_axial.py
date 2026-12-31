@@ -190,7 +190,8 @@ def test_engine_adds_the_mass_of_each_rod() -> None:
     truth = result.interval_truth
     log = result.interval
     down = (truth["hole_id"] == "H001").to_numpy()
-    rods = log.loc[down, "rod_count"].to_numpy()
+    # As floats: pandas before 2.2 gives a nullable integer column as objects.
+    rods = log.loc[down, "rod_count"].to_numpy(dtype=float)
     assert sorted(set(rods)) == [1, 2, 3]
     wob = truth.loc[down, "wob_true_N"].to_numpy()
     mass = 10.0 + 47.5 * rods  # bit and rods of 1 m

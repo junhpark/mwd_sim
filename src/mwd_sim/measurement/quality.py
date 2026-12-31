@@ -84,7 +84,8 @@ def saturated(
             continue
         for name, (_, high) in channels.items():
             if name in interval.columns:
-                values = interval[name].to_numpy(dtype=float)
+                # ``na_value``: a blank of a nullable integer column (pandas before 2.2).
+                values = interval[name].to_numpy(dtype=float, na_value=np.nan)
                 out |= rows & (values >= high)
     return out
 

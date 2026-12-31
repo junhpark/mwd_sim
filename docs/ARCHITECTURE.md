@@ -448,6 +448,9 @@ mwd-sim serve [DIR ...] [--workspace DIR] [--host H] [--port N]
 - 선택 설치 `web`(서버): fastapi, uvicorn, python-multipart. 개발에는 시험용 httpx를 더한다
 - 화면(`web/package.json`): react, react-dom, react-router-dom, zustand, three, @react-three/fiber, @react-three/drei, d3-scale, d3-array, d3-scale-chromatic. 개발에 vite, typescript, vitest, eslint, @playwright/test, openapi-typescript
 - 화면에는 UI 프레임워크, 차트 라이브러리, YAML 라이브러리를 넣지 않는다. 로그 트랙은 캔버스에 직접 그리고, YAML은 서버가 읽고 쓴다
+- 하한: `pyproject.toml`의 `>=` 값은 시험이 통과하는 가장 오래된 판이다(numpy 1.26, pandas 2.1 등). CI의 `min-versions` 작업이 Python 3.10에서 직접 의존성을 모두 하한으로 설치해(`uv pip install --resolution lowest-direct -e ".[dev]"`) 린트와 `pytest`를 돌린다. 하한을 바꾸거나 의존성을 더하면 이 작업으로 확인한다
+- pandas 2.2보다 오래된 판은 빈칸이 있는 정수 열(계약의 `int` 열은 `Int64`)을 `to_numpy(dtype=float)`로 바꾸지 못하고, `dtype` 없이 바꾸면 객체 배열을 준다. 그런 열을 배열로 바꿀 때는 `to_numpy(dtype=float, na_value=np.nan)`을 쓴다
+- ruff의 하한은 0.13이다. 그보다 오래된 판은 같은 규칙 선택(`UP`)에서 `cli.py`의 `Optional[...]`(`UP007`)과 `isinstance`의 튜플(`UP038`)을 오류로 본다
 
 ## 14. 저장소 밖과의 연계
 

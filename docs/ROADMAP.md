@@ -96,7 +96,7 @@
 
 ## Phase 5 — 운전석 화면
 
-상태: 완료. 작업 지시서와 구현하면서 정한 것은 [PHASE5.md](PHASE5.md), 쓰는 법은 [USER_GUIDE.md](USER_GUIDE.md).
+상태: 완료. 작업 지시서와 구현하면서 정한 것은 [PHASE5.md](PHASE5.md), 쓰는 법은 [USER_GUIDE.md](USER_GUIDE.md). 사람이 직접 돌려 보고 받아들이는 순서는 [ACCEPTANCE_PHASE5.md](ACCEPTANCE_PHASE5.md).
 
 Phase 4의 화면은 자료의 종류에 따라 나뉘어 있어 처음 보는 사람이 시작점을 찾기 어렵다. 화면을 천공 과정에 맞춰 다시 짠다. 엔진, 물리, 데이터 계약은 바꾸지 않는다. 주 사용처는 시연이다.
 

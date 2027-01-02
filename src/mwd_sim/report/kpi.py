@@ -57,7 +57,8 @@ def _column(frame: pd.DataFrame | None, name: str) -> np.ndarray | None:
     """A numeric column, or None if the table or the column is missing or all blank."""
     if frame is None or name not in frame.columns:
         return None
-    values = pd.to_numeric(frame[name], errors="coerce").to_numpy(dtype=float)
+    # ``na_value``: a blank of a nullable integer column (pandas before 2.2 raises).
+    values = pd.to_numeric(frame[name], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
     return values if np.isfinite(values).any() else None
 
 
@@ -71,8 +72,10 @@ def logged_length(interval: pd.DataFrame) -> np.ndarray:
     imported log): the interval length on the first pass of a hole, nothing on a
     later pass. The result names this substitute in its notes."""
     span = (interval["to_md_m"] - interval["from_md_m"]).to_numpy(dtype=float)
-    first = interval.groupby("hole_id")["pass_id"].transform("min").to_numpy()
-    return np.where(interval["pass_id"].to_numpy() == first, span, 0.0)
+    # As floats, so that a blank pass is NaN (and no first pass) with every pandas.
+    pass_id = interval["pass_id"].astype(float)
+    first = pass_id.groupby(interval["hole_id"]).transform("min").to_numpy()
+    return np.where(pass_id.to_numpy() == first, span, 0.0)
 
 
 def figures(

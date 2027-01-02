@@ -237,10 +237,16 @@ def _check_references(log: dict[str, pd.DataFrame], out: _Collector) -> None:
 # ------------------------------------------------------------ units and ranges
 
 
+def _floats(values: pd.Series) -> np.ndarray:
+    """A numeric column as floats, a blank as NaN. The integer columns of the contract
+    are nullable; pandas before 2.2 does not turn their blanks into NaN by itself."""
+    return values.to_numpy(dtype=float, na_value=np.nan)
+
+
 def _numeric(frame: pd.DataFrame, name: str) -> np.ndarray | None:
     if name not in frame.columns:
         return None
-    return pd.to_numeric(frame[name], errors="coerce").to_numpy(dtype=float)
+    return _floats(pd.to_numeric(frame[name], errors="coerce"))
 
 
 def _check_units(interval: pd.DataFrame, out: _Collector) -> None:
@@ -493,8 +499,8 @@ def _check_samples(
 
     config = _sample_config(log)
     seq = pd.to_numeric(sample["seq"], errors="coerce")
-    seq_step = seq.groupby(pd.Series(config).fillna("").to_numpy(), sort=False).diff()
-    seq_step = seq_step.to_numpy(dtype=float)
+    # The first sample of a configuration has no step: a blank of a nullable column.
+    seq_step = _floats(seq.groupby(pd.Series(config).fillna("").to_numpy(), sort=False).diff())
     out.add_by_hole(
         "sequence_gap", "error", "sample", seq_step > 1, holes, "seq values are missing"
     )
@@ -515,6 +521,7 @@ def _check_samples(
     depth_error = np.zeros(n, dtype=bool)
     saturated = np.zeros(n, dtype=bool)
     md = sample["md_m"].to_numpy(dtype=float)
+    channels: dict[str, np.ndarray] = {}
     for index in by_hole.indices.values():
         config_id = config[index[0]]
         steps = time_step[index]
@@ -524,7 +531,9 @@ def _check_samples(
             depth_error[index] = depth_jump_flags(md[index], *rule)
         for name, (_, high) in ranges.get(config_id, {}).items():
             if name in sample.columns and name != "md_m":
-                saturated[index] |= sample[name].to_numpy(dtype=float)[index] >= high
+                if name not in channels:
+                    channels[name] = _floats(sample[name])
+                saturated[index] |= channels[name][index] >= high
     out.add_by_hole(
         "depth_jump",
         "warning",

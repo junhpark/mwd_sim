@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Any
@@ -294,6 +295,35 @@ def test_values_outside_the_sensor_range_are_warnings(data: RunData) -> None:
     blind = check_log({**data.log, "interval": interval}, {})
     assert 16 in blind.bit_counts and blind.bit_counts[16] == (0, 0)
     assert bit_set(blind, 16).tolist() == ((data.log["interval"]["quality"] & 16) != 0).tolist()
+
+
+def test_a_blank_in_an_integer_column_is_a_blank_for_the_checks(tmp_path: Path) -> None:
+    """The integer columns are nullable. Their blanks are NaN for the checks with every
+    supported pandas (before 2.2 the conversion raises without ``na_value``), also
+    where a configuration document gives such a column a range."""
+    data = read_run(write_example("bench_rotary_time", tmp_path / "run"))
+    clean = check_log(data.log, data.rig_documents)
+    assert clean.errors == ()
+
+    documents = copy.deepcopy(data.rig_documents)
+    for document in documents.values():
+        document["channels"]["rod_count"] = {"range": [0.0, 1.0]}
+    interval, sample = data.log["interval"].copy(), data.log["sample"].copy()
+    assert (interval["rod_count"] > 1).any() and (sample["rod_count"] > 1).any()
+    second = interval.index[interval["rod_count"] > 1]
+    interval.loc[second[:3], "rod_count"] = pd.NA
+    sample.loc[sample.index[sample["rod_count"] > 1][:3], "rod_count"] = pd.NA
+    sample.loc[[5, 6], "seq"] = pd.NA
+    report = check_log({**data.log, "interval": interval, "sample": sample}, documents)
+
+    # A blank is not outside a range and not at the top of one.
+    outside = int((interval["rod_count"] > 1).sum())
+    assert report.count("range") == clean.count("range") + outside
+    saturated = q.saturated(interval, sensor_ranges(documents))
+    assert saturated[interval["rod_count"].notna()].all()
+    assert not saturated[second[:3]].any()
+    # A blank sequence number is no gap and no repeat.
+    assert report.count("sequence_gap") == 0 and report.count("duplicate") == 0
 
 
 # ------------------------------------------------------------------------- write
